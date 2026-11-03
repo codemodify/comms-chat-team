@@ -116,6 +116,17 @@ found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
 
+# importing from Slack
+A Slack export (Slack's admin settings › Import/Export), the zip or its
+folder unpacked: users (matched by handle, or added), channels, messages at
+their times, threads, reactions, mentions; joins and the like left out. It
+can be run again: nothing is imported twice. The users added sign in once
+an admin gives them a token.
+
+```sh
+bin/comms-chat-team-server import slack --from ~/Downloads/acme-slack-export.zip
+```
+
 # bridges
 A channel can be bridged to an account on another platform, through a
 connector: a goframework.io plugin the server starts. Each post there is a

@@ -36,6 +36,7 @@ import (
 	"goframework.io/events"
 	logconfig "goframework.io/logging-config"
 	"goframework.io/vfs"
+	vfszip "goframework.io/vfs-source-archive-zip"
 	disk "goframework.io/vfs-source-disk"
 )
 
@@ -97,6 +98,10 @@ type BridgeFlags struct {
 	Public    bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes (else internal unless sent as public)"`
 }
 
+type ImportFlags struct {
+	From string `flagName:"from" flagRequired:"true" flagDescription:"Slack's export: the zip, or its folder unpacked"`
+}
+
 type TokenFlags struct {
 	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
 	Device string `flagName:"device" flagRequired:"true" flagDescription:"Names the device the token is for"`
@@ -122,9 +127,14 @@ func commands() (*cliflags.Command, error) {
 	); err != nil {
 		return nil, err
 	}
+	imports := &cliflags.Command{Name: "import", Description: "Import from another chat"}
+	if err := imports.AddCommand(&cliflags.Command{Name: "slack", Description: "Import a Slack export: users, channels, messages, threads, reactions", Flags: &ImportFlags{}, Handler: importSlack}); err != nil {
+		return nil, err
+	}
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Serve the org to client daemons", Handler: serve},
 		bridge,
+		imports,
 		&cliflags.Command{Name: "init", Description: "Set up the org and its owner, and print the owner's token", Flags: &InitFlags{}, Handler: initOrg},
 		user,
 		&cliflags.Command{Name: "token", Description: "Print a token for another device of a user", Flags: &TokenFlags{}, Handler: issueToken},
@@ -228,6 +238,46 @@ func addBridge(invocation *cliflags.Invocation) error {
 		}
 		fmt.Printf("#%s bridged through %s (account %s); a running server starts it within seconds\n", channel.Name, account.Connector, account.ID)
 		return nil
+	})
+}
+
+func importSlack(invocation *cliflags.Invocation) error {
+	from := invocation.Flags.(*ImportFlags).From
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		owner, err := c.Owner(ctx)
+		if err != nil {
+			return err
+		}
+		var export vfs.FS
+		if info, err := os.Stat(from); err != nil {
+			return err
+		} else if info.IsDir() {
+			folder, err := disk.Open(from)
+			if err != nil {
+				return err
+			}
+			defer folder.Close()
+			export = folder
+		} else {
+			folder, err := disk.Open(filepath.Dir(from))
+			if err != nil {
+				return err
+			}
+			defer folder.Close()
+			archive, err := vfszip.Open(ctx, folder, filepath.Base(from))
+			if err != nil {
+				return err
+			}
+			defer archive.Close()
+			export = archive
+		}
+		report, err := c.ImportSlack(ctx, owner, export)
+		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d messages of other kinds left out\n",
+			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
+		if err == nil && report.Users > 0 {
+			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+		}
+		return err
 	})
 }
 
