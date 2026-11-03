@@ -259,7 +259,10 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "REPLIES ARE PUBLIC"))
 	driver.Type("Yes, it does.")
 	driver.Press("enter")
-	driver.Wait(func() bool { job, found, _ := s.core.NextOutbound(ctx, account.ID); return found && job.Parent == "p1" && job.Text == "Yes, it does." })
+	driver.Wait(func() bool {
+		job, found, _ := s.core.NextOutbound(ctx, account.ID)
+		return found && job.Parent == "p1" && job.Text == "Yes, it does."
+	})
 	driver.Wait(shows(driver, "‹⇄ public› Yes, it does."))
 	t.Logf("a bridged channel:\n%s", driver.Screen())
 
