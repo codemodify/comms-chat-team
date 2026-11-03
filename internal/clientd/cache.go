@@ -6,15 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
-	randomx "goframework.io/xtend-random"
+	datasql "goframework.io/data-sql"
 	_ "modernc.org/sqlite"
 )
 
@@ -27,8 +24,7 @@ import (
 // answered without the server. The range only exists for channels the
 // user is a member of, whose every message the server's events tell.
 type cache struct {
-	db       *sql.DB
-	write    sync.Mutex
+	db       *datasql.DB
 	appended func(lastUpdateID int64)
 	now      func() time.Time
 }
@@ -101,26 +97,17 @@ CREATE TABLE IF NOT EXISTS updates (
 const keptUpdates = 10000
 
 func openCache(path string, appended func(int64), now func() time.Time) (*cache, error) {
-	dsn := "file:" + path
+	address := "sqlite:" + path
 	if path == ":memory:" {
-		dsn = "file:" + randomx.Token(64) + "?mode=memory&cache=shared"
+		address = "sqlite::memory:"
 	}
-	pragmas := url.Values{}
-	for _, pragma := range []string{"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
-		pragmas.Add("_pragma", pragma)
-	}
-	separator := "?"
-	if strings.Contains(dsn, "?") {
-		separator = "&"
-	}
-	db, err := sql.Open("sqlite", dsn+separator+pragmas.Encode())
+	db, err := datasql.Open(context.Background(), address, datasql.BusyTimeout(10*time.Second))
 	if err != nil {
 		return nil, err
 	}
-	if path == ":memory:" {
-		db.SetMaxOpenConns(1)
-	}
-	if _, err := db.Exec(cacheSchema); err != nil {
+	// One version: a cache is the server's copy, made again when it must
+	// change (a cache made before data-sql held the same tables).
+	if _, err := db.Migrate(context.Background(), []datasql.Migration{{Version: 1, Name: "cache", SQL: cacheSchema}}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("clientd: the cache's schema: %w", err)
 	}
@@ -138,30 +125,27 @@ func (thisRef *cache) close() error { return thisRef.db.Close() }
 // wtx is a write transaction of the cache, and the updates it appends.
 type wtx struct {
 	context.Context
-	*sql.Tx
+	*datasql.Tx
 	now      time.Time
 	appended int64
 }
 
+// update runs change in a write transaction, committed, and tells
+// appended of the updates it appended. change runs again from the start
+// when the database asks: it changes nothing but the cache.
 func (thisRef *cache) update(parent context.Context, change func(c *wtx) error) error {
-	thisRef.write.Lock()
-	defer thisRef.write.Unlock()
-	t, err := thisRef.db.BeginTx(parent, nil)
-	if err != nil {
-		return err
-	}
-	c := &wtx{Context: parent, Tx: t, now: thisRef.now().UTC()}
-	if err := change(c); err != nil {
-		t.Rollback()
-		return err
-	}
-	if err := t.Commit(); err != nil {
-		return err
-	}
-	if c.appended > 0 {
-		thisRef.appended(c.appended)
-	}
-	return nil
+	return thisRef.db.Update(parent, func(_ context.Context, t *datasql.Tx) error {
+		c := &wtx{Context: parent, Tx: t, now: thisRef.now().UTC()}
+		if err := change(c); err != nil {
+			return err
+		}
+		t.AfterCommit(func() {
+			if c.appended > 0 {
+				thisRef.appended(c.appended)
+			}
+		})
+		return nil
+	})
 }
 
 // tell appends an update for the UIs.
@@ -681,12 +665,19 @@ func (thisRef *cache) storeTopics(parent context.Context, topics []chatapi.Topic
 
 // state reads the state for the UIs; connection is the daemon's.
 func (thisRef *cache) state(parent context.Context, connection clientapi.Connection) (clientapi.State, error) {
+	var state clientapi.State
+	err := thisRef.db.View(parent, func(_ context.Context, t *datasql.Tx) error {
+		var err error
+		state, err = stateIn(parent, t, connection)
+		return err
+	})
+	return state, err
+}
+
+// stateIn reads the state in a transaction.
+func stateIn(parent context.Context, t querier, connection clientapi.Connection) (clientapi.State, error) {
 	state := clientapi.State{Connection: connection}
-	t, err := thisRef.db.BeginTx(parent, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return state, err
-	}
-	defer t.Rollback()
+	var err error
 	if state.Known, err = getMeta(parent, t, "org", &state.Org); err != nil {
 		return state, err
 	}
@@ -747,11 +738,17 @@ func (thisRef *cache) state(parent context.Context, connection clientapi.Connect
 // updates returns up to limit updates after the one given. ErrResync when
 // after is older than kept, or newer than any.
 func (thisRef *cache) updates(parent context.Context, after int64, limit int) ([]clientapi.Update, error) {
-	t, err := thisRef.db.BeginTx(parent, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer t.Rollback()
+	var updates []clientapi.Update
+	err := thisRef.db.View(parent, func(_ context.Context, t *datasql.Tx) error {
+		var err error
+		updates, err = updatesIn(parent, t, after, limit)
+		return err
+	})
+	return updates, err
+}
+
+// updatesIn reads updates in a transaction.
+func updatesIn(parent context.Context, t querier, after int64, limit int) ([]clientapi.Update, error) {
 	var oldest, newest sql.NullInt64
 	if err := t.QueryRowContext(parent, `SELECT MIN(id), MAX(id) FROM updates`).Scan(&oldest, &newest); err != nil {
 		return nil, err
