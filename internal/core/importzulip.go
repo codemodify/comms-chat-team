@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -98,8 +99,8 @@ const (
 // whose messages are in topics, as Zulip's are, each topic by its name;
 // users are matched by handle (their e-mail's name), or added; messages
 // keep their times, reactions come too; direct and group messages become
-// direct conversations. Files are not imported, the links to them are
-// kept. It can be run again: what was imported is not imported twice.
+// direct conversations; the files messages link to (in its uploads/)
+// are attached to them. It can be run again: what was imported is not imported twice.
 func (thisRef *Core) ImportZulip(ctx context.Context, actor Actor, export vfs.FS) (Imported, error) {
 	var report Imported
 	if err := mustBeAdmin(ctx, thisRef.db, actor); err != nil {
@@ -178,9 +179,15 @@ func (thisRef *Core) ImportZulip(ctx context.Context, actor Actor, export vfs.FS
 		slices.SortFunc(page.Messages, func(a, b zulipMessage) int { return cmp.Compare(a.ID, b.ID) })
 		for start := 0; start < len(page.Messages); start += 300 {
 			batch := page.Messages[start:min(start+300, len(page.Messages))]
-			err := thisRef.update(ctx, func(t *tx) error {
+			// The files first, out of the transaction: their bytes are read
+			// and hashed while no one waits on the database.
+			files, err := im.files(ctx, export, root, batch)
+			if err != nil {
+				return report, err
+			}
+			err = thisRef.update(ctx, func(t *tx) error {
 				for _, m := range batch {
-					if err := im.message(ctx, t, m); err != nil {
+					if err := im.message(ctx, t, m, files[m.ID]); err != nil {
 						return err
 					}
 				}
@@ -351,7 +358,59 @@ func (thisRef *zulipImport) channelOf(ctx context.Context, t *tx, m zulipMessage
 	return channel.ID, err
 }
 
-func (thisRef *zulipImport) message(ctx context.Context, t *tx, m zulipMessage) error {
+// zulipFiles are a message's files kept, and the paths (/user_uploads/…)
+// they were at.
+type zulipFiles struct {
+	files []importedFile
+	paths map[string]bool
+}
+
+var zulipUpload = regexp.MustCompile(`\[([^\]]*)\]\(/user_uploads/([^)\s]+)\)`)
+
+// files keeps the files the messages link to (in the export's uploads/,
+// by their path), of the messages not imported before.
+func (thisRef *zulipImport) files(ctx context.Context, export vfs.FS, root string, batch []zulipMessage) (map[int64]zulipFiles, error) {
+	kept := map[int64]zulipFiles{}
+	for _, m := range batch {
+		links := zulipUpload.FindAllStringSubmatch(m.Content, -1)
+		if len(links) == 0 {
+			continue
+		}
+		imported := false
+		if err := thisRef.core.view(ctx, func(t *sql.Tx) error {
+			err := t.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE device_id = 'import:zulip' AND client_msg_id = ?`, "zulip:"+strconv.FormatInt(m.ID, 10)).Scan(new(int))
+			imported = err == nil
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		if imported {
+			continue
+		}
+		these := zulipFiles{paths: map[string]bool{}}
+		for _, link := range links {
+			where, err := url.PathUnescape(link[2])
+			if err != nil || these.paths[link[2]] || strings.Contains(where, "..") {
+				continue
+			}
+			file, found, err := thisRef.core.keepImported(ctx, export, path.Join(root, "uploads", where), path.Base(where))
+			if err != nil {
+				return nil, err
+			}
+			if found {
+				these.files = append(these.files, file)
+				these.paths[link[2]] = true
+			}
+		}
+		kept[m.ID] = these
+	}
+	return kept, nil
+}
+
+func (thisRef *zulipImport) message(ctx context.Context, t *tx, m zulipMessage, files zulipFiles) error {
 	clientID := "zulip:" + strconv.FormatInt(m.ID, 10)
 	var known string
 	err := t.QueryRowContext(ctx, `SELECT id FROM messages WHERE device_id = 'import:zulip' AND client_msg_id = ?`, clientID).Scan(&known)
@@ -383,12 +442,21 @@ func (thisRef *zulipImport) message(ctx context.Context, t *tx, m zulipMessage) 
 			return err
 		}
 	}
-	text := zulipText(m.Content, thisRef.handles, thisRef.names)
-	if strings.TrimSpace(text) == "" {
+	// A link to a file attached is its name: the file is the message's.
+	content := zulipUpload.ReplaceAllStringFunc(m.Content, func(link string) string {
+		parts := zulipUpload.FindStringSubmatch(link)
+		if files.paths[parts[2]] {
+			return firstOf(strings.TrimSpace(parts[1]), path.Base(parts[2]))
+		}
+		return link
+	})
+	text := zulipText(content, thisRef.handles, thisRef.names)
+	if strings.TrimSpace(text) == "" && len(files.files) == 0 {
 		text = "(empty)"
 	}
 	seconds, fraction := math.Modf(m.DateSent)
-	posted, err := t.postImported(ctx, channel, topic, author, "import:zulip", clientID, text, time.Unix(int64(seconds), int64(fraction*1e9)).UTC())
+	posted, err := t.postImported(ctx, channel, topic, author, "import:zulip", clientID, text, time.Unix(int64(seconds), int64(fraction*1e9)).UTC(),
+		files.files...)
 	if err != nil {
 		return err
 	}

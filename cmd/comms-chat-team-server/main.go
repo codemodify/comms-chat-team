@@ -154,8 +154,8 @@ func commands() (*cliflags.Command, error) {
 	imports := &cliflags.Command{Name: "import", Description: "Import from another chat"}
 	if err := imports.AddCommand(
 		&cliflags.Command{Name: "slack", Description: "Import a Slack export: users, channels, messages, threads, reactions", Flags: &ImportFlags{}, Handler: importSlack},
-		&cliflags.Command{Name: "mattermost", Description: "Import a Mattermost bulk export (its .jsonl, or the zip mmctl makes): teams, channels, users, posts, threads, reactions, direct messages", Flags: &ImportFlags{}, Handler: importMattermost},
-		&cliflags.Command{Name: "zulip", Description: "Import a Zulip export (its .tar.gz, or its folder unpacked): streams as channels of topics, users, messages, reactions, direct messages", Flags: &ImportFlags{}, Handler: importZulip},
+		&cliflags.Command{Name: "mattermost", Description: "Import a Mattermost bulk export (its .jsonl, or the zip mmctl makes): teams, channels, users, posts, threads, reactions, direct messages, files", Flags: &ImportFlags{}, Handler: importMattermost},
+		&cliflags.Command{Name: "zulip", Description: "Import a Zulip export (its .tar.gz, or its folder unpacked): streams as channels of topics, users, messages, reactions, direct messages, files", Flags: &ImportFlags{}, Handler: importZulip},
 	); err != nil {
 		return nil, err
 	}
@@ -314,6 +314,7 @@ func importMattermost(invocation *cliflags.Invocation) error {
 		}
 		defer folder.Close()
 		var export io.ReadCloser
+		var files vfs.FS = folder // beside the .jsonl
 		if strings.EqualFold(filepath.Ext(from), ".zip") {
 			// mmctl's zip: the export's .jsonl at its top, its files beside.
 			archive, err := vfszip.Open(ctx, folder, filepath.Base(from))
@@ -321,6 +322,7 @@ func importMattermost(invocation *cliflags.Invocation) error {
 				return err
 			}
 			defer archive.Close()
+			files = archive
 			entries, err := vfs.ReadDir(ctx, archive, ".")
 			if err != nil {
 				return err
@@ -340,7 +342,7 @@ func importMattermost(invocation *cliflags.Invocation) error {
 			return err
 		}
 		defer export.Close()
-		report, err := c.ImportMattermost(ctx, owner, export)
+		report, err := c.ImportMattermost(ctx, owner, export, files)
 		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d posts in channels the export does not list left out\n",
 			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
 		if err == nil && report.Users > 0 {
@@ -449,13 +451,21 @@ func listBridges(invocation *cliflags.Invocation) error {
 
 // withCore runs do on the database. A server running meanwhile sees the
 // change, but its streams hear of the events it appended at its next own
-// commit.
+// commit. Its files are the server's (an import keeps files).
 func withCore(invocation *cliflags.Invocation, do func(context.Context, *core.Core) error) error {
 	settings, _, err := settings(invocation)
 	if err != nil {
 		return err
 	}
-	c, err := open(settings, core.Options{})
+	if err := disk.MkdirAll(settings.Files, 0o700); err != nil {
+		return err
+	}
+	blobs, err := disk.Open(settings.Files)
+	if err != nil {
+		return err
+	}
+	defer blobs.Close()
+	c, err := open(settings, core.Options{Blobs: blobs, MaxFile: settings.MaxFileMiB << 20})
 	if err != nil {
 		return err
 	}

@@ -3,9 +3,11 @@ package core
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -169,5 +171,72 @@ func TestImportZulip(t *testing.T) {
 	defer empty.Close()
 	if _, err := o.core.ImportZulip(ctx, o.owner, empty); !errors.Is(err, chatapi.ErrInvalid) {
 		t.Fatalf("not an export: %v", err)
+	}
+}
+
+func TestImportZulipFiles(t *testing.T) {
+	blobs, err := disk.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blobs.Close()
+	c, err := Open(":memory:", Options{Blobs: blobs, MaxFile: 1 << 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := context.Background()
+	_, token, _ := c.Init(ctx, "Acme", NewUser{Handle: "ana"}, "")
+	ana, _ := c.Authenticate(ctx, token)
+
+	folder := t.TempDir()
+	root := filepath.Join(folder, "zulip-export-abc")
+	files := map[string]string{
+		"realm.json": `{"zerver_userprofile": [{"id": 10, "email": "ana@acme.example", "full_name": "Ana", "role": 100}],
+			"zerver_stream": [{"id": 1, "name": "general"}], "zerver_recipient": [{"id": 20, "type": 2, "type_id": 1}],
+			"zerver_subscription": [{"user_profile": 10, "recipient": 20, "active": true}]}`,
+		"messages-000001.json": `{"zerver_message": [
+			{"id": 1, "sender": 10, "recipient": 20, "subject": "plans", "content": "[plan.txt](/user_uploads/2/ab/x1/plan.txt)", "date_sent": 1700000000},
+			{"id": 2, "sender": 10, "recipient": 20, "subject": "plans", "content": "see [the big one](/user_uploads/2/cd/x2/big.bin) and [gone.png](/user_uploads/2/ef/x3/gone.png)", "date_sent": 1700000001}]}`,
+		"uploads/2/ab/x1/plan.txt": "Q4 plan: ship v2\n",
+		"uploads/2/cd/x2/big.bin":  strings.Repeat("x", 2<<10),
+	}
+	for name, content := range files {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	export, err := disk.Open(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer export.Close()
+	if report, err := c.ImportZulip(ctx, ana, export); err != nil || report.Messages != 2 {
+		t.Fatalf("the import: %+v %v", report, err)
+	}
+	general := must[chatapi.Channel](t)(c.ChannelNamed(ctx, "general"))
+	page := must[chatapi.HistoryPage](t)(c.History(ctx, ana, chatapi.HistoryQuery{ChannelID: general.ID}))
+	if len(page.Messages) != 2 {
+		t.Fatalf("the messages: %+v", page.Messages)
+	}
+	// The file kept is attached, its link its name; the one too large and
+	// the one missing stay links.
+	plan, rest := page.Messages[0], page.Messages[1]
+	if plan.Text != "plan.txt" || len(plan.Files) != 1 || plan.Files[0].Name != "plan.txt" || plan.Files[0].UploaderID != ana.UserID {
+		t.Fatalf("the file: %+v", plan)
+	}
+	if len(rest.Files) != 0 || !strings.Contains(rest.Text, "/user_uploads/2/cd/x2/big.bin") {
+		t.Fatalf("the files left out: %+v", rest)
+	}
+	_, data, err := c.Download(ctx, ana, plan.Files[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer data.Close()
+	if bytes, _ := io.ReadAll(data); string(bytes) != "Q4 plan: ship v2\n" {
+		t.Fatalf("the bytes: %q", bytes)
 	}
 }

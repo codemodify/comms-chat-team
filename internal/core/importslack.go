@@ -338,10 +338,11 @@ func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export
 	return report, err
 }
 
-// postImported posts an imported message at its time.
-// device names the import ("import:slack"): the same message is not
-// imported twice.
-func (thisRef *tx) postImported(ctx context.Context, channel chatapi.Channel, topic chatapi.Topic, authorID, device, clientID, text string, at time.Time) (chatapi.Message, error) {
+// postImported posts an imported message at its time, with the files kept
+// for it. device names the import ("import:slack"): the same message is
+// not imported twice.
+func (thisRef *tx) postImported(ctx context.Context, channel chatapi.Channel, topic chatapi.Topic, authorID, device, clientID, text string, at time.Time,
+	files ...importedFile) (chatapi.Message, error) {
 	message := chatapi.Message{ID: newID(), ChannelID: channel.ID, TopicID: topic.ID, Seq: channel.LastSeq + 1, AuthorID: authorID,
 		Text: text, Created: at, ClientMsgID: clientID}
 	if _, err := thisRef.ExecContext(ctx, `UPDATE channels SET last_seq = ? WHERE id = ?`, message.Seq, channel.ID); err != nil {
@@ -356,6 +357,9 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 		if _, err := thisRef.ExecContext(ctx, `UPDATE topics SET last_seq = ?, replies = replies + 1, last_active = ? WHERE id = ?`, message.Seq, millis(at), topic.ID); err != nil {
 			return message, err
 		}
+	}
+	if err := thisRef.attachImported(ctx, &message, files); err != nil {
+		return message, err
 	}
 	if err := thisRef.recordMentions(ctx, &message); err != nil {
 		return message, err

@@ -3,11 +3,14 @@ package core
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	disk "goframework.io/vfs-source-disk"
 )
 
 const mattermostExport = `{"type":"version","version":1}
@@ -30,17 +33,17 @@ const mattermostExport = `{"type":"version","version":1}
 func TestImportMattermost(t *testing.T) {
 	o := newOrg(t)
 	ctx := context.Background()
-	if _, err := o.core.ImportMattermost(ctx, o.member, strings.NewReader(mattermostExport)); !errors.Is(err, chatapi.ErrForbidden) {
+	if _, err := o.core.ImportMattermost(ctx, o.member, strings.NewReader(mattermostExport), nil); !errors.Is(err, chatapi.ErrForbidden) {
 		t.Fatalf("a member importing: %v", err)
 	}
-	report, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader(mattermostExport))
+	report, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader(mattermostExport), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if report.Users != 2 || report.Channels != 3 || report.Messages != 6 || report.Reactions != 1 || report.Skipped != 1 {
 		t.Fatalf("the report: %+v", report)
 	}
-	again, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader(mattermostExport))
+	again, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader(mattermostExport), nil)
 	if err != nil || again.Users != 0 || again.Channels != 0 || again.Messages != 0 {
 		t.Fatalf("imported again: %+v %v", again, err)
 	}
@@ -104,7 +107,51 @@ func TestImportMattermost(t *testing.T) {
 		}
 	}
 
-	if _, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader("{not json\n")); !errors.Is(err, chatapi.ErrInvalid) {
+	if _, err := o.core.ImportMattermost(ctx, o.owner, strings.NewReader("{not json\n"), nil); !errors.Is(err, chatapi.ErrInvalid) {
 		t.Fatalf("a broken line: %v", err)
+	}
+}
+
+func TestImportMattermostFiles(t *testing.T) {
+	blobs, err := disk.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blobs.Close()
+	c, err := Open(":memory:", Options{Blobs: blobs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx := context.Background()
+	_, token, _ := c.Init(ctx, "Acme", NewUser{Handle: "ana"}, "")
+	ana, _ := c.Authenticate(ctx, token)
+
+	folder := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(folder, "data", "2023", "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "data", "2023", "x", "plan.txt"), []byte("ship v2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, err := disk.Open(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer files.Close()
+	export := `{"type":"team","team":{"name":"eng","display_name":"Engineering"}}
+{"type":"channel","channel":{"team":"eng","name":"general","type":"O"}}
+{"type":"user","user":{"username":"ana","teams":[{"name":"eng","channels":[{"name":"general"}]}]}}
+{"type":"post","post":{"team":"eng","channel":"general","user":"ana","message":"","create_at":1700000000000,"attachments":[{"path":"2023/x/plan.txt"}],"replies":[{"user":"ana","message":"lost","create_at":1700000001000,"attachments":[{"path":"2023/x/gone.txt"}]}]}}
+`
+	report, err := c.ImportMattermost(ctx, ana, strings.NewReader(export), files)
+	if err != nil || report.Messages != 2 {
+		t.Fatalf("the import: %+v %v", report, err)
+	}
+	general := must[chatapi.Channel](t)(c.ChannelNamed(ctx, "general"))
+	page := must[chatapi.HistoryPage](t)(c.History(ctx, ana, chatapi.HistoryQuery{ChannelID: general.ID}))
+	if len(page.Messages) != 2 || page.Messages[0].Text != "" || len(page.Messages[0].Files) != 1 || page.Messages[0].Files[0].Name != "plan.txt" ||
+		page.Messages[0].Files[0].Size != 8 || len(page.Messages[1].Files) != 0 {
+		t.Fatalf("the messages: %+v", page.Messages)
 	}
 }

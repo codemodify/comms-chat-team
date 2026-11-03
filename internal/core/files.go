@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"mime"
 	"path"
 	"strings"
@@ -50,40 +51,9 @@ func (thisRef *Core) Upload(ctx context.Context, actor Actor, file chatapi.NewFi
 		contentType = "application/octet-stream"
 	}
 
-	// Stream to a file of its own, hashing and counting, then move it to
-	// its hash's place.
-	if err := vfs.MkdirAll(ctx, thisRef.blobs, "uploading"); err != nil {
-		return chatapi.File{}, err
-	}
-	temporary := "uploading/" + randomx.Token(96)
-	writer, err := thisRef.blobs.Create(ctx, temporary)
+	sum, size, err := thisRef.keepBlob(ctx, name, data)
 	if err != nil {
 		return chatapi.File{}, err
-	}
-	hash := sha256.New()
-	limited := &io.LimitedReader{R: data, N: thisRef.maxFile + 1}
-	size, err := io.Copy(io.MultiWriter(writer, hash), limited)
-	if err == nil && size > thisRef.maxFile {
-		err = fmt.Errorf("%w: %s is over %d MiB", chatapi.ErrTooLarge, name, thisRef.maxFile>>20)
-	}
-	if err != nil {
-		writer.Abort()
-		return chatapi.File{}, err
-	}
-	if err := writer.Close(); err != nil {
-		return chatapi.File{}, err
-	}
-	sum := hex.EncodeToString(hash.Sum(nil))
-	blob := blobName(sum)
-	if _, err := thisRef.blobs.Stat(ctx, blob); err == nil {
-		thisRef.blobs.Remove(ctx, temporary) // kept already
-	} else {
-		if err := vfs.MkdirAll(ctx, thisRef.blobs, path.Dir(blob)); err != nil {
-			return chatapi.File{}, err
-		}
-		if err := thisRef.blobs.Rename(ctx, temporary, blob); err != nil {
-			return chatapi.File{}, err
-		}
 	}
 	kept := chatapi.File{ID: newID(), Name: name, ContentType: contentType, Size: size, SHA256: sum, UploaderID: actor.UserID}
 	err = thisRef.update(ctx, func(t *tx) error {
@@ -93,6 +63,99 @@ func (thisRef *Core) Upload(ctx context.Context, actor Actor, file chatapi.NewFi
 		return err
 	})
 	return kept, err
+}
+
+// keepBlob streams a file's bytes into the blob store, to their SHA-256's
+// place (kept once), and returns that and their size.
+func (thisRef *Core) keepBlob(ctx context.Context, name string, data io.Reader) (string, int64, error) {
+	// Stream to a file of its own, hashing and counting, then move it to
+	// its hash's place.
+	if err := vfs.MkdirAll(ctx, thisRef.blobs, "uploading"); err != nil {
+		return "", 0, err
+	}
+	temporary := "uploading/" + randomx.Token(96)
+	writer, err := thisRef.blobs.Create(ctx, temporary)
+	if err != nil {
+		return "", 0, err
+	}
+	hash := sha256.New()
+	limited := &io.LimitedReader{R: data, N: thisRef.maxFile + 1}
+	size, err := io.Copy(io.MultiWriter(writer, hash), limited)
+	if err == nil && size > thisRef.maxFile {
+		err = fmt.Errorf("%w: %s is over %d MiB", chatapi.ErrTooLarge, name, thisRef.maxFile>>20)
+	}
+	if err != nil {
+		writer.Abort()
+		return "", 0, err
+	}
+	if err := writer.Close(); err != nil {
+		return "", 0, err
+	}
+	sum := hex.EncodeToString(hash.Sum(nil))
+	blob := blobName(sum)
+	if _, err := thisRef.blobs.Stat(ctx, blob); err == nil {
+		thisRef.blobs.Remove(ctx, temporary) // kept already
+	} else {
+		if err := vfs.MkdirAll(ctx, thisRef.blobs, path.Dir(blob)); err != nil {
+			return "", 0, err
+		}
+		if err := thisRef.blobs.Rename(ctx, temporary, blob); err != nil {
+			return "", 0, err
+		}
+	}
+	return sum, size, nil
+}
+
+// importedFile is a file of an export, kept in the blob store, to attach
+// to its message when that is posted.
+type importedFile struct {
+	name string
+	sum  string
+	size int64
+}
+
+// keepImported keeps the file name of an export, read from fsys at
+// where; found false when it is not there, too large, or this server
+// keeps no files: the message comes without it.
+func (thisRef *Core) keepImported(ctx context.Context, fsys vfs.FS, where, name string) (importedFile, bool, error) {
+	if thisRef.blobs == nil || fsys == nil {
+		return importedFile{}, false, nil
+	}
+	file, err := fsys.Open(ctx, where)
+	if errors.Is(err, fs.ErrNotExist) {
+		return importedFile{}, false, nil
+	}
+	if err != nil {
+		return importedFile{}, false, err
+	}
+	defer file.Close()
+	sum, size, err := thisRef.keepBlob(ctx, name, file)
+	if errors.Is(err, chatapi.ErrTooLarge) {
+		return importedFile{}, false, nil
+	}
+	return importedFile{name: name, sum: sum, size: size}, err == nil, err
+}
+
+// attachImported attaches files kept from an export to a message
+// imported: uploaded by its author, at its time.
+func (thisRef *tx) attachImported(ctx context.Context, message *chatapi.Message, files []importedFile) error {
+	for position, kept := range files {
+		contentType := mime.TypeByExtension(path.Ext(kept.name))
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+		file := chatapi.File{ID: newID(), Name: kept.name, ContentType: contentType, Size: kept.size, SHA256: kept.sum,
+			UploaderID: message.AuthorID, Created: message.Created}
+		if _, err := thisRef.ExecContext(ctx, `INSERT INTO files (id, sha256, name, content_type, size, uploader_id, channel_id, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			file.ID, file.SHA256, file.Name, file.ContentType, file.Size, file.UploaderID, message.ChannelID, millis(message.Created)); err != nil {
+			return err
+		}
+		if _, err := thisRef.ExecContext(ctx, `INSERT INTO message_files (message_id, file_id, position) VALUES (?, ?, ?)`, message.ID, file.ID, position); err != nil {
+			return err
+		}
+		message.Files = append(message.Files, file)
+	}
+	return nil
 }
 
 // blobName is where a blob is kept: blobs/ab/cd/abcd….

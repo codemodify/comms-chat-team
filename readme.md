@@ -133,7 +133,8 @@ download`), the zip or its `.jsonl`: teams become groups, their channels
 the groups' (named `team-channel` when there are several teams, as each
 has a town-square), users (an admin's role kept), posts at their times,
 replies as threads, reactions, direct and group messages as direct
-conversations. Files are not imported yet.
+conversations, files attached (from the zip, or the folder beside the
+`.jsonl`).
 
 ```sh
 bin/comms-chat-team-server import mattermost --from ~/Downloads/export.zip
@@ -146,7 +147,9 @@ stream archived), users (matched by their e-mail's name; owners and
 admins as admins, guests as guests, bots as bots), messages at their
 times with Zulip's mentions and links as ours, reactions, direct and group
 messages as direct conversations. Zulip's own bots' messages (welcome-bot)
-and notes to self are left out; files too, their links kept.
+and notes to self are left out. The files messages link to are attached
+to them (a file too large for the server, or not in the export, stays a
+link). Imports keep files in the server's files folder.
 
 ```sh
 bin/comms-chat-team-server import zulip --from ~/Downloads/zulip-export-q1.tar.gz

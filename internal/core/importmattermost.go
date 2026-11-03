@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/vfs"
 )
 
 // The lines of Mattermost's bulk export (mmctl export create): a JSON
@@ -72,8 +74,10 @@ type mmPost struct {
 	Message        string       `json:"message"`
 	CreateAt       int64        `json:"create_at"`
 	Reactions      []mmReaction `json:"reactions"`
-	Attachments    []struct{}   `json:"attachments"`
-	Replies        []mmPost     `json:"replies"`
+	Attachments    []struct {
+		Path string `json:"path"`
+	} `json:"attachments"`
+	Replies []mmPost `json:"replies"`
 }
 
 type mmDirectChannel struct {
@@ -85,9 +89,11 @@ type mmDirectChannel struct {
 // (named team-channel when the export has more than one team: every team
 // has a town-square); users are matched by handle, or added; posts keep
 // their times, their replies become threads, their reactions come too;
-// direct and group messages become direct conversations. Files are not
-// imported. It can be run again: what was imported is not imported twice.
-func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export io.Reader) (Imported, error) {
+// direct and group messages become direct conversations. Files attached
+// are read from files (the zip's, or the folder of the .jsonl; nil: none),
+// at their paths. It can be run again: what was imported is not imported
+// twice.
+func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export io.Reader, files vfs.FS) (Imported, error) {
 	var report Imported
 	if err := mustBeAdmin(ctx, thisRef.db, actor); err != nil {
 		return report, err
@@ -122,7 +128,7 @@ func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export i
 	}
 
 	im := &mmImport{core: thisRef, actor: actor, report: &report, users: map[string]string{}, channels: map[string]string{},
-		groups: map[string]string{}, touched: map[string]bool{}}
+		groups: map[string]string{}, touched: map[string]bool{}, files: map[string]importedFile{}}
 	// The teams, channels and people first, in one transaction; then the
 	// posts, a few hundred a transaction: a big export is not one lock held
 	// for minutes.
@@ -154,6 +160,17 @@ func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export i
 	}
 	for start := 0; start < len(posts); start += 300 {
 		batch := posts[start:min(start+300, len(posts))]
+		// The files first, out of the transaction: their bytes are read and
+		// hashed while no one waits on the database.
+		im.files = map[string]importedFile{}
+		for _, line := range batch {
+			if err := im.keep(ctx, files, line.Post); err != nil {
+				return report, err
+			}
+			if err := im.keep(ctx, files, line.DirectPost); err != nil {
+				return report, err
+			}
+		}
 		err := thisRef.update(ctx, func(t *tx) error {
 			for _, line := range batch {
 				var err error
@@ -210,10 +227,41 @@ type mmImport struct {
 	core     *Core
 	actor    Actor
 	report   *Imported
-	users    map[string]string // username → user ID
-	channels map[string]string // our name → channel ID
-	groups   map[string]string // team name → group ID
-	touched  map[string]bool   // channels posted to
+	users    map[string]string       // username → user ID
+	channels map[string]string       // our name → channel ID
+	groups   map[string]string       // team name → group ID
+	touched  map[string]bool         // channels posted to
+	files    map[string]importedFile // the batch's, by their paths
+}
+
+// keep keeps the files of a post and its replies; those not in the
+// export, or too large, are left out.
+func (thisRef *mmImport) keep(ctx context.Context, files vfs.FS, p *mmPost) error {
+	if p == nil {
+		return nil
+	}
+	for _, attachment := range p.Attachments {
+		where := path.Clean(strings.TrimPrefix(attachment.Path, "/"))
+		if _, done := thisRef.files[attachment.Path]; done || where == "." || strings.HasPrefix(where, "..") {
+			continue
+		}
+		for _, at := range []string{where, path.Join("data", where)} { // mmctl's zip keeps them under data/
+			file, found, err := thisRef.core.keepImported(ctx, files, at, path.Base(where))
+			if err != nil {
+				return err
+			}
+			if found {
+				thisRef.files[attachment.Path] = file
+				break
+			}
+		}
+	}
+	for i := range p.Replies {
+		if err := thisRef.keep(ctx, files, &p.Replies[i]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (thisRef *mmImport) team(ctx context.Context, t *tx, team mmTeam) error {
@@ -357,11 +405,17 @@ func (thisRef *mmImport) post(ctx context.Context, t *tx, p mmPost, channelID st
 				return err
 			}
 		}
+		var kept []importedFile
+		for _, attachment := range p.Attachments {
+			if file, ok := thisRef.files[attachment.Path]; ok {
+				kept = append(kept, file)
+			}
+		}
 		text := p.Message
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" && len(kept) == 0 {
 			text = "(an attachment, not imported)"
 		}
-		if root, err = t.postImported(ctx, channel, topic, author, "import:mattermost", clientID, text, time.UnixMilli(p.CreateAt).UTC()); err != nil {
+		if root, err = t.postImported(ctx, channel, topic, author, "import:mattermost", clientID, text, time.UnixMilli(p.CreateAt).UTC(), kept...); err != nil {
 			return err
 		}
 		thisRef.report.Messages++
