@@ -4,7 +4,7 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	newClient, type Client, type ClientapiChannel, type Message, type OutboxItem, type Outgoing, type State, type Topic,
+	newClient, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type State, type Topic,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
@@ -24,9 +24,11 @@ interface Model {
 	marked: Map<string, number>;
 	seen: Map<string, Message>; // messages read so far, by ID: a thread's root, shown above its replies
 	public: Map<string, boolean>; // bridged channels' composer: public replies, switched with Ctrl+P
+	pending: File[]; // files uploaded for the next message
+	blobs: Map<string, string>; // files read, as object URLs
 }
 
-const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map() };
+const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map() };
 let client: Client;
 
 // --- small helpers
@@ -273,9 +275,9 @@ function loadDraft(): void {
 
 async function send(text: string): Promise<void> {
 	const channel = current();
-	if (!channel || !text.trim()) return;
+	if (!channel || (!text.trim() && !model.pending.length)) return;
 	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
-	const out: Outgoing = { channelId: channel.id, text };
+	const out: Outgoing = { channelId: channel.id, text, files: model.pending.map((f) => f.id) };
 	if (channel.bridge) out.public = isPublic(channel);
 	if (model.topic) out.topicId = model.topic;
 	else if (model.threadOf) out.threadOf = model.threadOf;
@@ -289,6 +291,8 @@ async function send(text: string): Promise<void> {
 	const composer = $("composer") as HTMLTextAreaElement;
 	composer.value = "";
 	fitComposer(composer);
+	model.pending = [];
+	drawPending();
 	try {
 		await client.Send(out);
 		void client.SetDraft({ channelId: channel.id, topicId: model.topic || undefined, text: "", saved: new Date().toISOString() });
@@ -316,8 +320,11 @@ function draw(): void {
 				h("div", { class: "status", id: "status" })),
 			h("main", { class: "main" }, h("div", { class: "header", id: "header" }),
 				h("div", { class: "messages", id: "messages", onscroll: onScroll }),
-				h("div", { class: "composer" },
+				h("div", { class: "composer", ondragover: (e: DragEvent) => e.preventDefault(), ondrop: onDrop },
+					h("div", { class: "pending", id: "pending" }),
 					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => fitComposer(e.target as HTMLTextAreaElement) }),
+					h("input", { type: "file", id: "attach", multiple: true, hidden: true, onchange: (e: Event) => { const input = e.target as HTMLInputElement; void uploadAll(input.files); input.value = ""; } }),
+					h("button", { class: "clip", title: "Attach files (or drop them here)", onclick: () => ($("attach") as HTMLInputElement).click() }, "📎"),
 					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Esc leaves a thread"))),
 			h("aside", { class: "panel", id: "panel" })));
 		loadDraft();
@@ -443,7 +450,8 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 				message.public ? (message.externalUrl
 					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
 					: h("span", { class: "public-badge" }, "⇄ public")) : null),
-			h("div", { class: "text" }, text),
+			text ? h("div", { class: "text" }, text) : null,
+			(message.files ?? []).length ? h("div", { class: "files" }, ...(message.files ?? []).map(fileView)) : null,
 			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
 				const users = r.users ?? [];
 				const mine = users.includes(model.state?.me.id ?? "");
@@ -490,6 +498,75 @@ function editLast(): boolean {
 		if (m.authorId === me && !m.deleted) { void edit(m); return true; }
 	}
 	return false;
+}
+
+// --- files
+
+function sizeText(n: number): string {
+	if (n < 1000) return `${n} B`;
+	const units = ["kB", "MB", "GB"];
+	let value = n, unit = -1;
+	while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
+	return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+// blobURL reads a file through the client daemon, once, as an object URL.
+async function blobURL(file: File): Promise<string> {
+	const known = model.blobs.get(file.id);
+	if (known) return known;
+	const stream = await client.Download(file.id);
+	const bytes = await stream.readAll();
+	const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: file.contentType }));
+	model.blobs.set(file.id, url);
+	return url;
+}
+
+async function saveFile(file: File): Promise<void> {
+	try {
+		const link = h("a", { href: await blobURL(file), download: file.name });
+		document.body.append(link);
+		link.click();
+		link.remove();
+	} catch (error) { toast("Not downloaded: " + reason(error)); }
+}
+
+function fileView(file: File): HTMLElement {
+	if (file.contentType.startsWith("image/") && file.size < 8_000_000) {
+		const image = h("img", { class: "preview", alt: file.name, title: file.name + " — click to download", onclick: () => void saveFile(file) });
+		void blobURL(file).then((url) => { image.src = url; }).catch(() => image.replaceWith(fileChip(file)));
+		return image;
+	}
+	return fileChip(file);
+}
+
+function fileChip(file: File): HTMLElement {
+	return h("button", { class: "file", title: "Download", onclick: () => void saveFile(file) }, `📎 ${file.name}`, h("span", { class: "size" }, sizeText(file.size)));
+}
+
+async function uploadAll(files: FileList | null | undefined): Promise<void> {
+	const channel = current();
+	if (!channel || !files) return;
+	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
+	for (const f of Array.from(files)) {
+		try {
+			const kept = await client.Upload({ channelId: channel.id, name: f.name, contentType: f.type || undefined }, f.stream() as ReadableStream<Uint8Array>);
+			model.pending.push(kept);
+			drawPending();
+		} catch (error) { toast(`${f.name} not attached: ${reason(error)}`); }
+	}
+	focusComposer();
+}
+
+function onDrop(event: DragEvent): void {
+	event.preventDefault();
+	void uploadAll(event.dataTransfer?.files);
+}
+
+function drawPending(): void {
+	const area = document.getElementById("pending");
+	if (!area) return;
+	area.replaceChildren(...model.pending.map((f, i) => h("span", { class: "file" }, `📎 ${f.name}`, h("span", { class: "size" }, sizeText(f.size)),
+		h("button", { class: "remove", title: "Leave out", onclick: () => { model.pending.splice(i, 1); drawPending(); } }, "×"))));
 }
 
 function outboxRow(out: OutboxItem): HTMLElement {

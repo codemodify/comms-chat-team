@@ -16,6 +16,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/attach"
 	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/widget"
 )
@@ -42,6 +43,7 @@ type GUI struct {
 	more     bool
 	marked   map[string]int64
 	public   map[string]bool // bridged channels' composer: public replies, switched with Ctrl+P
+	pending  []chatapi.File  // files uploaded for the next message
 	seen     map[string]chatapi.Message
 	shown    bool // a conversation was read and shown
 	rows     []sideRow
@@ -186,6 +188,8 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("Res&olve topic", "", thisRef.toggleResolved),
 			&widgets.MenuItem{Separator: true},
 			item("Send &publicly (bridged channels)", "Ctrl+P", thisRef.togglePublic),
+			item("Attach a &file…", "Ctrl+U", thisRef.attachFile),
+			item("&Save the message's files", "Ctrl+Shift+S", func() { thisRef.act("save", thisRef.transcript.selectedID()) }),
 			&widgets.MenuItem{Separator: true},
 			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
 			item("&Discard unsent", "Alt+X", func() { thisRef.outbox(false) }),
@@ -556,6 +560,9 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		e.tag = tag
 		e.grouped = previous != nil && previous.AuthorID == m.AuthorID && tag == "" && m.Created.Sub(previous.Created) < 5*time.Minute
 		var notes []string
+		for _, f := range m.Files {
+			notes = append(notes, attach.Label(f))
+		}
 		for _, r := range m.Reactions {
 			notes = append(notes, fmt.Sprintf("%s %d", r.Emoji, len(r.Users)))
 		}
@@ -701,6 +708,12 @@ func (thisRef *GUI) drawStatus() {
 		}
 	}
 	right := ""
+	for _, f := range thisRef.pending {
+		right += attach.Label(f) + "  "
+	}
+	if len(thisRef.pending) > 0 {
+		right += "(Return sends)  "
+	}
 	if pending > 0 {
 		right += fmt.Sprintf("%d sending  ", pending)
 	}
@@ -819,7 +832,7 @@ func (thisRef *GUI) markRead() {
 func (thisRef *GUI) send() {
 	text := thisRef.composer.Text
 	c := thisRef.current()
-	if strings.TrimSpace(text) == "" || c == nil {
+	if strings.TrimSpace(text) == "" && len(thisRef.pending) == 0 || c == nil {
 		return
 	}
 	if !c.Member {
@@ -827,6 +840,9 @@ func (thisRef *GUI) send() {
 		return
 	}
 	out := clientapi.Outgoing{ChannelID: c.ID, Text: text}
+	for _, f := range thisRef.pending {
+		out.Files = append(out.Files, f.ID)
+	}
 	if c.Bridge != "" {
 		public := thisRef.isPublic(c)
 		out.Public = &public
@@ -847,6 +863,8 @@ func (thisRef *GUI) send() {
 		return
 	}
 	thisRef.composer.SetText("")
+	thisRef.pending = nil
+	thisRef.drawStatus()
 	draft := clientapi.Draft{ChannelID: c.ID, TopicID: thisRef.topic}
 	thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset())
 	go func() {
@@ -1174,6 +1192,24 @@ func (thisRef *GUI) act(action, id string) {
 		}()
 	}
 	switch action {
+	case "save":
+		if len(target.Files) == 0 {
+			thisRef.toast("The message has no files.")
+			return
+		}
+		files := target.Files
+		go func() {
+			for _, f := range files {
+				path, err := attach.Save(thisRef.ctx, thisRef.client, f, attach.Downloads())
+				thisRef.post(func() {
+					if err != nil {
+						thisRef.toast("Not saved: " + reason(err))
+						return
+					}
+					thisRef.toast("Saved " + path)
+				})
+			}
+		}()
 	case "thumbsup":
 		react("👍")
 	case "react":
@@ -1207,6 +1243,37 @@ func (thisRef *GUI) act(action, id string) {
 		}
 		thisRef.dialog("Delete the message?", label, nil, widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Delete", remove))
 	}
+}
+
+// attachFile asks for a file with desktop-ui's file dialog, uploads it,
+// and keeps it for the next message.
+func (thisRef *GUI) attachFile() {
+	c := thisRef.current()
+	if c == nil || !c.Member {
+		return
+	}
+	widgets.ShowFileDialog(thisRef.root, widgets.FileDialogOptions{Title: "Attach a file", OnPick: thisRef.attachPath})
+}
+
+// attachPath uploads the file at path for the next message.
+func (thisRef *GUI) attachPath(path string) {
+	c := thisRef.current()
+	if c == nil {
+		return
+	}
+	id := c.ID
+	go func() {
+		f, err := attach.Upload(thisRef.ctx, thisRef.client, id, path)
+		thisRef.post(func() {
+			if err != nil {
+				thisRef.toast("Not attached: " + reason(err))
+				return
+			}
+			thisRef.pending = append(thisRef.pending, f)
+			thisRef.drawStatus()
+			thisRef.composer.RequestFocus()
+		})
+	}()
 }
 
 // editLast edits the user's last message on the screen.

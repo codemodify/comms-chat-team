@@ -118,8 +118,11 @@ func (thisRef *transcript) relayout(w float32) {
 		if e.tag != "" {
 			text = "‹" + e.tag + "›  " + text
 		}
-		lines := body.Wrap(text, textW)
-		if len(lines) == 0 {
+		var lines []string
+		if strings.TrimSpace(text) != "" {
+			lines = body.Wrap(text, textW)
+		}
+		if len(lines) == 0 && e.note == "" {
 			lines = []string{""}
 		}
 		var note []string
@@ -197,12 +200,14 @@ func (thisRef *transcript) Paint(ctx *paint2d.Context) {
 			body.Draw(ctx, line, paint2d.Pt(x, y), color)
 			y += body.Height()
 		}
-		noteColor := palette.Accent
+		// Muted, which every look makes readable on its ground (an accent
+		// may be as dark as the ground, or the selection's own colour).
+		noteColor := palette.TextMuted
 		switch {
 		case e.noteBad:
 			noteColor = palette.Danger
 		case i == thisRef.selected:
-			noteColor = palette.Text // the accent may be the selection's own colour
+			noteColor = palette.Text
 		}
 		for _, line := range row.note {
 			muted.Draw(ctx, line, paint2d.Pt(x, y), noteColor)

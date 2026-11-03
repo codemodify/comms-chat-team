@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +18,7 @@ import (
 	"goframework.io/app-spec/protocol"
 	"goframework.io/events"
 	"goframework.io/terminal-ui/uitest"
+	disk "goframework.io/vfs-source-disk"
 )
 
 // stack is a server with an org, and ana's client daemon connected to it.
@@ -32,7 +34,12 @@ func newStack(t *testing.T) *stack {
 	ctx := context.Background()
 	bus := events.New()
 	t.Cleanup(func() { bus.Close(context.Background()) })
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus)})
+	blobs, err := disk.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { blobs.Close() })
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus), Blobs: blobs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,6 +245,33 @@ func TestTUI(t *testing.T) {
 	t.Logf("search:\n%s", driver.Screen())
 	driver.Press("down", "enter")
 	driver.Wait(shows(driver, "#support › Billing"))
+	// A file: Alt+U, its path; Enter sends it; s on the message saves it.
+	view.openChannel(s.general.ID)
+	driver.Wait(shows(driver, "#general  —  everything"))
+	notes := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(notes, []byte("meeting notes\n"), 0o600)
+	driver.Press("alt+u")
+	driver.Wait(shows(driver, "Attach a file"))
+	driver.Type(notes)
+	driver.Press("enter")
+	driver.Wait(shows(driver, "📎 notes.txt", "(Enter sends)"))
+	driver.Press("enter")
+	driver.Wait(shows(driver, "📎 notes.txt (14 B)"))
+	downloads := t.TempDir()
+	t.Setenv("XDG_DOWNLOAD_DIR", downloads)
+	view.pane.Focus()
+	for _, m := range view.messages {
+		if len(m.Files) == 1 {
+			view.pane.selected = m.ID
+		}
+	}
+	driver.Press("s")
+	driver.Wait(func() bool {
+		data, _ := os.ReadFile(filepath.Join(downloads, "notes.txt"))
+		return string(data) == "meeting notes\n"
+	})
+	view.composer.Focus()
+
 	// A bridged channel: marked, internal notes by default, Ctrl+P for
 	// public replies, which go to the platform's queue.
 	social, _ := s.core.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "social"})
@@ -266,7 +300,7 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "‹⇄ public› Yes, it does."))
 	t.Logf("a bridged channel:\n%s", driver.Screen())
 
-	if texts := s.texts(t, s.general.ID); len(texts) != 5 {
+	if texts := s.texts(t, s.general.ID); len(texts) != 6 {
 		t.Fatalf("#general on the server: %q", texts)
 	}
 }

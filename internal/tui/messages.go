@@ -67,7 +67,7 @@ func newMessagePane() *messagePane {
 		return true
 	}})
 	for _, action := range []struct{ name, title, key string }{
-		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"},
+		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"}, {"save", "Save files", "s"},
 	} {
 		pane.AddCommand(ui.Command{Name: "messages." + action.name, Title: action.title, Keys: []string{action.key}, Handle: func() bool {
 			if pane.selected == "" || pane.act == nil {

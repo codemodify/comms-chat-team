@@ -34,6 +34,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/attach"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	"github.com/codemodify/comms-chat-team/internal/webui"
@@ -73,7 +74,8 @@ type SetupFlags struct {
 type SendFlags struct {
 	Channel string `flagName:"channel" flagRequired:"true" flagDescription:"The channel's name"`
 	Topic   string `flagName:"topic" flagDescription:"The topic's title, made when there is none"`
-	Text    string `flagName:"text" flagRequired:"true" flagDescription:"The message"`
+	Text    string `flagName:"text" flagDescription:"The message"`
+	File    string `flagName:"file" flagDescription:"A file to attach, by its path"`
 	Public  bool   `flagName:"public" flagDescription:"In a bridged channel: send it to the platform"`
 	Note    bool   `flagName:"note" flagDescription:"In a bridged channel: keep it an internal note"`
 }
@@ -399,6 +401,13 @@ func send(invocation *cliflags.Invocation) error {
 		return err
 	}
 	out := clientapi.Outgoing{ChannelID: channel.ID, TopicTitle: flags.Topic, Text: flags.Text}
+	if flags.File != "" {
+		file, err := attach.Upload(ctx, c, channel.ID, flags.File)
+		if err != nil {
+			return err
+		}
+		out.Files = []string{file.ID}
+	}
 	if flags.Public || flags.Note {
 		public := flags.Public
 		out.Public = &public

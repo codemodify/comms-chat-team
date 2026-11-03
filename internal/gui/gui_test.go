@@ -22,6 +22,7 @@ import (
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/events"
 	paint2d "goframework.io/graphics-paint2d"
+	disk "goframework.io/vfs-source-disk"
 )
 
 // stack is a server with an org, and ana's client daemon connected to it.
@@ -37,7 +38,12 @@ func newStack(t *testing.T) *stack {
 	ctx := context.Background()
 	bus := events.New()
 	t.Cleanup(func() { bus.Close(context.Background()) })
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus)})
+	blobs, err := disk.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { blobs.Close() })
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus), Blobs: blobs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +308,31 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the topic opened from the result", func() bool {
 		return strings.Contains(w.gui.title.Text, "# support") && strings.Contains(w.gui.title.Text, "Billing")
 	})
+
+	// A file: attached, sent with Return, shown, saved.
+	w.gui.openChannel(s.general.ID)
+	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" })
+	notes := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(notes, []byte("meeting notes\n"), 0o600)
+	w.gui.attachPath(notes)
+	w.waitFor("the file attached", func() bool { return len(w.gui.pending) == 1 })
+	w.session.Focus(w.gui.composer)
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("the file shown", func() bool {
+		return slices.ContainsFunc(w.gui.transcript.entries, func(e entry) bool { return strings.Contains(e.note, "📎 notes.txt (14 B)") })
+	})
+	downloads := t.TempDir()
+	t.Setenv("XDG_DOWNLOAD_DIR", downloads)
+	for _, m := range w.gui.messages {
+		if len(m.Files) == 1 {
+			w.gui.act("save", m.ID)
+		}
+	}
+	w.waitFor("the file saved", func() bool {
+		data, _ := os.ReadFile(filepath.Join(downloads, "notes.txt"))
+		return string(data) == "meeting notes\n"
+	})
+	w.shot("8-file.png")
 
 	// A bridged channel: internal notes by default, Ctrl+P for public
 	// replies, which go to the platform's queue.

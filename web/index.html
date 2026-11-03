@@ -90,6 +90,17 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .header .mode { border-color: var(--line); }
 .header .mode.public { background: #e8912d; border-color: #e8912d; color: #fff; }
 .public-badge { margin-left: 6px; font-size: 11px; color: #c46a0c; border: 1px solid #e8912d; border-radius: 8px; padding: 0 6px; text-decoration: none; }
+.composer { position: relative; }
+.composer .clip { position: absolute; right: 10px; top: 8px; font-size: 18px; opacity: .7; }
+.composer .clip:hover { opacity: 1; }
+.composer textarea { padding-right: 40px !important; }
+.pending { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+.pending:empty { display: none; }
+.file { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; background: var(--panel); font-size: 14px; }
+.file .size { color: var(--muted); font-size: 12px; }
+.file .remove { color: var(--muted); padding: 0 2px; }
+.files { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+.preview { max-width: 360px; max-height: 240px; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
 .composer textarea { width: 100%; border: 0; resize: none; background: transparent; color: inherit; font: inherit; padding: 10px 12px; outline: none; max-height: 40vh; }
 .composer .hint { font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
 

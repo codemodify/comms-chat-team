@@ -16,6 +16,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/attach"
 	ui "goframework.io/terminal-ui"
 	text "goframework.io/terminal-ui-text"
 	widgets "goframework.io/terminal-ui-widgets"
@@ -43,6 +44,7 @@ type TUI struct {
 	more     bool // older messages than those shown
 	marked   map[string]int64
 	public   map[string]bool            // bridged channels' composer: public replies (else internal notes), switched with Ctrl+P
+	pending  []chatapi.File             // files uploaded for the next message
 	seen     map[string]chatapi.Message // messages read so far: a thread's root, shown above its replies
 
 	entries      []entry
@@ -151,6 +153,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.newTopic", Title: "New topic", Keys: []string{"ctrl+t"}, Run: thisRef.showNewTopic},
 		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
 		{Name: "chat.public", Title: "Public/internal", Keys: []string{"ctrl+p"}, Run: thisRef.togglePublic},
+		{Name: "chat.attach", Title: "Attach", Keys: []string{"alt+u"}, Run: thisRef.attachFile},
 		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
 		{Name: "outbox.retry", Title: "Retry", Keys: []string{"alt+r"}, Run: func() { thisRef.outbox(true) }},
 		{Name: "outbox.discard", Title: "Discard", Keys: []string{"alt+x"}, Run: func() { thisRef.outbox(false) }},
@@ -728,6 +731,9 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 			it.tag = strings.TrimSpace(tag + " " + it.tag)
 		}
 		var notes []string
+		for _, file := range message.Files {
+			notes = append(notes, attach.Label(file))
+		}
 		if reactions := reactionsText(message.Reactions); reactions != "" {
 			notes = append(notes, reactions)
 		}
@@ -818,6 +824,24 @@ func (thisRef *TUI) act(action, id string) {
 		})
 	}
 	switch action {
+	case "save":
+		if len(target.Files) == 0 {
+			widgets.Notify(thisRef.app, "The message has no files.", widgets.Info)
+			return
+		}
+		files := target.Files
+		thisRef.app.Go(func(ctx context.Context) {
+			for _, file := range files {
+				path, err := attach.Save(ctx, thisRef.client, file, attach.Downloads())
+				thisRef.app.Do(func() {
+					if err != nil {
+						widgets.Notify(thisRef.app, "Not saved: "+message(err), widgets.Failure)
+						return
+					}
+					widgets.Notify(thisRef.app, "Saved "+path, widgets.Success)
+				})
+			}
+		})
 	case "thumbsup":
 		react("👍")
 	case "react":
@@ -850,6 +874,30 @@ func (thisRef *TUI) act(action, id string) {
 			})
 		})
 	}
+}
+
+// attachFile asks for a file's path, uploads it, and keeps it for the
+// next message.
+func (thisRef *TUI) attachFile() {
+	channel := thisRef.current()
+	if channel == nil || !channel.Member {
+		return
+	}
+	id := channel.ID
+	thisRef.askLine("Attach a file", "its path: ~/Documents/plan.pdf", "", func(path string) {
+		thisRef.app.Go(func(ctx context.Context) {
+			file, err := attach.Upload(ctx, thisRef.client, id, path)
+			thisRef.app.Do(func() {
+				if err != nil {
+					widgets.Notify(thisRef.app, "Not attached: "+message(err), widgets.Failure)
+					return
+				}
+				thisRef.pending = append(thisRef.pending, file)
+				thisRef.showStatus()
+				thisRef.composer.Focus()
+			})
+		})
+	})
 }
 
 // askLine asks for a line in a dialog, filled with text, and gives what
@@ -926,7 +974,7 @@ func (thisRef *TUI) markRead() {
 // --- sending
 
 func (thisRef *TUI) send(message string) {
-	if strings.TrimSpace(message) == "" {
+	if strings.TrimSpace(message) == "" && len(thisRef.pending) == 0 {
 		return
 	}
 	channel := thisRef.current()
@@ -938,6 +986,11 @@ func (thisRef *TUI) send(message string) {
 		return
 	}
 	out := clientapi.Outgoing{ChannelID: channel.ID, Text: message}
+	for _, file := range thisRef.pending {
+		if file.ID != "" {
+			out.Files = append(out.Files, file.ID)
+		}
+	}
 	if channel.Bridge != "" {
 		public := thisRef.isPublic(channel)
 		out.Public = &public
@@ -959,6 +1012,8 @@ func (thisRef *TUI) send(message string) {
 		return
 	}
 	thisRef.composer.SetText("")
+	thisRef.pending = nil
+	thisRef.showStatus()
 	thisRef.pane.reset()
 	key := clientapi.Draft{ChannelID: channel.ID, TopicID: thisRef.topic}
 	thisRef.app.Go(func(ctx context.Context) {
@@ -1058,6 +1113,12 @@ func (thisRef *TUI) showStatus() {
 		}
 	}
 	right := ""
+	for _, file := range thisRef.pending {
+		right += attach.Label(file) + " "
+	}
+	if len(thisRef.pending) > 0 {
+		right += "(Enter sends) "
+	}
 	if pending > 0 {
 		right += fmt.Sprintf("%d sending ", pending)
 	}

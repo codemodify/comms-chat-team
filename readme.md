@@ -6,9 +6,9 @@ other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
-mentions and notifications, reactions, edits and deletes, and the bridges'
-core with a fake connector; files and the real platforms' connectors come
-next. The design is
+mentions and notifications, reactions, edits and deletes, files, an
+importer of Slack exports, and the bridges' core with a fake connector;
+agents (MCP) and the real platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -152,6 +152,17 @@ that is a folder: what happens there is a line appended to its
 `inbox.jsonl`, what it publishes appears in its `outbox.jsonl`. The real
 platforms come next, one at a time ([docs/bridges.md](docs/bridges.md),
 section 10).
+
+# files
+Files are attached to messages: the terminal's Alt+U (a path) and `s` on a
+message to save its files into the downloads folder; the desktop's
+Conversation › Attach a file (Ctrl+U, desktop-ui's file dialog) and Save the
+message's files (Ctrl+Shift+S); the web's 📎 or a drop on the composer,
+images shown, a click downloading; `comms-chat-teamd send --file`. The
+server keeps each file by its content's SHA-256 (the same bytes kept once)
+in its `files` folder, up to `maxFileMiB` (50); only those who see a
+message with the file read it. Uploads and downloads stream over the same
+connections as everything else.
 
 # reactions, edits, deletes
 Any member reacts to a message with an emoji, once per emoji (the same one
