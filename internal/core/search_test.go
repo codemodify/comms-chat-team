@@ -112,7 +112,11 @@ func TestSearchMigratesOldDatabases(t *testing.T) {
 	_, token, _ := old.Init(ctx, "Acme", NewUser{Handle: "ana"}, "")
 	ana, _ := old.Authenticate(ctx, token)
 	general, _ := old.CreateChannel(ctx, ana, chatapi.NewChannel{Name: "general"})
-	old.Send(ctx, ana, chatapi.Outgoing{ChannelID: general.ID, Text: "written before search existed", ClientMsgID: "1"})
+	// A message as schema 1 holds it (today's Send writes later columns).
+	if _, err := old.db.Exec(`INSERT INTO messages (id, channel_id, seq, author_id, device_id, client_msg_id, text, created) VALUES ('m1', ?, 1, ?, ?, '1', 'written before search existed', 0)`,
+		general.ID, ana.UserID, ana.DeviceID); err != nil {
+		t.Fatal(err)
+	}
 	old.Close()
 	migrations = all
 

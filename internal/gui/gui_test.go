@@ -51,6 +51,7 @@ func newStack(t *testing.T) *stack {
 	group, _ := c.CreateGroup(ctx, s.ana, chatapi.NewGroup{Name: "Acme Corp"})
 	c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "acme-onboarding", GroupID: group.ID})
 	c.JoinChannel(ctx, s.bob, s.general.ID)
+	c.JoinChannel(ctx, s.bob, s.help.ID)
 	for i, text := range []string{"Morning all. The build machine is back up.", "It was the switch in the cupboard, again."} {
 		c.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: text, ClientMsgID: "b" + string(rune('0'+i))})
 	}
@@ -105,17 +106,20 @@ func (thisRef *loop) run() {
 }
 
 type window struct {
-	t       *testing.T
-	gui     *GUI
-	loop    *loop
-	session *uitest.Session
+	t        *testing.T
+	notified []string
+	gui      *GUI
+	loop     *loop
+	session  *uitest.Session
 }
 
 func open(t *testing.T, s *stack) *window {
 	l := &loop{}
 	g := New(s.daemon, l.post)
+	w := &window{t: t, gui: g, loop: l}
+	g.SetNotifier(func(title, body string, open func()) { w.notified = append(w.notified, title+": "+body) })
 	t.Cleanup(g.Close)
-	w := &window{t: t, gui: g, loop: l, session: uitest.Mount(g.Root(), paint2d.XYWH(0, 0, 1280, 760))}
+	w.session = uitest.Mount(g.Root(), paint2d.XYWH(0, 0, 1280, 760))
 	g.Start()
 	return w
 }
@@ -234,6 +238,10 @@ func TestGUI(t *testing.T) {
 	})
 	w.waitFor("the message in the topic", w.shows("The invoice total is wrong"))
 	w.shot("3-topic.png")
+
+	// A mention: a desktop notification, and the channel's count.
+	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.help.ID, TopicTitle: "Billing", Text: "@ana it was the tax rate", ClientMsgID: "b10"})
+	w.waitFor("the notification", func() bool { return slices.Contains(w.notified, "Bob Smith in #support: @ana it was the tax rate") })
 
 	// Search: the dialog, Return, the results; Return on one opens it.
 	w.gui.step(-1, false) // back to #general

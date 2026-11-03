@@ -61,6 +61,15 @@ type GUI struct {
 
 	dirty   chan struct{}
 	loading sync.Mutex
+	// notify shows a desktop notification; open, run on the UI thread
+	// when it is clicked, opens the conversation. nil shows none.
+	notify func(title, body string, open func())
+}
+
+// SetNotifier gives the window a way to show desktop notifications; it is
+// called on the UI thread.
+func (thisRef *GUI) SetNotifier(notify func(title, body string, open func())) {
+	thisRef.notify = notify
 }
 
 // sideRow is a row of the channel list: a group's title, or a channel.
@@ -191,9 +200,21 @@ func (thisRef *GUI) follow() {
 			sleep(thisRef.ctx, time.Second)
 			continue
 		}
-		for _, err := range updates {
+		for update, err := range updates {
 			if err != nil {
 				break
+			}
+			if update.Kind == clientapi.Notify && update.Notify != nil && thisRef.notify != nil {
+				note := *update.Notify
+				// On the UI thread, as everything the window does.
+				thisRef.post(func() {
+					thisRef.notify(note.Title, note.Body, func() {
+						thisRef.openChannel(note.Message.ChannelID)
+						if note.Message.TopicID != "" {
+							thisRef.openTopic(note.Message.TopicID)
+						}
+					})
+				})
 			}
 			thisRef.requestReload()
 		}
@@ -368,10 +389,17 @@ func (thisRef *GUI) rowText(i int) string {
 }
 
 func (thisRef *GUI) rowDetail(i int) string {
-	if i >= len(thisRef.rows) || thisRef.rows[i].channel == nil || thisRef.rows[i].channel.Unread == 0 || !thisRef.rows[i].channel.Member {
+	if i >= len(thisRef.rows) || thisRef.rows[i].channel == nil || !thisRef.rows[i].channel.Member {
 		return ""
 	}
-	return fmt.Sprint(thisRef.rows[i].channel.Unread)
+	c := thisRef.rows[i].channel
+	switch {
+	case c.Mentions > 0:
+		return fmt.Sprintf("@%d", c.Mentions)
+	case c.Unread > 0:
+		return fmt.Sprint(c.Unread)
+	}
+	return ""
 }
 
 func (thisRef *GUI) drawHeader() {
@@ -507,6 +535,7 @@ func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 	} else if m.Edited != nil {
 		e.text += "  (edited)"
 	}
+	e.mention = slices.Contains(m.Mentions, thisRef.state.Me.ID)
 	return e
 }
 

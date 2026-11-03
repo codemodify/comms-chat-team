@@ -124,8 +124,18 @@ type Channel struct {
 	chatapi.Channel
 	// Member reports whether the user is a member.
 	Member bool `json:"member"`
-	// Unread is how many messages came after the user's read pointer.
-	Unread int64 `json:"unread"`
+	// Unread is how many messages came after the user's read pointer;
+	// Mentions how many of them mention the user.
+	Unread   int64 `json:"unread"`
+	Mentions int64 `json:"mentions"`
+}
+
+// Notification is a message the user should hear of: it mentions them.
+type Notification struct {
+	Message chatapi.Message `json:"message"`
+	// Title and Body are what a desktop notification says.
+	Title string `json:"title"`
+	Body  string `json:"body"`
 }
 
 // Outgoing is a message to send: where, as chatapi.Outgoing says, and its
@@ -185,6 +195,7 @@ type Update struct {
 	Connection *Connection    `json:"connection,omitempty"`
 	Outbox     *OutboxItem    `json:"outbox,omitempty"`
 	Draft      *Draft         `json:"draft,omitempty"`
+	Notify     *Notification  `json:"notify,omitempty"`
 }
 
 // UpdateKind names what an Update tells.
@@ -203,6 +214,9 @@ const (
 	OutboxChanged UpdateKind = "outbox"
 	// DraftChanged: a draft was saved or dropped.
 	DraftChanged UpdateKind = "draft"
+	// Notify: a message the user should hear of (Notify): one mentioning
+	// them, told as it comes, not when caught up with after a while away.
+	Notify UpdateKind = "notify"
 )
 
 // The errors the client daemon answers, besides chatapi's (which pass

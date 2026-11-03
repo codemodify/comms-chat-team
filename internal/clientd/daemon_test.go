@@ -323,3 +323,33 @@ func countResyncs(t *testing.T, d *Daemon) int {
 	}
 	return count
 }
+
+func TestMentionsAndNotifications(t *testing.T) {
+	s, d, general, _ := setup(t)
+	ctx := context.Background()
+	_, bobToken, _ := s.core.AddUser(ctx, core.NewUser{Handle: "bob", Name: "Bob"}, "phone")
+	bob, _ := s.core.Authenticate(ctx, bobToken)
+	s.core.JoinChannel(ctx, bob, general.ID)
+	from := state(t, d).LastUpdateID
+	if _, err := s.core.Send(ctx, bob, chatapi.Outgoing{ChannelID: general.ID, Text: "@ana have a look", ClientMsgID: "m"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the mention counted", func() bool { return state(t, d).Channels[0].Mentions == 1 })
+	updates, err := d.cache.updates(ctx, from, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var told *clientapi.Notification
+	for _, update := range updates {
+		if update.Kind == clientapi.Notify {
+			told = update.Notify
+		}
+	}
+	if told == nil || told.Title != "Bob in #general" || told.Body != "@ana have a look" {
+		t.Fatalf("the notification: %+v", told)
+	}
+	if err := d.MarkRead(ctx, chatapi.ReadMark{ChannelID: general.ID, Seq: state(t, d).Channels[0].LastSeq}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the mention read", func() bool { return state(t, d).Channels[0].Mentions == 0 })
+}

@@ -39,6 +39,7 @@ export interface ClientapiChannel {
 	members?: string[] | null;
 	member: boolean;
 	unread: number;
+	mentions: number;
 }
 
 export interface Connection {
@@ -110,6 +111,7 @@ export interface Message {
 	edited?: string | null;
 	deleted?: boolean;
 	clientMsgId?: string;
+	mentions?: string[] | null;
 }
 
 export interface MessageEdit {
@@ -128,6 +130,12 @@ export interface NewChannel {
 export interface NewGroup {
 	name: string;
 	description?: string;
+}
+
+export interface Notification {
+	message: Message;
+	title: string;
+	body: string;
 }
 
 export interface Org {
@@ -232,6 +240,7 @@ export interface Update {
 	connection?: Connection | null;
 	outbox?: OutboxItem | null;
 	draft?: Draft | null;
+	notify?: Notification | null;
 }
 
 export interface User {

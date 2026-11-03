@@ -138,11 +138,22 @@ async function follow(): Promise<void> {
 			const state = await client.State();
 			await reload();
 			const updates = await client.Updates(state.lastUpdateId);
-			for await (const _ of updates) { schedule(); }
+			for await (const update of updates) {
+				if (update.kind === "notify" && update.notify) notify(update.notify.title, update.notify.body, update.notify.message.channelId, update.notify.message.topicId ?? "");
+				schedule();
+			}
 		} catch {
 			await new Promise((resolve) => setTimeout(resolve, 1000));
 		}
 	}
+}
+
+// notify shows a browser notification, once the person allowed them; a
+// click on it opens the conversation.
+function notify(title: string, body: string, channel: string, topic: string): void {
+	if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
+	const note = new Notification(title, { body, tag: channel });
+	note.onclick = () => { window.focus(); open(channel, topic); note.close(); };
 }
 
 let scheduled = 0;
@@ -303,7 +314,8 @@ function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement 
 	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && "unread", channel.id === model.channel && "active"];
 	return h("button", { class: classes.filter(Boolean).join(" "), onclick: () => open(channel.id), title: channel.purpose ?? "" },
 		h("span", { class: "name" }, (channel.private ? "🔒 " : "# ") + channel.name),
-		channel.unread > 0 && channel.member ? h("span", { class: "badge" }, String(channel.unread)) : null);
+		channel.mentions > 0 && channel.member ? h("span", { class: "badge mention" }, "@" + channel.mentions)
+			: channel.unread > 0 && channel.member ? h("span", { class: "badge" }, String(channel.unread)) : null);
 }
 
 function drawSidebar(): void {
@@ -384,7 +396,8 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 	const gutter = grouped
 		? h("div", { class: "time-gutter" }, clockTime(message.created))
 		: h("div", { class: "avatar", style: `background:${avatarColor(message.authorId)}` }, nameOf(message.authorId).slice(0, 1).toUpperCase());
-	return h("div", { class: "message" + (message.deleted ? " deleted" : "") + (root ? " root" : ""), "data-id": message.id },
+	const mentionsMe = (message.mentions ?? []).includes(model.state?.me.id ?? "");
+	return h("div", { class: "message" + (message.deleted ? " deleted" : "") + (root ? " root" : "") + (mentionsMe ? " mention" : ""), "data-id": message.id },
 		gutter,
 		h("div", {},
 			grouped ? null : h("div", {}, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
@@ -444,7 +457,11 @@ function drawStatus(): void {
 	const failed = outbox.filter((o) => o.state === "failed").length, pending = outbox.length - failed;
 	if (pending) text += ` · ${pending} sending`;
 	if (failed) text += ` · ${failed} not sent`;
-	$("status").replaceChildren(h("span", { class: "dot " + c.state }), text);
+	const askNotify = "Notification" in window && Notification.permission === "default"
+		? h("button", { class: "allow", onclick: () => void Notification.requestPermission().then(() => drawStatus()) }, "Allow notifications") : null;
+	$("status").replaceChildren(h("span", { class: "dot " + c.state }), text, ...(askNotify ? [askNotify] : []));
+	const mentions = channels().reduce((sum, ch) => sum + (ch.member ? ch.mentions : 0), 0);
+	document.title = (mentions ? `(${mentions}) ` : "") + (state.known ? state.org.name + " · " : "") + "comms-chat-team";
 }
 
 function scrollToBottom(): void {

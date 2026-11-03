@@ -183,6 +183,34 @@ Would fix it: a `Session.Post(func())` (or the Host offering one) with
 holds, as terminal-ui's driver does, so a view takes the same `post`
 function in the application and in its tests.
 
+### 9. A toast over a bordered layout loses its first character
+
+terminal-ui-widgets' `Notify`, in comms-chat-team's TUI (120 × 30: a
+bordered list, a column with a bordered text area at its foot, a bordered
+list at the right), draws the toast one column narrower than it measured
+and without its text's first character: "@bob in #general: @ana can you
+check the build?" shows as
+
+```
+╭─────────────────────────────────────╮
+│ bob in #general: @ana can you check │
+│ the build?                          │
+╰─────────────────────────────────────╯
+```
+
+39 cells wide, the line being the 36 characters the toast's `Measure`
+wrapped (its box 40), less the first; `ui.Wrap` at 35, which its `Paint`
+would use at 39, gives "@bob in #general: @ana can you" / "check the
+build?", so neither the measure nor the paint is what is on the screen.
+Ctrl+L (everything painted again) shows the same, so it is not the
+renderer's diff. The same toast over a lone label, at 120 and at 80
+columns, is drawn whole and right. Seen in internal/tui/tui_test.go
+(`TestTUI`, the mention's toast), against 44aadd3; not narrowed further.
+
+Would fix it: the corner placement and the toast's arranging agreeing on
+its width (the toast laid out in the width it measured, or measuring in
+what the corner leaves it), and a test of a toast over bordered panes.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

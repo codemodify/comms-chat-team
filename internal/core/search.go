@@ -167,8 +167,12 @@ func (thisRef *Core) Search(ctx context.Context, actor Actor, query chatapi.Sear
 			var created int64
 			var edited sql.NullInt64
 			m := &hit.Message
-			if err := rows.Scan(&m.ID, &m.ChannelID, &m.TopicID, &m.Seq, &m.AuthorID, &m.ClientMsgID, &m.Text, &created, &edited, &m.Deleted, &hit.Snippet); err != nil {
+			var mentions string
+			if err := rows.Scan(&m.ID, &m.ChannelID, &m.TopicID, &m.Seq, &m.AuthorID, &m.ClientMsgID, &m.Text, &created, &edited, &m.Deleted, &mentions, &hit.Snippet); err != nil {
 				return err
+			}
+			if mentions != "" {
+				m.Mentions = strings.Split(mentions, ",")
 			}
 			m.Created, m.Edited = fromMillis(created), fromNullMillis(edited)
 			results.Hits = append(results.Hits, hit)
@@ -185,4 +189,4 @@ func (thisRef *Core) Search(ctx context.Context, actor Actor, query chatapi.Sear
 }
 
 // searchColumns are messageColumns of the table m.
-const searchColumns = `m.id, m.channel_id, COALESCE(m.topic_id, ''), m.seq, m.author_id, m.client_msg_id, m.text, m.created, m.edited, m.deleted`
+const searchColumns = `m.id, m.channel_id, COALESCE(m.topic_id, ''), m.seq, m.author_id, m.client_msg_id, m.text, m.created, m.edited, m.deleted, m.mentions`

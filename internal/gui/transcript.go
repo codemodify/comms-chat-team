@@ -25,6 +25,7 @@ type entry struct {
 	noteBad bool
 	grouped bool // the author's previous message is just above: no header
 	root    bool // a thread's first message, drawn with a rule under it
+	mention bool // it mentions the user: marked at its side
 }
 
 // transcript shows a conversation's messages, wrapped, as chat apps do:
@@ -169,6 +170,13 @@ func (thisRef *transcript) Paint(ctx *paint2d.Context) {
 		}
 		if i == thisRef.selected {
 			ctx.DrawRect(paint2d.XYWH(b.Min.X, top-style.Dip(lk, 2), b.Dx(), row.h), paint2d.Fill(palette.Selection))
+		}
+		if e.mention {
+			start := top + thisRef.before(e, i == 0)
+			if !e.grouped {
+				start -= style.Dip(lk, headerLine)
+			}
+			ctx.DrawRect(paint2d.XYWH(b.Min.X+style.Dip(lk, 4), start, style.Dip(lk, 3), top+row.h-start), paint2d.Fill(palette.Warning))
 		}
 		x := b.Min.X + pad + av + gap
 		y := top + thisRef.before(e, i == 0)

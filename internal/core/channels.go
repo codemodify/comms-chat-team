@@ -32,7 +32,10 @@ func (thisRef *Core) Snapshot(ctx context.Context, actor Actor) (chatapi.Snapsho
 		if snapshot.Groups, err = visibleGroups(ctx, t, snapshot.Me, snapshot.Channels); err != nil {
 			return err
 		}
-		snapshot.Reads, err = readsOf(ctx, t, actor.UserID)
+		if snapshot.Reads, err = readsOf(ctx, t, actor.UserID); err != nil {
+			return err
+		}
+		snapshot.Mentions, err = unreadMentions(ctx, t, actor.UserID)
 		return err
 	})
 	return snapshot, err

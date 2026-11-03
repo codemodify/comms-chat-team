@@ -71,6 +71,15 @@ func main() {
 	}
 	view := gui.New(clientapi.NewClient(connection), a.Post)
 	defer view.Close()
+	// Desktop notifications (the notification portal, or the desktop's
+	// server); a click on one opens its conversation.
+	notifier := platform.NewNotifier(platform.NotifierOptions{AppName: "comms-chat-team", DesktopEntry: "comms-chat-team"})
+	view.SetNotifier(func(title, body string, open func()) {
+		notifier.Send(platform.DesktopNotification{Title: title, Body: body, IconName: "mail-message-new",
+			Actions:    []platform.NotificationAction{{ID: "open", Label: "Open"}},
+			OnActivate: func(string) { a.Post(open); win.Raise() },
+		})
+	})
 	win.SetContent(view.Root())
 	view.Start()
 

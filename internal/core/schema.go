@@ -167,6 +167,20 @@ CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
 	INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
 END;
 `,
+	// 3: mentions: the users a message mentions, on the message, and a
+	// row each for counting the mentions a user has not read.
+	`
+ALTER TABLE messages ADD COLUMN mentions TEXT NOT NULL DEFAULT '';
+CREATE TABLE mentions (
+	user_id     TEXT NOT NULL REFERENCES users(id),
+	message_id  TEXT NOT NULL REFERENCES messages(id),
+	channel_id  TEXT NOT NULL,
+	topic_id    TEXT NOT NULL DEFAULT '',
+	seq         INTEGER NOT NULL,
+	PRIMARY KEY (user_id, message_id)
+) WITHOUT ROWID;
+CREATE INDEX mentions_unread ON mentions(user_id, channel_id, seq);
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

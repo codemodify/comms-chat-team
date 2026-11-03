@@ -5,8 +5,9 @@ hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
-(terminal, web, desktop) are built, with search; mentions and
-notifications, reactions, files and the bridges come next. The design is
+(terminal, web, desktop) are built, with search, mentions and
+notifications; direct messages, reactions, files and the bridges come
+next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -108,6 +109,14 @@ as a word's start, accents and case ignored, the newest first, the words
 found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
+
+# mentions
+`@handle` mentions a member of the channel; `@channel`, `@here` and `@all`
+mention every member but the author. The server keeps who each message
+mentions; the client daemon counts each channel's unread mentions and
+tells the UIs of a new one: a toast in the terminal, a desktop
+notification (a click opens the conversation), a browser notification
+once allowed, `@2` beside the channel and the message marked.
 
 # the terminal UI
 With the client daemon serving:

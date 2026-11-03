@@ -68,6 +68,9 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 				return err
 			}
 		}
+		if err := t.recordMentions(ctx, &message); err != nil {
+			return err
+		}
 		// What one writes, one has read.
 		if err := t.moveRead(ctx, actor.UserID, channel.ID, "", message.Seq); err != nil {
 			return err
@@ -201,6 +204,9 @@ func (thisRef *Core) Edit(ctx context.Context, actor Actor, edit chatapi.Message
 		if _, err := t.ExecContext(ctx, `UPDATE messages SET text = ?, edited = ? WHERE id = ?`, message.Text, millis(edited), message.ID); err != nil {
 			return err
 		}
+		if err := t.recordMentions(ctx, &message); err != nil {
+			return err
+		}
 		return t.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageEdited, Message: &message})
 	})
 	return message, err
@@ -237,6 +243,12 @@ func (thisRef *Core) Delete(ctx context.Context, actor Actor, messageID string) 
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM revisions WHERE message_id = ?`, message.ID); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM mentions WHERE message_id = ?`, message.ID); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE messages SET mentions = '' WHERE id = ?`, message.ID); err != nil {
 			return err
 		}
 		// The event carries no content: only what identifies the message.
@@ -489,16 +501,20 @@ func mustSee(ctx context.Context, q querier, actor Actor, channelID string) erro
 	return nil
 }
 
-const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted`
+const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted, mentions`
 
 func scanMessage(row interface{ Scan(...any) error }) (chatapi.Message, error) {
 	var message chatapi.Message
 	var created int64
 	var edited sql.NullInt64
+	var mentions string
 	err := row.Scan(&message.ID, &message.ChannelID, &message.TopicID, &message.Seq, &message.AuthorID, &message.ClientMsgID,
-		&message.Text, &created, &edited, &message.Deleted)
+		&message.Text, &created, &edited, &message.Deleted, &mentions)
 	message.Created = fromMillis(created)
 	message.Edited = fromNullMillis(edited)
+	if mentions != "" {
+		message.Mentions = strings.Split(mentions, ",")
+	}
 	return message, err
 }
 

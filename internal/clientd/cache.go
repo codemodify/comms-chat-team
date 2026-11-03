@@ -86,6 +86,11 @@ CREATE TABLE IF NOT EXISTS drafts (
 	data        BLOB NOT NULL,
 	PRIMARY KEY (channel_id, topic_id)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS mentions (
+	message_id  TEXT PRIMARY KEY,
+	channel_id  TEXT NOT NULL,
+	seq         INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS updates (
 	id    INTEGER PRIMARY KEY AUTOINCREMENT,
 	data  BLOB NOT NULL
@@ -256,7 +261,7 @@ func (thisRef *cache) lastEventID(c context.Context) (int64, bool, error) {
 // The messages and topics kept go: what changed while away is unknown.
 func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Snapshot) error {
 	return thisRef.update(parent, func(c *wtx) error {
-		for _, table := range []string{"users", "groups_", "channels", "reads", "topics", "messages"} {
+		for _, table := range []string{"users", "groups_", "channels", "reads", "topics", "messages", "mentions"} {
 			if _, err := c.ExecContext(c, `DELETE FROM `+table); err != nil {
 				return err
 			}
@@ -278,6 +283,11 @@ func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Sna
 		}
 		for _, read := range snapshot.Reads {
 			if err := c.moveRead(read); err != nil {
+				return err
+			}
+		}
+		for _, mention := range snapshot.Mentions {
+			if _, err := c.ExecContext(c, `INSERT OR IGNORE INTO mentions (message_id, channel_id, seq) VALUES (?, ?, ?)`, mention.MessageID, mention.ChannelID, mention.Seq); err != nil {
 				return err
 			}
 		}
@@ -303,7 +313,10 @@ func (thisRef *cache) applyEvent(parent context.Context, event chatapi.Event) er
 		if err := c.setMeta("lastEventId", event.ID); err != nil {
 			return err
 		}
-		return c.tell(clientapi.Update{Kind: clientapi.ServerEvent, Event: &event})
+		if err := c.tell(clientapi.Update{Kind: clientapi.ServerEvent, Event: &event}); err != nil {
+			return err
+		}
+		return c.notify(me, event)
 	})
 }
 
@@ -339,8 +352,14 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 		if err := thisRef.addMessage(*event.Message, true); err != nil {
 			return err
 		}
+		if err := thisRef.keepMention(me, *event.Message); err != nil {
+			return err
+		}
 		return thisRef.readOwn(me, *event.Message)
 	case chatapi.MessageEdited, chatapi.MessageDeleted:
+		if err := thisRef.keepMention(me, *event.Message); err != nil {
+			return err
+		}
 		return thisRef.replaceMessage(*event.Message)
 	case chatapi.ReadMoved:
 		return thisRef.moveRead(*event.Read)
@@ -434,6 +453,50 @@ UPDATE channels SET cached_from = CASE WHEN cached_from IS NULL OR ? != ? + 1 TH
 		}
 	}
 	return nil
+}
+
+// keepMention keeps whether a message mentions the user.
+func (thisRef *wtx) keepMention(me chatapi.User, message chatapi.Message) error {
+	if slices.Contains(message.Mentions, me.ID) && !message.Deleted {
+		_, err := thisRef.ExecContext(thisRef, `INSERT OR IGNORE INTO mentions (message_id, channel_id, seq) VALUES (?, ?, ?)`, message.ID, message.ChannelID, message.Seq)
+		return err
+	}
+	_, err := thisRef.ExecContext(thisRef, `DELETE FROM mentions WHERE message_id = ?`, message.ID)
+	return err
+}
+
+// notifyWithin is how fresh a mention must be to be told as a
+// notification: one caught up with after a while away is only counted.
+const notifyWithin = 5 * time.Minute
+
+// notify tells the UIs of a message that mentions the user.
+func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
+	if event.Kind != chatapi.MessagePosted || event.Message == nil {
+		return nil
+	}
+	message := *event.Message
+	if message.AuthorID == me.ID || !slices.Contains(message.Mentions, me.ID) || thisRef.now.Sub(message.Created) > notifyWithin {
+		return nil
+	}
+	author, _, err := one[chatapi.User](thisRef, thisRef, `SELECT data FROM users WHERE id = ?`, message.AuthorID)
+	if err != nil {
+		return err
+	}
+	channel, _, err := one[chatapi.Channel](thisRef, thisRef, `SELECT data FROM channels WHERE id = ?`, message.ChannelID)
+	if err != nil {
+		return err
+	}
+	name := author.Name
+	if name == "" {
+		name = "@" + author.Handle
+	}
+	body := message.Text
+	if runes := []rune(body); len(runes) > 200 {
+		body = string(runes[:199]) + "…"
+	}
+	return thisRef.tell(clientapi.Update{Kind: clientapi.Notify, Notify: &clientapi.Notification{
+		Message: message, Title: name + " in #" + channel.Name, Body: body,
+	}})
 }
 
 // readOwn moves the read pointers past a message the user wrote, as the
@@ -646,11 +709,14 @@ func (thisRef *cache) state(parent context.Context, connection clientapi.Connect
 		for _, id := range channel.Members {
 			member = member || id == state.Me.ID
 		}
-		unread := int64(0)
+		unread, mentions := int64(0), int64(0)
 		if member {
 			unread = max(0, channel.LastSeq-reads[channel.ID])
+			if err := t.QueryRowContext(parent, `SELECT COUNT(*) FROM mentions WHERE channel_id = ? AND seq > ?`, channel.ID, reads[channel.ID]).Scan(&mentions); err != nil {
+				return state, err
+			}
 		}
-		state.Channels = append(state.Channels, clientapi.Channel{Channel: channel, Member: member, Unread: unread})
+		state.Channels = append(state.Channels, clientapi.Channel{Channel: channel, Member: member, Unread: unread, Mentions: mentions})
 	}
 	if state.Outbox, err = all[clientapi.OutboxItem](parent, t, `SELECT data FROM outbox ORDER BY seq`); err != nil {
 		return state, err

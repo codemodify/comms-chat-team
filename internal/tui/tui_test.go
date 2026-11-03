@@ -162,6 +162,15 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
 
+	// A mention: a toast, and the message in bold.
+	if _, err := s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "@ana can you check the build?", ClientMsgID: "b3"}); err != nil {
+		t.Fatal(err)
+	}
+	// "bob in", not "@bob in": the toast loses its first character over
+	// this screen (goframework-gaps.md #9); this holds either way.
+	driver.Wait(shows(driver, "bob in #general: @ana can you check"))
+	t.Logf("a mention's toast:\n%s", driver.Screen())
+
 	// Search: Ctrl+F, words, Enter; Down and Enter open the conversation.
 	driver.Press("ctrl+f")
 	driver.Wait(shows(driver, "Search"))
@@ -171,7 +180,7 @@ func TestTUI(t *testing.T) {
 	t.Logf("search:\n%s", driver.Screen())
 	driver.Press("down", "enter")
 	driver.Wait(shows(driver, "#support › Billing"))
-	if texts := s.texts(t, s.general.ID); len(texts) != 4 {
+	if texts := s.texts(t, s.general.ID); len(texts) != 5 {
 		t.Fatalf("#general on the server: %q", texts)
 	}
 }

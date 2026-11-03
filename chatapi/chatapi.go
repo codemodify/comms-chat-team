@@ -194,6 +194,17 @@ type Message struct {
 	Deleted bool `json:"deleted,omitempty"`
 	// ClientMsgID is the ID the sending device gave the message.
 	ClientMsgID string `json:"clientMsgId,omitempty"`
+	// Mentions are the users the message mentions (@handle, or every
+	// member for @channel, @here and @all), the author never.
+	Mentions []string `json:"mentions,omitempty"`
+}
+
+// Mention is a message that mentions the user, not read yet.
+type Mention struct {
+	ChannelID string `json:"channelId"`
+	TopicID   string `json:"topicId,omitempty"`
+	Seq       int64  `json:"seq"`
+	MessageID string `json:"messageId"`
 }
 
 // Revision is a message's text before an edit.
@@ -220,6 +231,8 @@ type Snapshot struct {
 	// member of, each with its members.
 	Channels []Channel   `json:"channels"`
 	Reads    []ReadState `json:"reads"`
+	// Mentions are the user's mentions after their read pointers.
+	Mentions []Mention `json:"mentions"`
 	// LastEventID is the event the snapshot is current at: follow Events
 	// from it.
 	LastEventID int64 `json:"lastEventId"`

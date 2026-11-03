@@ -164,9 +164,13 @@ func (thisRef *TUI) follow(ctx context.Context) {
 			sleep(ctx, time.Second)
 			continue
 		}
-		for _, err := range updates {
+		for update, err := range updates {
 			if err != nil {
 				break
+			}
+			if update.Kind == clientapi.Notify && update.Notify != nil {
+				note := *update.Notify
+				thisRef.app.Do(func() { widgets.Notify(thisRef.app, note.Title+": "+note.Body, widgets.Info) })
 			}
 			select {
 			case thisRef.dirty <- struct{}{}:
@@ -362,7 +366,11 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 		nameStyle = mergeBackground(theme.Muted, style)
 	}
 	painter.Text(x, 0, mark+e.channel.Name, nameStyle)
-	if e.channel.Unread > 0 {
+	switch {
+	case e.channel.Mentions > 0:
+		count := fmt.Sprintf("@%d", e.channel.Mentions)
+		painter.Text(painter.Size().Width-painter.Width(count)-1, 0, count, bold(mergeBackground(theme.Error, style)))
+	case e.channel.Unread > 0:
 		count := fmt.Sprint(e.channel.Unread)
 		painter.Text(painter.Size().Width-painter.Width(count)-1, 0, count, bold(mergeBackground(theme.Accent, style)))
 	}
@@ -688,6 +696,9 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 	}
 	if message.Edited != nil && !message.Deleted {
 		it.text += " (edited)"
+	}
+	if slices.Contains(message.Mentions, thisRef.state.Me.ID) {
+		it.style = func(theme *ui.Theme) ui.Style { return bold(theme.Warning) }
 	}
 	return it
 }
