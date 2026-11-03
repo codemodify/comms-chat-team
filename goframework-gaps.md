@@ -49,31 +49,6 @@ expired.
 
 Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988); comms-chat-team has not moved onto it yet.
 
-### 3. No full-text search
-
-Nothing indexes or searches text. comms-chat-team searches messages with
-operators (`from:`, `in:`, `has:`, `before:`) and per-user permission
-filters (design, research report › search); the plan is SQLite FTS5, then
-PostgreSQL's tsvector.
-
-Would fix it: a search module with one contract and backends: SQLite FTS5
-and PostgreSQL tsvector first (they live in the database the application
-already has, so permission filters are SQL joins), a query parser for
-`field:value` operators, quoting of user input (FTS5 syntax injection),
-highlighting, and a note on CJK (trigram).
-
-Built in the application meanwhile (internal/core/search.go, schema
-migration 2): an FTS5 table over the messages with external content, kept
-by three triggers (an edit's old words out, a delete's tombstone out), and
-filled from the messages a database already had; a query parser for
-`from:`, `in:`, `topic:` (quoted values), `before:`, `after:`, each a SQL
-filter; every other word quoted and matched as a prefix, so FTS5's syntax
-typed (`OR`, `NEAR(…)`, `"`, `*`, `-`, `col:`) is only text; the reader's
-permissions as a join; snippets with marks. That is what a search module
-would hold, beside the dialect.
-
-Fixed upstream (data-search cd6ddc7); comms-chat-team has not moved onto it yet.
-
 ### 4. No authentication building blocks
 
 No module does password hashing, TOTP, WebAuthn/passkeys, or OAuth 2.0 /
@@ -270,6 +245,7 @@ report the mouse but take no hyperlinks.
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 3 | No full-text search | data-search cd6ddc7 | internal/core/search.go reads a query with `search.Parse` (from:, in:, topic:, before:, after: its Fields) and finds through `Index.Match` on migration 2's FTS5 table, described by its name: its own query parser, quoting and snippet SQL gone (193 lines to 109); TestSearch's cases, FTS5's syntax typed as text among them, as they were |
 | 2 | No database module for an application's own data | data-sql 9f604dc | internal/core opens its SQLite through `datasql.Open` (WAL, busy timeout, foreign keys, one writer), writes in `db.Update` (retried when another process holds the lock; the event streams woken in `AfterCommit`), reads in `db.View`, and migrates through `db.Migrate`, a database made before taking its `user_version` as its `Baseline`; its own write lock and migration loop gone; the client daemon's cache (internal/clientd) the same |
 | 5 | A command's title could not be changed with its keys | terminal-ui 9d45b27, terminal-ui-widgets d38b575 | `app.Retitle("textarea.submit", "Send")` beside its `app.Bind(…, "enter")` in internal/tui/tui.go: the key hints and the palette say "Enter Send" (checked in TestTUI) |
 | 7 | Clients' WebSocket could not share the application's HTTP server | app-spec 873304e, app-plugin d2096f3, app-client-typescript cf4f72a | the client daemon mounts the web clients' `Clients.Handler()` at /clients on the page's own server (internal/webui): one origin, one port; config.json and port 7481 gone, the page's CSP `connect-src 'self'` |
