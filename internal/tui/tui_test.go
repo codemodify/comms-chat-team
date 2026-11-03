@@ -157,7 +157,7 @@ func TestTUI(t *testing.T) {
 		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.general.ID})
 		return len(topics) == 1 && topics[0].RootID != "" && topics[0].Replies == 1
 	})
-	driver.Wait(shows(driver, "› live from bob", "replying in a thread"))
+	driver.Wait(shows(driver, "› live from bob", "replying in a thread", "the thread"))
 	driver.Press("escape")
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())

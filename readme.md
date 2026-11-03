@@ -4,8 +4,8 @@ on [goframework.io](https://goframework.io). Groups hold channels, channels
 hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
-Work in progress: the server daemon, the client daemon and the terminal UI
-are built; the web and desktop UIs come next. The design is
+Work in progress: the server daemon, the client daemon, the terminal UI and
+the web UI are built; the desktop UI comes next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -16,7 +16,8 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
 | `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket and a loopback WebSocket |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
-| `comms-chat-team`, the web UI | the desktop and web UIs (to come) |
+| the web UI | a page the client daemon serves on the loopback interface, talking to it through goframework.io's TypeScript client; its link carries this machine's web token |
+| `comms-chat-team` | the desktop UI (to come) |
 
 # layout
 - `chatapi/`: the server's API, `Server`, and its types; the stub is
@@ -32,6 +33,11 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
 - `internal/clientconf/`: the client side's settings, which the client
   daemon and the UIs share
 - `internal/tui/`: the terminal UI
+- `web/`: the web UI's page in TypeScript (`src/clientapi.ts` generated
+  from clientapi by `go generate ./clientapi`), built by `web/build.sh`
+  (tsc, esbuild) into `internal/webui/frontend`, which the client daemon
+  embeds; the built files are kept, so `go build` needs no Node
+- `internal/webui/`: serves the page
 - `cmd/comms-chat-team-server/`: the server daemon and its admin commands
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
@@ -132,6 +138,25 @@ bin/comms-chat-team-tui
 A channel whose every message is in a topic asks for one when a message
 has none. What is typed is kept as a draft per conversation, in the client
 daemon, while another is open.
+
+# the web UI
+The client daemon serves it on `127.0.0.1:7482`; its link carries this
+machine's web token, which the page keeps for the session and takes out
+of the address bar:
+
+```sh
+bin/comms-chat-teamd web      # http://127.0.0.1:7482/#token=ccw_…
+```
+
+The page's WebSocket (`ws://127.0.0.1:7481/clients`) admits that token
+only, and only from the page's origin: other users of the machine, and
+other sites in the browser, are refused. `"web": "off"` in the settings
+serves no page. Enter sends, Shift+Enter starts a line, Ctrl+K switches
+channel, Alt+Up and Alt+Down go through the channels, Alt+A to the next
+unread one, Escape leaves a thread or a topic; a message's "Reply in
+thread" starts a thread.
+
+![the web UI](docs/screenshots/web-thread.png)
 
 # licence
 [The Free License](license).

@@ -132,6 +132,23 @@ wrapped across resizes, bottom-anchored with following, `OnTop` for older
 pages (keeping the place when they are prepended), and a selection by
 entry; the desktop toolkit would want the same.
 
+### 7. Clients' WebSocket cannot share the application's HTTP server
+
+app-spec's clienthost listens on a `ws://` or `wss://` address of its own
+(transport/websocket makes the HTTP server); it offers no `http.Handler`
+to mount at a path of a server the application already runs. An
+application that serves a web UI's page and its clients' WebSocket needs
+two ports (comms-chat-team's client daemon: the page at 127.0.0.1:7482,
+its WebSocket at :7481, and a `config.json` telling the page where that
+is), or a reverse proxy in front (commander-wui proxies `/clients` to its
+daemon). Two origins also mean a CSP's `connect-src` naming the other
+port. Found against 44aadd3 (cmd/comms-chat-teamd, internal/webui).
+
+Would fix it: `Clients.Handler()`, an `http.Handler` doing what the
+WebSocket listener does (the upgrade, the token subprotocol, Origins,
+Admit) for an application to mount on its own `networking-http-server`
+mux, so the page and its WebSocket share one origin and one port.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

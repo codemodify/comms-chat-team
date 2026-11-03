@@ -1,0 +1,588 @@
+// The web UI: the client daemon's state (clientapi) in a page. It talks to
+// the client daemon only, over goframework.io's application protocol on a
+// loopback WebSocket, admitted by the web token the page's link carries.
+
+import { connect, type Connection } from "app-client-typescript";
+import {
+	newClient, type Client, type ClientapiChannel, type Message, type OutboxItem, type Outgoing, type State, type Topic,
+} from "./clientapi.ts";
+
+const historyLimit = 200;
+
+// --- the page's model
+
+interface Model {
+	state: State | null;
+	channel: string; // the channel open
+	topic: string; // its topic open; "" the whole channel
+	threadOf: string; // a thread being started from this message
+	newTopic: string; // a topic being started
+	topics: Topic[];
+	messages: Message[];
+	more: boolean;
+	firstUnread: number; // the seq the "new" line goes above, in the channel opened
+	marked: Map<string, number>;
+	seen: Map<string, Message>; // messages read so far, by ID: a thread's root, shown above its replies
+}
+
+const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map() };
+let client: Client;
+
+// --- small helpers
+
+type Child = Node | string | null | undefined | false;
+
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<string, unknown> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+	const element = document.createElement(tag);
+	for (const [key, value] of Object.entries(attributes)) {
+		if (value === undefined || value === null || value === false) continue;
+		if (key.startsWith("on") && typeof value === "function") {
+			element.addEventListener(key.slice(2).toLowerCase(), value as EventListener);
+		} else if (key === "class") {
+			element.className = String(value);
+		} else {
+			element.setAttribute(key, value === true ? "" : String(value));
+		}
+	}
+	for (const child of children) {
+		if (child === null || child === undefined || child === false) continue;
+		element.append(child);
+	}
+	return element;
+}
+
+const $ = (id: string) => document.getElementById(id)!;
+
+function channels(): ClientapiChannel[] { return model.state?.channels ?? []; }
+function current(): ClientapiChannel | undefined { return channels().find((c) => c.id === model.channel); }
+function topicById(id: string): Topic | undefined { return model.topics.find((t) => t.id === id); }
+function handleOf(id: string): string { return model.state?.users?.find((u) => u.id === id)?.handle ?? "someone"; }
+function nameOf(id: string): string { const user = model.state?.users?.find((u) => u.id === id); return user?.name || user?.handle || "someone"; }
+function whole(): boolean { return model.topic === "" && model.threadOf === "" && model.newTopic === ""; }
+
+function clockTime(at: string): string { return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+
+const avatarColors = ["#e01e5a", "#2eb67d", "#ecb22e", "#36c5f0", "#4a154b", "#1264a3", "#e8912d", "#5b9a68"];
+function avatarColor(id: string): string {
+	let sum = 0;
+	for (const c of id) sum = (sum * 31 + c.charCodeAt(0)) >>> 0;
+	return avatarColors[sum % avatarColors.length];
+}
+
+function reason(error: unknown): string {
+	const text = error instanceof Error ? error.message : String(error);
+	const at = text.lastIndexOf("chatapi: ");
+	if (text.includes("clientapi: the server is not reachable")) return "the server is not reachable now";
+	return at >= 0 ? text.slice(at + "chatapi: ".length) : text;
+}
+
+function toast(text: string): void {
+	const note = h("div", { style: "position:fixed;right:20px;bottom:20px;background:#333;color:#fff;padding:10px 14px;border-radius:8px;z-index:9" }, text);
+	document.body.append(note);
+	setTimeout(() => note.remove(), 4000);
+}
+
+// --- reading
+
+let reloading: Promise<void> | null = null;
+let again = false;
+
+// reload reads the state and the conversation open, and draws them; asked
+// while it runs, it runs once more after.
+async function reload(): Promise<void> {
+	if (reloading) { again = true; return reloading; }
+	reloading = (async () => {
+		do {
+			again = false;
+			const state = await client.State();
+			model.state = state;
+			if (!model.channel) model.channel = firstChannel(state);
+			const channel = model.channel, topic = model.topic;
+			let topics: Topic[] = [], messages: Message[] = [], more = false;
+			const open = current();
+			if (open && (open.member || !open.private)) {
+				topics = (await client.Topics({ channelId: channel })) ?? [];
+				const page = await client.History({ channelId: channel, topicId: topic || undefined, limit: historyLimit });
+				messages = page.messages ?? [];
+				more = page.more;
+				for (const m of messages) model.seen.set(m.id, m);
+			}
+			if (channel === model.channel && topic === model.topic) {
+				model.topics = topics; model.messages = messages; model.more = more;
+			}
+			// A thread or a topic being started: open it once it exists.
+			for (const t of model.topics) {
+				if ((model.threadOf && t.rootId === model.threadOf) || (model.newTopic && !t.rootId && t.title.toLowerCase() === model.newTopic.toLowerCase())) {
+					model.topic = t.id; model.threadOf = ""; model.newTopic = ""; again = true;
+				}
+			}
+			draw();
+			markRead();
+		} while (again);
+	})().finally(() => { reloading = null; });
+	return reloading;
+}
+
+function firstChannel(state: State): string {
+	const member = (state.channels ?? []).filter((c) => c.member).sort((a, b) => a.name.localeCompare(b.name));
+	return member[0]?.id ?? state.channels?.[0]?.id ?? "";
+}
+
+// follow reads the updates and redraws after each burst of them.
+async function follow(): Promise<void> {
+	for (;;) {
+		try {
+			const state = await client.State();
+			await reload();
+			const updates = await client.Updates(state.lastUpdateId);
+			for await (const _ of updates) { schedule(); }
+		} catch {
+			await new Promise((resolve) => setTimeout(resolve, 1000));
+		}
+	}
+}
+
+let scheduled = 0;
+function schedule(): void {
+	if (scheduled) return;
+	scheduled = window.setTimeout(() => { scheduled = 0; void reload(); }, 30);
+}
+
+async function loadOlder(): Promise<void> {
+	if (!model.more || !model.messages.length) return;
+	const channel = model.channel, topic = model.topic, before = model.messages[0].seq;
+	const page = await client.History({ channelId: channel, topicId: topic || undefined, beforeSeq: before, limit: historyLimit });
+	if (channel !== model.channel || topic !== model.topic || model.messages[0]?.seq !== before) return;
+	const list = $("messages");
+	const fromBottom = list.scrollHeight - list.scrollTop;
+	model.messages = [...(page.messages ?? []), ...model.messages];
+	model.more = page.more;
+	drawMessages();
+	list.scrollTop = list.scrollHeight - fromBottom;
+}
+
+function atBottom(): boolean {
+	const list = document.getElementById("messages");
+	return !list || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+}
+
+function markRead(): void {
+	const channel = current();
+	if (!channel || !channel.member || channel.unread === 0 || !atBottom() || document.visibilityState !== "visible") return;
+	if ((model.marked.get(channel.id) ?? 0) >= channel.lastSeq) return;
+	model.marked.set(channel.id, channel.lastSeq);
+	void client.MarkRead({ channelId: channel.id, seq: channel.lastSeq });
+}
+
+// --- opening conversations
+
+function open(channel: string, topic = "", threadOf = "", newTopic = ""): void {
+	if (channel === model.channel && topic === model.topic && threadOf === model.threadOf && newTopic === model.newTopic) return;
+	saveDraft();
+	if (channel !== model.channel) {
+		const target = channels().find((c) => c.id === channel);
+		model.firstUnread = target && target.unread > 0 ? target.lastSeq - target.unread + 1 : 0;
+		model.topics = [];
+	}
+	model.channel = channel; model.topic = topic; model.threadOf = threadOf; model.newTopic = newTopic;
+	if (!threadOf) model.messages = [];
+	draw();
+	loadDraft();
+	focusComposer();
+	void reload();
+}
+
+function openThread(message: Message): void {
+	if (message.topicId) return open(model.channel, message.topicId);
+	const thread = model.topics.find((t) => t.rootId === message.id);
+	if (thread) return open(model.channel, thread.id);
+	open(model.channel, "", message.id);
+}
+
+function step(direction: number, unreadOnly: boolean): void {
+	const list = sidebarOrder();
+	const at = list.findIndex((c) => c.id === model.channel);
+	for (let i = 1; i <= list.length; i++) {
+		const next = list[(((at + direction * i) % list.length) + list.length) % list.length];
+		if (!unreadOnly || next.unread > 0) return open(next.id);
+	}
+}
+
+// --- drafts
+
+function draftText(): string { return ($("composer") as HTMLTextAreaElement | null)?.value ?? ""; }
+
+function saveDraft(): void {
+	if (!model.channel || model.threadOf || model.newTopic) return;
+	const text = draftText();
+	const saved = model.state?.drafts?.find((d) => d.channelId === model.channel && (d.topicId ?? "") === model.topic)?.text ?? "";
+	if (text !== saved) void client.SetDraft({ channelId: model.channel, topicId: model.topic || undefined, text, saved: new Date().toISOString() });
+}
+
+function loadDraft(): void {
+	const composer = document.getElementById("composer") as HTMLTextAreaElement | null;
+	if (!composer) return;
+	const draft = model.threadOf || model.newTopic ? undefined : model.state?.drafts?.find((d) => d.channelId === model.channel && (d.topicId ?? "") === model.topic);
+	composer.value = draft?.text ?? "";
+	fitComposer(composer);
+}
+
+// --- sending
+
+async function send(text: string): Promise<void> {
+	const channel = current();
+	if (!channel || !text.trim()) return;
+	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
+	const out: Outgoing = { channelId: channel.id, text };
+	if (model.topic) out.topicId = model.topic;
+	else if (model.threadOf) out.threadOf = model.threadOf;
+	else if (model.newTopic) out.topicTitle = model.newTopic;
+	else if (channel.topics === "required") {
+		const title = await ask("Topic", "The topic this message starts");
+		if (!title) return;
+		model.newTopic = title;
+		out.topicTitle = title;
+	}
+	const composer = $("composer") as HTMLTextAreaElement;
+	composer.value = "";
+	fitComposer(composer);
+	try {
+		await client.Send(out);
+		void client.SetDraft({ channelId: channel.id, topicId: model.topic || undefined, text: "", saved: new Date().toISOString() });
+	} catch (error) {
+		toast("Not sent: " + reason(error));
+	}
+	scrollToBottom();
+	void reload();
+}
+
+// --- drawing
+
+function draw(): void {
+	const root = $("root");
+	const state = model.state;
+	if (!state) return;
+	if (!root.querySelector(".app")) {
+		root.replaceChildren(h("div", { class: "app" },
+			h("nav", { class: "side" }, h("div", { class: "org", id: "org" }), h("div", { class: "channels", id: "channels" }),
+				h("button", { class: "add", onclick: () => void newChannel() }, "+ New channel"),
+				h("div", { class: "status", id: "status" })),
+			h("main", { class: "main" }, h("div", { class: "header", id: "header" }),
+				h("div", { class: "messages", id: "messages", onscroll: onScroll }),
+				h("div", { class: "composer" },
+					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => fitComposer(e.target as HTMLTextAreaElement) }),
+					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Alt+↑↓ channels · Esc leaves a thread"))),
+			h("aside", { class: "panel", id: "panel" })));
+		loadDraft();
+	}
+	drawSidebar();
+	drawHeader();
+	drawMessages();
+	drawPanel();
+	drawStatus();
+}
+
+function sidebarOrder(): ClientapiChannel[] {
+	const byName = (a: ClientapiChannel, b: ClientapiChannel) => a.name.localeCompare(b.name);
+	const top = channels().filter((c) => !c.groupId).sort(byName);
+	const grouped: ClientapiChannel[] = [];
+	for (const group of [...(model.state?.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+		grouped.push(...channels().filter((c) => c.groupId === group.id).sort(byName));
+	}
+	return [...top, ...grouped];
+}
+
+function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement {
+	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && "unread", channel.id === model.channel && "active"];
+	return h("button", { class: classes.filter(Boolean).join(" "), onclick: () => open(channel.id), title: channel.purpose ?? "" },
+		h("span", { class: "name" }, (channel.private ? "🔒 " : "# ") + channel.name),
+		channel.unread > 0 && channel.member ? h("span", { class: "badge" }, String(channel.unread)) : null);
+}
+
+function drawSidebar(): void {
+	const state = model.state!;
+	$("org").replaceChildren(state.known ? state.org.name : "comms-chat-team",
+		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state));
+	const list: Child[] = [h("div", { class: "section" }, "Channels")];
+	for (const channel of channels().filter((c) => !c.groupId).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
+	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
+		list.push(h("div", { class: "section" }, "▾ " + group.name));
+		for (const channel of channels().filter((c) => c.groupId === group.id).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, true));
+	}
+	$("channels").replaceChildren(...list.filter((c): c is Node => c instanceof Node));
+}
+
+function drawHeader(): void {
+	const channel = current();
+	const header = $("header");
+	if (!channel) { header.replaceChildren(h("h1", {}, model.state?.known ? "No channel yet" : "Waiting for the server…")); return; }
+	let title = (channel.private ? "🔒 " : "# ") + channel.name;
+	const topic = topicById(model.topic);
+	if (topic) title += " › " + topic.title + (topic.resolved ? " ✔" : "");
+	else if (model.threadOf) title += " › new thread";
+	else if (model.newTopic) title += " › " + model.newTopic + " (new)";
+	header.replaceChildren(h("h1", {}, title), h("span", { class: "purpose" }, channel.purpose ?? ""),
+		h("span", { class: "actions" },
+			!channel.member && !channel.private ? h("button", { onclick: () => void join() }, "Join") : null,
+			topic ? h("button", { onclick: () => void client.UpdateTopic({ id: topic.id, resolved: !topic.resolved }) }, topic.resolved ? "Reopen" : "Resolve") : null,
+			!whole() ? h("button", { onclick: () => open(model.channel) }, "Back to #" + channel.name) : null));
+	const composer = $("composer") as HTMLTextAreaElement;
+	composer.placeholder = topic ? `Reply in ${topic.rootId ? "the thread" : "the topic"} ${topic.title}`
+		: model.threadOf ? "Reply in a new thread" : model.newTopic ? `First message of ${model.newTopic}`
+			: channel.topics === "required" ? `Message #${channel.name} (asks for a topic)` : `Message #${channel.name}`;
+}
+
+function drawMessages(): void {
+	const list = $("messages");
+	const follow = atBottom();
+	const channel = current();
+	if (!channel) { list.replaceChildren(h("div", { class: "empty" }, "Make a channel to start: + New channel.")); return; }
+	if (!channel.member && channel.private) { list.replaceChildren(h("div", { class: "empty" }, "This channel is private.")); return; }
+	const threads = new Map(model.topics.filter((t) => t.rootId).map((t) => [t.rootId!, t]));
+	const rows: Node[] = [];
+	if (model.more && whole()) rows.push(h("div", { class: "empty" }, "Older messages load as you scroll up."));
+	const thread = topicById(model.topic);
+	const root = thread?.rootId ? model.seen.get(thread.rootId) : undefined;
+	if (root) rows.push(messageRow(root, false, "", undefined, true));
+	let previous: Message | undefined;
+	let newLineDrawn = false;
+	for (const message of model.messages) {
+		let tag = "";
+		if (whole() && message.topicId) {
+			const topic = topicById(message.topicId);
+			if (topic?.rootId) continue; // a thread's reply: under its root, as a count
+			if (topic) tag = topic.title;
+		}
+		if (model.threadOf && message.id !== model.threadOf) continue;
+		if (whole() && !newLineDrawn && model.firstUnread > 0 && message.seq >= model.firstUnread) {
+			rows.push(h("div", { class: "newline" }, h("span", {}, "new")));
+			newLineDrawn = true;
+			previous = undefined;
+		}
+		const grouped = previous && previous.authorId === message.authorId && !tag
+			&& new Date(message.created).getTime() - new Date(previous.created).getTime() < 5 * 60_000;
+		rows.push(messageRow(message, !!grouped, tag, whole() ? threads.get(message.id) : undefined));
+		previous = message;
+	}
+	for (const out of model.state?.outbox ?? []) {
+		if (out.message.channelId === channel.id && inView(out)) rows.push(outboxRow(out));
+	}
+	if (!rows.length) rows.push(h("div", { class: "empty" }, channel.member ? "No messages yet." : `You are not in #${channel.name}: Join to post.`));
+	list.replaceChildren(...rows);
+	if (follow) scrollToBottom();
+}
+
+function messageRow(message: Message, grouped: boolean, tag: string, thread: Topic | undefined, root = false): HTMLElement {
+	const text = message.deleted ? "(deleted)" : message.text + (message.edited ? " (edited)" : "");
+	const gutter = grouped
+		? h("div", { class: "time-gutter" }, clockTime(message.created))
+		: h("div", { class: "avatar", style: `background:${avatarColor(message.authorId)}` }, nameOf(message.authorId).slice(0, 1).toUpperCase());
+	return h("div", { class: "message" + (message.deleted ? " deleted" : "") + (root ? " root" : ""), "data-id": message.id },
+		gutter,
+		h("div", {},
+			grouped ? null : h("div", {}, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
+				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null),
+			h("div", { class: "text" }, text),
+			thread ? h("div", { class: "note" }, h("button", { onclick: () => open(model.channel, thread.id) }, `↳ ${thread.replies} ${thread.replies === 1 ? "reply" : "replies"}`)) : null),
+		whole() && !message.deleted ? h("div", { class: "tools" }, h("button", { onclick: () => openThread(message), title: "Reply in thread" }, "↳ Reply in thread")) : null);
+}
+
+function outboxRow(out: OutboxItem): HTMLElement {
+	const me = model.state!.me;
+	const failed = out.state === "failed";
+	return h("div", { class: "message pending" },
+		h("div", { class: "avatar", style: `background:${avatarColor(me.id)};opacity:.5` }, (me.name || me.handle).slice(0, 1).toUpperCase()),
+		h("div", {}, h("div", {}, h("span", { class: "who" }, me.name || me.handle)),
+			h("div", { class: "text" }, out.message.text),
+			failed
+				? h("div", { class: "note bad" }, "✗ Not sent: " + (out.error ?? ""),
+					h("button", { onclick: () => void client.Retry(out.clientMsgId) }, "Retry"),
+					h("button", { onclick: () => void client.Discard(out.clientMsgId) }, "Discard"))
+				: h("div", { class: "note" }, "… sending")));
+}
+
+function inView(out: OutboxItem): boolean {
+	const m = out.message;
+	if (model.topic) {
+		const topic = topicById(model.topic);
+		return m.topicId === model.topic || !!topic && ((!!topic.rootId && m.threadOf === topic.rootId) || (m.topicTitle ?? "").toLowerCase() === topic.title.toLowerCase());
+	}
+	if (model.threadOf) return m.threadOf === model.threadOf;
+	if (model.newTopic) return (m.topicTitle ?? "").toLowerCase() === model.newTopic.toLowerCase();
+	return !m.threadOf;
+}
+
+function drawPanel(): void {
+	const channel = current();
+	const panel = $("panel");
+	if (!channel) { panel.replaceChildren(); return; }
+	const label = channel.topics === "required" ? "Topics" : "Threads";
+	const rows: Node[] = [h("button", { class: "topic" + (whole() ? " active" : ""), onclick: () => open(channel.id) }, h("span", { class: "title" }, "All of #" + channel.name))];
+	for (const topic of model.topics) {
+		const mark = topic.resolved ? "✔ " : topic.rootId ? "↳ " : "• ";
+		rows.push(h("button", { class: "topic" + (topic.id === model.topic ? " active" : ""), onclick: () => open(channel.id, topic.id) },
+			h("span", { class: "title" }, mark + topic.title), h("span", { class: "count" }, String(topic.replies))));
+	}
+	panel.replaceChildren(h("h2", {}, label, channel.member ? h("button", { class: "small", onclick: () => void newTopic() }, "+ Topic") : null),
+		h("div", { class: "topics" }, ...rows));
+}
+
+function drawStatus(): void {
+	const state = model.state!;
+	const c = state.connection;
+	const words: Record<string, string> = { online: "online", syncing: "catching up", offline: "offline: no server set up", connecting: "connecting" };
+	let text = words[c.state] ?? c.state;
+	if (c.state === "connecting" && c.error) text += ` (${c.error})`;
+	const outbox = state.outbox ?? [];
+	const failed = outbox.filter((o) => o.state === "failed").length, pending = outbox.length - failed;
+	if (pending) text += ` · ${pending} sending`;
+	if (failed) text += ` · ${failed} not sent`;
+	$("status").replaceChildren(h("span", { class: "dot " + c.state }), text);
+}
+
+function scrollToBottom(): void {
+	const list = document.getElementById("messages");
+	if (list) list.scrollTop = list.scrollHeight;
+}
+
+function onScroll(): void {
+	const list = $("messages");
+	if (list.scrollTop < 60) void loadOlder();
+	if (atBottom()) markRead();
+}
+
+function fitComposer(composer: HTMLTextAreaElement): void {
+	composer.style.height = "auto";
+	composer.style.height = composer.scrollHeight + "px";
+}
+
+function focusComposer(): void { (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus(); }
+
+function onComposerKey(event: KeyboardEvent): void {
+	if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
+		event.preventDefault();
+		void send((event.target as HTMLTextAreaElement).value);
+	}
+}
+
+// --- dialogs
+
+function dialog(title: string, body: Node[], buttons: { label: string; primary?: boolean; run: () => void }[]): HTMLDialogElement {
+	const element = h("dialog", {}, h("h3", {}, title), ...body,
+		h("div", { class: "buttons" }, ...buttons.map((b) => h("button", { class: b.primary ? "primary" : "", onclick: b.run }, b.label))));
+	element.addEventListener("close", () => { element.remove(); focusComposer(); });
+	document.body.append(element);
+	element.showModal();
+	return element;
+}
+
+function ask(title: string, placeholder: string): Promise<string> {
+	return new Promise((resolve) => {
+		const input = h("input", { type: "text", placeholder });
+		let answered = false;
+		const done = (value: string) => { if (!answered) { answered = true; resolve(value.trim()); } box.close(); };
+		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
+		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Start", primary: true, run: () => done(input.value) }]);
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
+		input.focus();
+	});
+}
+
+async function newTopic(): Promise<void> {
+	const title = await ask("New topic", "Title");
+	if (!title) return;
+	const existing = model.topics.find((t) => !t.rootId && t.title.toLowerCase() === title.toLowerCase());
+	if (existing) open(model.channel, existing.id); else open(model.channel, "", "", title);
+}
+
+function newChannel(): void {
+	const name = h("input", { type: "text", placeholder: "name" });
+	const isPrivate = h("input", { type: "checkbox" });
+	const required = h("input", { type: "checkbox" });
+	const create = async () => {
+		const value = name.value.trim().replace(/^#/, "");
+		if (!value) return;
+		box.close();
+		try {
+			const made = await client.CreateChannel({ name: value, private: isPrivate.checked, topics: required.checked ? "required" : "optional", groupId: current()?.groupId || undefined });
+			await reload();
+			open(made.id);
+		} catch (error) { toast("Not made: " + reason(error)); }
+	};
+	name.addEventListener("keydown", (e) => { if (e.key === "Enter") void create(); });
+	const box = dialog("New channel", [name, h("label", {}, isPrivate, " Private: members only"), h("label", {}, required, " Every message in a topic")],
+		[{ label: "Cancel", run: () => box.close() }, { label: "Create", primary: true, run: () => void create() }]);
+	name.focus();
+}
+
+function switcher(): void {
+	const filter = h("input", { type: "text", placeholder: "Jump to a channel" });
+	const list = h("div", { class: "switch-list" });
+	let shown: ClientapiChannel[] = [];
+	let chosen = 0;
+	const fill = () => {
+		const typed = filter.value.replace(/^#/, "").toLowerCase();
+		shown = sidebarOrder().filter((c) => c.name.toLowerCase().includes(typed));
+		chosen = Math.min(chosen, Math.max(shown.length - 1, 0));
+		list.replaceChildren(...shown.map((c, i) => h("button", { class: i === chosen ? "chosen" : "", onclick: () => go(i) },
+			"# " + c.name + (c.unread > 0 ? `  (${c.unread})` : ""))));
+	};
+	const go = (index: number) => { const target = shown[index]; box.close(); if (target) open(target.id); };
+	filter.addEventListener("input", () => { chosen = 0; fill(); });
+	filter.addEventListener("keydown", (e) => {
+		if (e.key === "ArrowDown") { chosen = Math.min(chosen + 1, shown.length - 1); fill(); e.preventDefault(); }
+		if (e.key === "ArrowUp") { chosen = Math.max(chosen - 1, 0); fill(); e.preventDefault(); }
+		if (e.key === "Enter") { e.preventDefault(); go(chosen); }
+	});
+	const box = dialog("Switch to", [filter, list], []);
+	fill();
+	filter.focus();
+}
+
+async function join(): Promise<void> {
+	const channel = current();
+	if (!channel) return;
+	try { await client.JoinChannel(channel.id); await reload(); } catch (error) { toast("Not joined: " + reason(error)); }
+}
+
+document.addEventListener("keydown", (event) => {
+	if (document.querySelector("dialog[open]")) return;
+	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
+	else if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); step(1, false); }
+	else if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); step(-1, false); }
+	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }
+	else if (event.key === "Escape" && !whole()) { event.preventDefault(); open(model.channel); }
+});
+document.addEventListener("visibilitychange", () => markRead());
+
+// --- starting
+
+function gate(...children: Child[]): void {
+	$("root").replaceChildren(h("div", { class: "gate" }, h("div", {}, ...children)));
+}
+
+async function start(): Promise<void> {
+	const fragment = new URLSearchParams(location.hash.slice(1));
+	const token = fragment.get("token") ?? sessionStorage.getItem("comms-chat-team.token") ?? "";
+	if (fragment.has("token")) {
+		sessionStorage.setItem("comms-chat-team.token", token);
+		history.replaceState(null, "", location.pathname + location.search);
+	}
+	if (!token) {
+		gate(h("h2", {}, "comms-chat-team"), h("p", {}, "Open the link that ", h("code", {}, "comms-chat-teamd web"), " prints: it holds this machine's web token."));
+		return;
+	}
+	gate(h("p", {}, "Connecting to the client daemon…"));
+	const config = await (await fetch("config.json")).json() as { clients: string };
+	let connection: Connection;
+	try {
+		connection = await connect({ url: config.clients, name: "web", version: "0.1.0", token, reconnect: true });
+	} catch (error) {
+		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running, and is the link's token this machine's?"));
+		return;
+	}
+	client = newClient(connection);
+	void follow();
+}
+
+void start();

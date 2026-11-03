@@ -42,6 +42,7 @@ type TUI struct {
 	messages []chatapi.Message
 	more     bool // older messages than those shown
 	marked   map[string]int64
+	seen     map[string]chatapi.Message // messages read so far: a thread's root, shown above its replies
 
 	entries      []entry
 	topicEntries []topicEntry
@@ -73,7 +74,7 @@ type topicEntry struct {
 
 // New builds the UI over client, in app.
 func New(app *ui.App, client clientapi.Client) *TUI {
-	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, dirty: make(chan struct{}, 1)}
+	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
 
 	thisRef.sidebar = widgets.NewList(0, thisRef.paintEntry)
 	thisRef.sidebar.SetBorder(true, "Channels")
@@ -264,6 +265,9 @@ func (thisRef *TUI) apply(state clientapi.State, v view) {
 	if v.channel == thisRef.channel && v.topic == thisRef.topic {
 		thisRef.topics, thisRef.messages, thisRef.more = v.topics, v.messages, v.more
 	}
+	for _, message := range v.messages {
+		thisRef.seen[message.ID] = message
+	}
 	// A thread or a topic being started: open it once it exists.
 	for _, topic := range thisRef.topics {
 		if thisRef.threadOf != "" && topic.RootID == thisRef.threadOf || thisRef.newTopic != "" && topic.RootID == "" && strings.EqualFold(topic.Title, thisRef.newTopic) {
@@ -294,7 +298,9 @@ func (thisRef *TUI) showSidebar() {
 		channel := &thisRef.state.Channels[i]
 		groups[channel.GroupID] = append(groups[channel.GroupID], channel)
 	}
-	byName := func(a, b *clientapi.Channel) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
+	byName := func(a, b *clientapi.Channel) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	}
 	top := groups[""]
 	slices.SortFunc(top, byName)
 	for _, channel := range top {
@@ -611,6 +617,13 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		}
 	}
 	whole := thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == ""
+	if topic := thisRef.topicByID(thisRef.topic); topic != nil && topic.RootID != "" {
+		if root, ok := thisRef.seen[topic.RootID]; ok {
+			it := thisRef.messageItem(root)
+			it.note = "─── the thread ───"
+			items = append(items, it)
+		}
+	}
 	if thisRef.more && whole {
 		items = append(items, item{text: "…", style: func(theme *ui.Theme) ui.Style { return theme.Muted }})
 	}

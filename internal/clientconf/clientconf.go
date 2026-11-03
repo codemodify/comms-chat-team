@@ -33,11 +33,18 @@ type Config struct {
 	TLS    protocol.TLSFiles `json:"tls,omitempty"`
 	// Cache is the cache's file; cache.db in the data folder by default.
 	Cache string `json:"cache,omitempty"`
-	// Listen are the addresses the UIs connect to: a Unix socket in the
-	// runtime folder and ws://127.0.0.1:7481/clients by default.
+	// Listen are the addresses the terminal and desktop UIs connect to,
+	// admitted as this user's: a Unix socket in the runtime folder by
+	// default.
 	Listen []string `json:"listen,omitempty"`
-	// Origins are the web UI pages' origins allowed to connect.
-	Origins []string `json:"origins,omitempty"`
+	// Web is where the web UI's page is served (127.0.0.1:7482 by
+	// default; "off" serves none), WebClients the WebSocket the page
+	// connects to (ws://127.0.0.1:7481/clients), admitted by the web token
+	// only, and Origins the pages' origins it takes (the page's own by
+	// default).
+	Web        string   `json:"web,omitempty"`
+	WebClients string   `json:"webClients,omitempty"`
+	Origins    []string `json:"origins,omitempty"`
 }
 
 // Loaded is the settings, with the defaults filled in, and where they are.
@@ -66,10 +73,17 @@ func Load(file string) (Loaded, error) {
 		loaded.Cache = filepath.Join(places.Data, "cache.db")
 	}
 	if len(loaded.Listen) == 0 {
-		loaded.Listen = []string{
-			"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "client.sock")),
-			"ws://127.0.0.1:7481/clients",
-		}
+		loaded.Listen = []string{"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "client.sock"))}
+	}
+	if loaded.Web == "" {
+		loaded.Web = "127.0.0.1:7482"
+	}
+	if loaded.WebClients == "" {
+		loaded.WebClients = "ws://127.0.0.1:7481/clients"
+	}
+	if len(loaded.Origins) == 0 && loaded.Web != "off" {
+		_, port, _ := strings.Cut(loaded.Web, ":")
+		loaded.Origins = []string{"http://127.0.0.1:" + port, "http://localhost:" + port}
 	}
 	return loaded, nil
 }
@@ -83,4 +97,18 @@ func (thisRef Loaded) DaemonAddress() string {
 		}
 	}
 	return thisRef.Listen[0]
+}
+
+// WebTokenFile is where the web token is kept: the secret the web UI's
+// link carries, so that a page is this user's and no other's on the
+// machine.
+func (thisRef Loaded) WebTokenFile() string { return filepath.Join(thisRef.Places.State, "web-token") }
+
+// WebURL is the web UI's link, with its token.
+func (thisRef Loaded) WebURL(token string) string {
+	host := thisRef.Web
+	if strings.HasPrefix(host, ":") {
+		host = "127.0.0.1" + host
+	}
+	return "http://" + host + "/#token=" + token
 }

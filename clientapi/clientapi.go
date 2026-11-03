@@ -24,6 +24,7 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Client
+//go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts Client
 
 // Version is the version of the Client API.
 const Version = "0.1.0"

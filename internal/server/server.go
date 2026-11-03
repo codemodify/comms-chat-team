@@ -12,8 +12,8 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/core"
-	"goframework.io/events"
 	"goframework.io/app-spec/kit/clienthost"
+	"goframework.io/events"
 )
 
 // batch is how many events a stream reads from the database at once.

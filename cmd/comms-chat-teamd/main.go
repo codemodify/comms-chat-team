@@ -23,6 +23,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,6 +36,7 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
+	"github.com/codemodify/comms-chat-team/internal/webui"
 	app "goframework.io/app-as-service"
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
@@ -43,8 +46,10 @@ import (
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
+	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
+	randomx "goframework.io/xtend-random"
 )
 
 // Version is the client daemon's version.
@@ -98,6 +103,7 @@ func commands() (*cliflags.Command, error) {
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Connect to the server and serve the UIs", Handler: serve},
 		&cliflags.Command{Name: "setup", Description: "Save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
+		&cliflags.Command{Name: "web", Description: "Print the web UI's link, with this machine's web token", Handler: printWeb},
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
 		&cliflags.Command{Name: "join", Description: "Join a public channel", Flags: &JoinFlags{}, Handler: join},
@@ -146,9 +152,12 @@ func setup(invocation *cliflags.Invocation) error {
 
 // daemon is the client daemon while it runs.
 type daemon struct {
+	loaded  clientconf.Loaded
 	lock    *disk.Lock
 	client  *clientd.Daemon
-	clients *clienthost.Clients
+	clients *clienthost.Clients // the terminal and desktop UIs
+	web     *clienthost.Clients // the web UI's pages
+	page    *httpserver.Server
 }
 
 func serve(invocation *cliflags.Invocation) error {
@@ -167,7 +176,7 @@ func serve(invocation *cliflags.Invocation) error {
 	} else if err != nil {
 		return err
 	}
-	d := &daemon{lock: lock}
+	d := &daemon{loaded: loaded, lock: lock}
 	app.Run(app.App[Config]{
 		Name:        Name,
 		Version:     Version,
@@ -193,27 +202,99 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	if err != nil {
 		return err
 	}
-	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{
-		Listen:  settings.Listen,
-		Local:   true, // this user's socket, and the loopback interface
-		Origins: settings.Origins,
-	}, protocol.Implement[clientapi.Client](thisRef.client, clientapi.Version))
-	if err := thisRef.clients.Start(ctx, protocol.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
-		thisRef.client.Close()
+	started := false
+	defer func() {
+		if !started {
+			thisRef.stopServing(context.Background())
+			thisRef.client.Close()
+		}
+	}()
+	info := protocol.Info{Name: a.Name, Version: a.Version}
+	offered := protocol.Implement[clientapi.Client](thisRef.client, clientapi.Version)
+	// The terminal and desktop UIs: this user's socket, which only this
+	// user reaches.
+	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: settings.Listen, Local: true}, offered)
+	if err := thisRef.clients.Start(ctx, info, a.LogPipe()); err != nil {
 		return err
 	}
 	for _, address := range thisRef.clients.Addresses() {
 		a.Log.Infof("serving the UIs at %s", address)
 	}
+	if settings.Web != "off" {
+		// The web UI: a loopback WebSocket every program on the machine
+		// reaches, so it admits the web token only, from the page's origin.
+		token, err := webToken(thisRef.loaded)
+		if err != nil {
+			return err
+		}
+		thisRef.web = clienthost.NewClients(clienthost.ClientsConfig{
+			Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
+		}, offered)
+		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
+			return err
+		}
+		listener, err := net.Listen("tcp", settings.Web)
+		if err != nil {
+			return fmt.Errorf("serving the web UI at %s: %w", settings.Web, err)
+		}
+		thisRef.page = &httpserver.Server{HTTP: &http.Server{Handler: webui.Handler(settings.WebClients), ReadHeaderTimeout: 10 * time.Second}}
+		go thisRef.page.Serve(listener)
+		a.Log.Infof("serving the web UI at http://%s (%s web prints its link)", listener.Addr(), Name)
+	}
 	thisRef.client.Start()
+	started = true
 	return nil
 }
 
+func (thisRef *daemon) stopServing(ctx context.Context) {
+	if thisRef.page != nil {
+		thisRef.page.Shutdown(ctx)
+	}
+	if thisRef.web != nil {
+		thisRef.web.Stop(ctx)
+	}
+	if thisRef.clients != nil {
+		thisRef.clients.Stop(ctx)
+	}
+}
+
 func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
-	thisRef.clients.Stop(ctx)
+	thisRef.stopServing(ctx)
 	err := thisRef.client.Close()
 	thisRef.lock.Unlock()
 	return err
+}
+
+// webToken returns the web token, made the first time: the secret the
+// web UI's link carries.
+func webToken(loaded clientconf.Loaded) (string, error) {
+	file := loaded.WebTokenFile()
+	if data, err := os.ReadFile(file); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+		return strings.TrimSpace(string(data)), nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := disk.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return "", err
+	}
+	token := "ccw_" + randomx.Token(256)
+	return token, os.WriteFile(file, []byte(token+"\n"), 0o600)
+}
+
+func printWeb(invocation *cliflags.Invocation) error {
+	loaded, err := settings(invocation)
+	if err != nil {
+		return err
+	}
+	if loaded.Web == "off" {
+		return errors.New("the web UI is off (\"web\": \"off\" in the settings)")
+	}
+	token, err := webToken(loaded)
+	if err != nil {
+		return err
+	}
+	fmt.Println(loaded.WebURL(token))
+	return nil
 }
 
 // --- the commands that talk to a running daemon, as a UI does

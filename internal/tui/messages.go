@@ -39,7 +39,7 @@ type messagePane struct {
 	ui.Node
 	items    []item
 	lines    []line
-	width    int    // the width lines were wrapped to
+	width    int // the width lines were wrapped to
 	model    cells.Model
 	fromEnd  int    // rows scrolled up from the bottom; 0 follows the newest
 	selected string // the message selected, with the focus

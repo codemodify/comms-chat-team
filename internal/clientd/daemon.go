@@ -193,7 +193,10 @@ func (thisRef *Daemon) follow(ctx context.Context, server chatapi.Server) error 
 			if errors.Is(err, chatapi.ErrResync) {
 				// Fell behind while following: start over from a snapshot,
 				// on the next connection.
-				thisRef.cache.update(ctx, func(c *wtx) error { _, err := c.ExecContext(c, `DELETE FROM meta WHERE key = 'lastEventId'`); return err })
+				thisRef.cache.update(ctx, func(c *wtx) error {
+					_, err := c.ExecContext(c, `DELETE FROM meta WHERE key = 'lastEventId'`)
+					return err
+				})
 			}
 			return err
 		}
