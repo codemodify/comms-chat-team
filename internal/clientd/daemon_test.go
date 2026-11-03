@@ -6,6 +6,7 @@ import (
 	"io"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/server"
+	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
 	disk "goframework.io/vfs-source-disk"
@@ -132,19 +134,7 @@ func TestSyncAndSend(t *testing.T) {
 	}
 
 	// A UI follows the updates.
-	updates, err := d.Updates(ctx, got.LastUpdateID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	told := make(chan clientapi.Update, 64)
-	go func() {
-		for update, err := range updates {
-			if err != nil {
-				return
-			}
-			told <- update
-		}
-	}()
+	told, _ := followUI(t, serveUIs(t, d))
 
 	item, err := d.Send(ctx, clientapi.Outgoing{ChannelID: general.ID, Text: "hello"})
 	if err != nil || item.State != clientapi.Pending {
@@ -330,10 +320,117 @@ func TestEventTakenAgain(t *testing.T) {
 	waitFor(t, "online again", online(t, d))
 }
 
-func TestUpdatesResync(t *testing.T) {
-	_, d, _, _ := setup(t)
-	if _, err := d.Updates(context.Background(), 1_000_000); !errors.Is(err, clientapi.ErrResync) {
-		t.Fatalf("updates after one newer than any: %v", err)
+// serveUIs serves the daemon to UIs over a Unix socket, as comms-chat-teamd
+// does; it returns the address and the host, to stop and start.
+func serveUIs(t *testing.T, d *Daemon) string {
+	t.Helper()
+	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "ui.sock"))
+	startUIs(t, d, address)
+	return address
+}
+
+func startUIs(t *testing.T, d *Daemon, address string) *clienthost.Clients {
+	t.Helper()
+	uis := d.Clients(clienthost.ClientsConfig{Listen: []string{address}, Local: true})
+	if err := uis.Start(context.Background(), protocol.Info{Name: "comms-chat-teamd", Version: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { uis.Stop(context.Background()) })
+	return uis
+}
+
+// ui is a UI's side of a connection: the updates told it, and how many
+// times it read the state again.
+type ui struct {
+	told     chan clientapi.Update
+	refreshs atomic.Int32
+}
+
+func (thisRef *ui) Take(_ context.Context, update clientapi.Update) { thisRef.told <- update }
+func (thisRef *ui) Refresh()                                        { thisRef.refreshs.Add(1) }
+func (thisRef *ui) Lost()                                           {}
+
+// followUI connects a UI to the daemon at address, following its updates.
+func followUI(t *testing.T, address string) (chan clientapi.Update, *ui) {
+	t.Helper()
+	following := &clientapi.Following{}
+	u := &ui{told: make(chan clientapi.Update, 256)}
+	following.Set(u)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "ui", Version: "test", Reconnect: true,
+		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	return u.told, u
+}
+
+// A UI away from the daemon while its host restarts follows on from the
+// last update it had: told what it missed, not reading the state again.
+func TestUIFollowsOn(t *testing.T) {
+	_, d, general, _ := setup(t)
+	ctx := context.Background()
+	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "ui.sock"))
+	uis := startUIs(t, d, address)
+	told, u := followUI(t, address)
+	waitFor(t, "the first read", func() bool { return u.refreshs.Load() == 1 })
+	uis.Stop(ctx)
+	if err := d.SetDraft(ctx, clientapi.Draft{ChannelID: general.ID, Text: "while the UI was away"}); err != nil {
+		t.Fatal(err)
+	}
+	startUIs(t, d, address)
+	for {
+		select {
+		case update := <-told:
+			if update.Kind != clientapi.DraftChanged {
+				continue
+			}
+			if update.Draft.Text != "while the UI was away" || update.ID == 0 {
+				t.Fatalf("the draft told: %+v", update)
+			}
+			if got := u.refreshs.Load(); got != 1 {
+				t.Fatalf("the state read %d times", got)
+			}
+			return
+		case <-time.After(20 * time.Second):
+			t.Fatal("the draft was not told")
+		}
+	}
+}
+
+func TestUpdatesLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.db")
+	ctx := context.Background()
+	c, err := openCache(path, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := updatesLog{c}
+	for range 3 {
+		if err := c.tellConnection(ctx, clientapi.Connection{State: clientapi.Offline}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newest, err := log.Newest(ctx)
+	if err != nil || newest.Log == "" || newest.ID != 3 {
+		t.Fatalf("the newest: %+v %v", newest, err)
+	}
+	events, through, err := log.Read(ctx, 1, 1, "")
+	if err != nil || len(events) != 1 || events[0].ID != 2 || events[0].Event != string(clientapi.ConnectionChanged) || through != 2 {
+		t.Fatalf("one after the first: %+v through %d: %v", events, through, err)
+	}
+	if _, _, err := log.Read(ctx, 4, 10, ""); !errors.Is(err, protocol.ErrNotKept) {
+		t.Fatalf("after one newer than any: %v", err)
+	}
+	c.close()
+	if c, err = openCache(path, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	if again, _ := (updatesLog{c}).Newest(ctx); again != newest {
+		t.Fatalf("opened again: %+v, was %+v", again, newest)
 	}
 }
 

@@ -5,7 +5,6 @@ package clientapi
 import (
 	"context"
 	"io"
-	"iter"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"goframework.io/app-spec/protocol"
@@ -25,12 +24,6 @@ type clientStub struct{ caller protocol.Caller }
 func (thisRef clientStub) State(ctx context.Context) (State, error) {
 	var out State
 	err := thisRef.caller.Invoke(ctx, clientAPI+".State", nil, &out)
-	return out, err
-}
-
-func (thisRef clientStub) Updates(ctx context.Context, in int64) (iter.Seq2[Update, error], error) {
-	var out iter.Seq2[Update, error]
-	err := thisRef.caller.Invoke(ctx, clientAPI+".Updates", in, &out)
 	return out, err
 }
 

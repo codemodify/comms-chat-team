@@ -6,9 +6,11 @@
 //
 //	go generate ./clientapi
 //
-// A UI reads State, then follows Updates from its LastUpdateID; after a
-// disconnect it asks for Updates again from the last update it handled.
-// The client daemon answers from its own cache, so a UI works while the
+// The client daemon keeps its updates (goframework.io's kept events, its
+// cache their log), each an Update named by its Kind: a UI taking them
+// (Taking) reads State as its Reload and follows on from its
+// LastUpdateID, and after a disconnect gets every update it missed, in
+// order. The client daemon answers from its own cache, so a UI works while the
 // server is away: history already fetched reads, and what is sent waits in
 // the outbox.
 package clientapi
@@ -17,7 +19,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"iter"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -28,17 +29,13 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts Client
 
 // Version is the version of the Client API.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Client is offered by the client daemon to the UIs.
 type Client interface {
 	// State returns the org as the client daemon knows it, the
 	// connection's state, the outbox and the drafts, current at an update.
 	State(ctx context.Context) (State, error)
-	// Updates streams the updates after the one given, the missed ones
-	// first, then each as it happens. ErrResync when after is older than
-	// the updates kept: read State again.
-	Updates(ctx context.Context, after int64) (iter.Seq2[Update, error], error)
 
 	// History returns a page of a channel's messages or a topic's: from the
 	// cache when it holds the page, else from the server (and then kept).
@@ -127,8 +124,8 @@ type State struct {
 	Reads    []chatapi.ReadState `json:"reads"`
 	Outbox   []OutboxItem        `json:"outbox"`
 	Drafts   []Draft             `json:"drafts"`
-	// LastUpdateID is the update the state is current at: follow Updates
-	// from it.
+	// LastUpdateID is the update the state is current at: follow the
+	// updates on from it (a Reload's cursor).
 	LastUpdateID int64 `json:"lastUpdateId"`
 }
 
@@ -253,18 +250,36 @@ const (
 	Notify UpdateKind = "notify"
 )
 
+// UpdateKinds are the kinds of updates the client daemon keeps.
+var UpdateKinds = []UpdateKind{ServerEvent, Resynced, ConnectionChanged, OutboxChanged, DraftChanged, Notify}
+
+// Taking returns the parts a UI's connection takes the updates with
+// (client.OnEvent of each kind): each is given to take, its ID set.
+func Taking(take func(ctx context.Context, update Update)) []protocol.Part {
+	parts := make([]protocol.Part, 0, len(UpdateKinds))
+	for _, kind := range UpdateKinds {
+		parts = append(parts, protocol.OnEvent(string(kind), func(ctx context.Context, update Update) {
+			cursor, _ := protocol.KeptOf(ctx)
+			update.ID = int64(cursor.ID)
+			take(ctx, update)
+		}))
+	}
+	return parts
+}
+
+// Cursor is where a UI follows on from the state given: its Reload's
+// answer.
+func Cursor(state State) protocol.Cursor { return protocol.Cursor{ID: uint64(state.LastUpdateID)} }
+
 // The errors the client daemon answers, besides chatapi's (which pass
 // through from the server).
 var (
-	// ErrResync: Updates was asked for updates older than kept: read State.
-	ErrResync = errors.New("clientapi: the updates asked for are no longer kept; read the state again")
 	// ErrOffline: the call needs the server, which is away.
 	ErrOffline = errors.New("clientapi: the server is not reachable now")
 )
 
 func init() {
 	protocol.DeclareErrors(map[string]error{
-		"chatclient.resync":  ErrResync,
 		"chatclient.offline": ErrOffline,
 	})
 }

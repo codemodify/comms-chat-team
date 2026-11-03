@@ -65,20 +65,6 @@ export interface Draft {
 	saved: string;
 }
 
-export interface Event {
-	id: number;
-	kind: string;
-	at: string;
-	user?: User | null;
-	group?: Group | null;
-	channel?: Channel | null;
-	topic?: Topic | null;
-	message?: Message | null;
-	read?: ReadState | null;
-	receipt?: Receipt | null;
-	member?: string;
-}
-
 export interface File {
 	id: string;
 	name: string;
@@ -162,12 +148,6 @@ export interface NewFile {
 export interface NewGroup {
 	name: string;
 	description?: string;
-}
-
-export interface Notification {
-	message: Message;
-	title: string;
-	body: string;
 }
 
 export interface Org {
@@ -285,17 +265,6 @@ export interface TopicUpdate {
 	resolved?: boolean | null;
 }
 
-export interface Update {
-	id: number;
-	kind: string;
-	at: string;
-	event?: Event | null;
-	connection?: Connection | null;
-	outbox?: OutboxItem | null;
-	draft?: Draft | null;
-	notify?: Notification | null;
-}
-
 export interface User {
 	id: string;
 	handle: string;
@@ -306,7 +275,7 @@ export interface User {
 }
 
 export const ClientAPI = "github.com/codemodify/comms-chat-team/clientapi.Client";
-export const ClientVersion = "0.1.0";
+export const ClientVersion = "0.2.0";
 
 export interface Client {
 	AddMembers(input: Members, options?: CallOptions): Promise<void>;
@@ -335,7 +304,6 @@ export interface Client {
 	UpdateChannel(input: ChannelUpdate, options?: CallOptions): Promise<Channel>;
 	UpdateGroup(input: GroupUpdate, options?: CallOptions): Promise<Group>;
 	UpdateTopic(input: TopicUpdate, options?: CallOptions): Promise<Topic>;
-	Updates(input: number, options?: CallOptions): Promise<AsyncIterable<Update>>;
 	Upload(input: NewFile, stream: ByteSource, options?: CallOptions): Promise<File>;
 }
 
@@ -369,7 +337,6 @@ export function newClient(caller: Caller): Client {
 		UpdateChannel: (input: ChannelUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateChannel", { value: input }, "value", options) as Promise<Channel>,
 		UpdateGroup: (input: GroupUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateGroup", { value: input }, "value", options) as Promise<Group>,
 		UpdateTopic: (input: TopicUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateTopic", { value: input }, "value", options) as Promise<Topic>,
-		Updates: (input: number, options?: CallOptions) => caller.call(ClientAPI + ".Updates", { value: input }, "items", options) as Promise<AsyncIterable<Update>>,
 		Upload: (input: NewFile, stream: ByteSource, options?: CallOptions) => caller.call(ClientAPI + ".Upload", { value: input, stream }, "value", options) as Promise<File>,
 	};
 }
@@ -402,7 +369,6 @@ export interface ClientImplementation {
 	UpdateChannel(input: ChannelUpdate, context: HandlerContext): Promise<Channel> | Channel;
 	UpdateGroup(input: GroupUpdate, context: HandlerContext): Promise<Group> | Group;
 	UpdateTopic(input: TopicUpdate, context: HandlerContext): Promise<Topic> | Topic;
-	Updates(input: number, context: HandlerContext): Promise<AsyncIterable<Update>> | AsyncIterable<Update>;
 	Upload(input: NewFile, stream: ByteStream, context: HandlerContext): Promise<File> | File;
 }
 
@@ -438,7 +404,6 @@ export function implementClient(implementation: ClientImplementation): Implement
 			UpdateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateChannel(input as ChannelUpdate, context) },
 			UpdateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateGroup(input as GroupUpdate, context) },
 			UpdateTopic: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateTopic(input as TopicUpdate, context) },
-			Updates: { input: true, result: "items", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Updates(input as number, context) },
 			Upload: { input: true, stream: "bytes", result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Upload(input as NewFile, stream as ByteStream, context) },
 		},
 	};

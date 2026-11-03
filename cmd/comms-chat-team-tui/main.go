@@ -47,8 +47,11 @@ func run() {
 		address = loaded.DaemonAddress()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	// Reconnect: the UI stays up while the daemon restarts.
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Reconnect: true})
+	// Reconnect: the UI stays up while the daemon restarts, following on
+	// from the last update it had. The updates go to the UI once it is made.
+	following := &clientapi.Following{}
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Reconnect: true,
+		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
 	cancel()
 	if err != nil {
 		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
@@ -57,6 +60,7 @@ func run() {
 
 	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
 	view := tui.New(app, clientapi.NewClient(connection))
+	following.Set(view)
 	app.Do(view.Start)
 	if err := app.Run(view.Root()); err != nil {
 		fail(err)

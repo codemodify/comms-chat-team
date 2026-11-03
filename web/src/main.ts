@@ -162,21 +162,23 @@ function firstChannel(state: State): string {
 	return member[0]?.id ?? state.channels?.[0]?.id ?? "";
 }
 
-// follow reads the updates and redraws after each burst of them.
-async function follow(): Promise<void> {
-	for (;;) {
-		try {
-			const state = await client.State();
-			await reload();
-			const updates = await client.Updates(state.lastUpdateId);
-			for await (const update of updates) {
-				if (update.kind === "notify" && update.notify) notify(update.notify.title, update.notify.body, update.notify.message.channelId, update.notify.message.topicId ?? "");
-				schedule();
-			}
-		} catch {
-			await new Promise((resolve) => setTimeout(resolve, 1000));
-		}
+// Update is what the page reads of an update the client daemon keeps
+// (clientapi.Update, of one of updateKinds): the stubs carry no event types.
+interface Update {
+	kind: string;
+	at: string;
+	notify?: { title: string; body: string; message: { channelId: string; topicId?: string } };
+}
+const updateKinds = ["server", "resynced", "connection", "outbox", "draft", "notify"];
+
+// take is told each update, in order: the page redraws after a burst of
+// them, and tells a notification as it comes (not one kept while away).
+function take(payload: unknown): void {
+	const update = payload as Update;
+	if (update.kind === "notify" && update.notify && Date.now() - Date.parse(update.at) < 60_000) {
+		notify(update.notify.title, update.notify.body, update.notify.message.channelId, update.notify.message.topicId ?? "");
 	}
+	schedule();
 }
 
 // notify shows a browser notification, once the person allowed them; a
@@ -191,7 +193,12 @@ function notify(title: string, body: string, channel: string, topic: string): vo
 let scheduled = 0;
 function schedule(): void {
 	if (scheduled) return;
-	scheduled = window.setTimeout(() => { scheduled = 0; void reload(); }, 30);
+	scheduled = window.setTimeout(() => {
+		scheduled = 0;
+		// Before the connection is had, start draws it; while it is lost,
+		// the next one's reload does.
+		if (client !== undefined) reload().catch(() => {});
+	}, 30);
 }
 
 async function loadOlder(): Promise<void> {
@@ -888,7 +895,17 @@ async function start(): Promise<void> {
 	const clients = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/clients";
 	let connection: Connection;
 	try {
-		connection = await connect({ url: clients, name: "web", version: "0.1.0", token, reconnect: true });
+		// The updates, from where the page was across reconnections; the state
+		// read first, and again when they were kept no longer.
+		connection = await connect({
+			url: clients, name: "web", version: "0.1.0", token, reconnect: true,
+			events: Object.fromEntries(updateKinds.map((kind) => [kind, take])),
+			onReload: async (connection) => {
+				const state = await newClient(connection).State();
+				schedule();
+				return { log: "", id: state.lastUpdateId };
+			},
+		});
 	} catch (error) {
 		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running, and is the link's token this machine's?"));
 		return;
@@ -897,7 +914,7 @@ async function start(): Promise<void> {
 	// For diagnosing a page: ?debug puts the model and the client in reach
 	// of the browser's console.
 	if (new URLSearchParams(location.search).has("debug")) Object.assign(window, { chat: { model, client } });
-	void follow();
+	schedule();
 }
 
 void start();

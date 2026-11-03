@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,16 +16,11 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
 	client "goframework.io/app-plugin/client"
+	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
-	"goframework.io/events"
 	logspec "goframework.io/logging-spec"
 	"goframework.io/trycatch"
 )
-
-// batch is how many updates a UI's stream reads from the cache at once.
-const batch = 500
-
-var appendedTopic = events.NewTopic[int64]("chat.client.updates.appended")
 
 // Options configure a Daemon.
 type Options struct {
@@ -54,7 +48,6 @@ type Options struct {
 type Daemon struct {
 	options Options
 	cache   *cache
-	bus     *events.Bus
 	log     logspec.Logger
 
 	lock       sync.Mutex
@@ -66,6 +59,9 @@ type Daemon struct {
 	broken atomic.Bool   // an event the cache could not take: the connection ends
 	took   atomic.Bool   // the connection gave the cache an event
 	failed chan struct{} // told so
+
+	woken   []*clienthost.Clients // the UIs' clients, woken by each change
+	closing atomic.Bool
 
 	stop    context.CancelFunc
 	stopped sync.WaitGroup
@@ -80,13 +76,12 @@ func Open(options Options) (*Daemon, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	bus := events.New()
-	c, err := openCache(options.Cache, func(id int64) { appendedTopic.Publish(context.Background(), bus, id) }, options.Now)
+	d := &Daemon{options: options, log: options.Log, sendWake: make(chan struct{}, 1), failed: make(chan struct{}, 1)}
+	c, err := openCache(options.Cache, func(int64) { d.appended() }, options.Now)
 	if err != nil {
-		bus.Close(context.Background())
 		return nil, err
 	}
-	d := &Daemon{options: options, cache: c, bus: bus, log: options.Log, sendWake: make(chan struct{}, 1), failed: make(chan struct{}, 1)}
+	d.cache = c
 	state := clientapi.Offline
 	if options.Server != "" {
 		state = clientapi.Connecting
@@ -181,6 +176,7 @@ func (thisRef *Daemon) take(ctx context.Context, event chatapi.Event) {
 
 // Close stops the daemon and closes the cache.
 func (thisRef *Daemon) Close() error {
+	thisRef.closing.Store(true)
 	if thisRef.stop != nil {
 		thisRef.stop()
 	}
@@ -191,8 +187,29 @@ func (thisRef *Daemon) Close() error {
 		connection.Close()
 	}
 	thisRef.stopped.Wait()
-	thisRef.bus.Close(context.Background())
 	return thisRef.cache.close()
+}
+
+// Clients returns a host of UIs as config says, offering them the daemon
+// (clientapi.Client) and its updates, kept in the cache: each UI follows
+// on from where it was across its reconnections, and the daemon's
+// restarts.
+func (thisRef *Daemon) Clients(config clienthost.ClientsConfig) *clienthost.Clients {
+	config.Kept = clienthost.Kept{Log: updatesLog{thisRef.cache}}
+	clients := clienthost.NewClients(config, protocol.Implement[clientapi.Client](thisRef, clientapi.Version))
+	thisRef.lock.Lock()
+	thisRef.woken = append(thisRef.woken, clients)
+	thisRef.lock.Unlock()
+	return clients
+}
+
+func (thisRef *Daemon) appended() {
+	thisRef.lock.Lock()
+	woken := thisRef.woken
+	thisRef.lock.Unlock()
+	for _, clients := range woken {
+		clients.Appended()
+	}
 }
 
 func (thisRef *Daemon) go_(run func()) {
@@ -261,6 +278,9 @@ func (thisRef *Daemon) reload(ctx context.Context, connection *client.Connection
 }
 
 func (thisRef *Daemon) setConnection(state clientapi.ConnectionState, cause error) {
+	if thisRef.closing.Load() {
+		return // the connection ends with the daemon: nobody to tell
+	}
 	thisRef.lock.Lock()
 	if thisRef.connection.State == state && cause == nil {
 		thisRef.lock.Unlock()
@@ -371,46 +391,6 @@ func (thisRef *Daemon) State(ctx context.Context) (clientapi.State, error) {
 	connection := thisRef.connection
 	thisRef.lock.Unlock()
 	return thisRef.cache.state(ctx, connection)
-}
-
-func (thisRef *Daemon) Updates(ctx context.Context, after int64) (iter.Seq2[clientapi.Update, error], error) {
-	if _, err := thisRef.cache.updates(ctx, after, 1); err != nil {
-		return nil, err
-	}
-	return func(yield func(clientapi.Update, error) bool) {
-		wake := make(chan struct{}, 1)
-		subscription := appendedTopic.Subscribe(thisRef.bus, func(context.Context, int64) error {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
-			return nil
-		}, events.Async(1, events.DropOldest))
-		defer subscription.Close()
-		for {
-			found, err := thisRef.cache.updates(ctx, after, batch)
-			if err != nil {
-				if ctx.Err() == nil {
-					yield(clientapi.Update{}, err)
-				}
-				return
-			}
-			for _, update := range found {
-				if !yield(update, nil) {
-					return
-				}
-				after = update.ID
-			}
-			if len(found) == batch {
-				continue
-			}
-			select {
-			case <-wake:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}, nil
 }
 
 func (thisRef *Daemon) History(ctx context.Context, query chatapi.HistoryQuery) (chatapi.HistoryPage, error) {

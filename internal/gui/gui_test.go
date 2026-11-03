@@ -16,6 +16,7 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/server"
+	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
 	"goframework.io/desktop-ui-widgets/uitest"
@@ -89,6 +90,29 @@ func newStack(t *testing.T) *stack {
 	return s
 }
 
+// connect serves the client daemon to the UIs over a Unix socket, as
+// comms-chat-teamd does, and connects a UI to it: its client, and the
+// Following to set the UI on.
+func (thisRef *stack) connect(t *testing.T) (clientapi.Client, *clientapi.Following) {
+	t.Helper()
+	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "ui.sock"))
+	uis := thisRef.daemon.Clients(clienthost.ClientsConfig{Listen: []string{address}, Local: true})
+	if err := uis.Start(context.Background(), protocol.Info{Name: "comms-chat-teamd", Version: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { uis.Stop(context.Background()) })
+	following := &clientapi.Following{}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "ui", Version: "test", Reconnect: true,
+		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	return clientapi.NewClient(connection), following
+}
+
 // loop stands in for the application's run loop: posted work waits for
 // the test to run it, on the test's goroutine, as the UI thread.
 type loop struct {
@@ -122,7 +146,9 @@ type window struct {
 
 func open(t *testing.T, s *stack) *window {
 	l := &loop{}
-	g := New(s.daemon, l.post)
+	c, following := s.connect(t)
+	g := New(c, l.post)
+	following.Set(g)
 	w := &window{t: t, gui: g, loop: l}
 	g.SetNotifier(func(title, body string, open func()) { w.notified = append(w.notified, title+": "+body) })
 	t.Cleanup(g.Close)

@@ -48,7 +48,11 @@ func main() {
 		address = loaded.DaemonAddress()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "desktop", Version: Version, Reconnect: true})
+	// Reconnect: the window stays up while the daemon restarts, following
+	// on from the last update it had. The updates go to it once it is made.
+	following := &clientapi.Following{}
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "desktop", Version: Version, Reconnect: true,
+		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
 	cancel()
 	if err != nil {
 		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
@@ -70,6 +74,7 @@ func main() {
 		fail(err)
 	}
 	view := gui.New(clientapi.NewClient(connection), a.Post)
+	following.Set(view)
 	defer view.Close()
 	// Desktop notifications (the notification portal, or the desktop's
 	// server); a click on one opens its conversation.

@@ -149,11 +149,12 @@ func (thisRef *GUI) Root() widget.Component { return thisRef.root }
 // from the client daemon: for a picture of it.
 func (thisRef *GUI) Ready() bool { return thisRef.shown }
 
-// Start follows the client daemon's updates; Close stops.
+// Start shows the state and refreshes it after updates, which come
+// through Take (a clientapi.Following set on the GUI); Close stops.
 func (thisRef *GUI) Start() {
-	go thisRef.follow()
 	go thisRef.refreshLoop()
 	thisRef.composer.RequestFocus()
+	thisRef.requestReload()
 }
 
 func (thisRef *GUI) Close() { thisRef.stop() }
@@ -205,44 +206,36 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 
 // --- reading
 
-func (thisRef *GUI) follow() {
-	for thisRef.ctx.Err() == nil {
-		state, err := thisRef.client.State(thisRef.ctx)
-		if err != nil {
-			thisRef.post(func() { thisRef.status.Set(0, "The client daemon is not reachable: "+err.Error()) })
-			sleep(thisRef.ctx, time.Second)
-			continue
-		}
-		thisRef.reload()
-		updates, err := thisRef.client.Updates(thisRef.ctx, state.LastUpdateID)
-		if err != nil {
-			sleep(thisRef.ctx, time.Second)
-			continue
-		}
-		for update, err := range updates {
-			if err != nil {
-				break
+var _ clientapi.UI = (*GUI)(nil)
+
+// Take is told each update: the window refreshes after a burst of them,
+// and tells a notification as it comes (not one kept while it was away).
+func (thisRef *GUI) Take(_ context.Context, update clientapi.Update) {
+	if update.Kind == clientapi.Notify && update.Notify != nil && thisRef.notify != nil && time.Since(update.At) < time.Minute {
+		note := *update.Notify
+		// On the UI thread, as everything the window does; not for what the
+		// window shows.
+		thisRef.post(func() {
+			if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
+				return
 			}
-			if update.Kind == clientapi.Notify && update.Notify != nil && thisRef.notify != nil {
-				note := *update.Notify
-				// On the UI thread, as everything the window does; not for
-				// what the window shows.
-				thisRef.post(func() {
-					if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
-						return
-					}
-					thisRef.notify(note.Title, note.Body, func() {
-						thisRef.openChannel(note.Message.ChannelID)
-						if note.Message.TopicID != "" {
-							thisRef.openTopic(note.Message.TopicID)
-						}
-					})
-				})
-			}
-			thisRef.requestReload()
-		}
-		sleep(thisRef.ctx, 200*time.Millisecond)
+			thisRef.notify(note.Title, note.Body, func() {
+				thisRef.openChannel(note.Message.ChannelID)
+				if note.Message.TopicID != "" {
+					thisRef.openTopic(note.Message.TopicID)
+				}
+			})
+		})
 	}
+	thisRef.requestReload()
+}
+
+// Refresh reads the state again, soon.
+func (thisRef *GUI) Refresh() { thisRef.requestReload() }
+
+// Lost is told the connection to the client daemon ended.
+func (thisRef *GUI) Lost() {
+	thisRef.post(func() { thisRef.status.Set(0, "The client daemon is not reachable; connecting again…") })
 }
 
 func (thisRef *GUI) refreshLoop() {

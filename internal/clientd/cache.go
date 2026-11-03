@@ -2,7 +2,9 @@ package clientd
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -111,6 +113,15 @@ func openCache(path string, appended func(int64), now func() time.Time) (*cache,
 	if _, err := db.Migrate(context.Background(), []datasql.Migration{{Version: 1, Name: "cache", SQL: cacheSchema}}); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("clientd: the cache's schema: %w", err)
+	}
+	// The updates' log's identity, made with the cache: a cache made again
+	// has another, and its UIs read the state again.
+	var random [8]byte
+	rand.Read(random[:])
+	identity, _ := json.Marshal(hex.EncodeToString(random[:]))
+	if _, err := db.ExecContext(context.Background(), `INSERT OR IGNORE INTO meta (key, value) VALUES ('updatesLog', ?)`, identity); err != nil {
+		db.Close()
+		return nil, err
 	}
 	if appended == nil {
 		appended = func(int64) {}
@@ -755,30 +766,32 @@ func stateIn(parent context.Context, t querier, connection clientapi.Connection)
 	return state, err
 }
 
-// updates returns up to limit updates after the one given. ErrResync when
-// after is older than kept, or newer than any.
+// updates returns up to limit updates after the one given.
+// protocol.ErrNotKept when after is older than kept, or newer than any.
 func (thisRef *cache) updates(parent context.Context, after int64, limit int) ([]clientapi.Update, error) {
 	var updates []clientapi.Update
-	err := thisRef.db.View(parent, func(_ context.Context, t *datasql.Tx) error {
-		var err error
-		updates, err = updatesIn(parent, t, after, limit)
+	err := thisRef.db.View(parent, func(_ context.Context, t *datasql.Tx) (err error) {
+		updates, _, err = updatesIn(parent, t, after, limit)
 		return err
 	})
 	return updates, err
 }
 
-// updatesIn reads updates in a transaction.
-func updatesIn(parent context.Context, t querier, after int64, limit int) ([]clientapi.Update, error) {
+// updatesIn reads updates in a transaction, and the newest one's ID.
+func updatesIn(parent context.Context, t querier, after int64, limit int) ([]clientapi.Update, int64, error) {
 	var oldest, newest sql.NullInt64
 	if err := t.QueryRowContext(parent, `SELECT MIN(id), MAX(id) FROM updates`).Scan(&oldest, &newest); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	if after > newest.Int64 || (oldest.Valid && after < oldest.Int64-1) {
-		return nil, clientapi.ErrResync
+	switch {
+	case after > newest.Int64:
+		return nil, 0, fmt.Errorf("%w: %d is past the newest update, %d", protocol.ErrNotKept, after, newest.Int64)
+	case oldest.Valid && after < oldest.Int64-1:
+		return nil, 0, fmt.Errorf("%w: they are kept from %d on", protocol.ErrNotKept, oldest.Int64)
 	}
 	rows, err := t.QueryContext(parent, `SELECT id, data FROM updates WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var updates []clientapi.Update
@@ -786,16 +799,65 @@ func updatesIn(parent context.Context, t querier, after int64, limit int) ([]cli
 		var id int64
 		var data []byte
 		if err := rows.Scan(&id, &data); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var update clientapi.Update
 		if err := json.Unmarshal(data, &update); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		update.ID = id
 		updates = append(updates, update)
 	}
-	return updates, rows.Err()
+	return updates, newest.Int64, rows.Err()
+}
+
+// updatesLog is the cache's updates as goframework.io's log of kept
+// events, which the UIs follow: every UI reads every update. The cache
+// appends them in its own transactions (Append refuses).
+type updatesLog struct{ cache *cache }
+
+var errAppendedByCache = errors.New("clientd: the updates are appended by the cache's own changes")
+
+func (updatesLog) Append(context.Context, string, json.RawMessage) (uint64, error) {
+	return 0, errAppendedByCache
+}
+
+func (thisRef updatesLog) Newest(parent context.Context) (protocol.Cursor, error) {
+	var newest protocol.Cursor
+	err := thisRef.cache.db.View(parent, func(_ context.Context, t *datasql.Tx) error {
+		if _, err := getMeta(parent, t, "updatesLog", &newest.Log); err != nil {
+			return err
+		}
+		return t.QueryRowContext(parent, `SELECT COALESCE(MAX(id), 0) FROM updates`).Scan(&newest.ID)
+	})
+	return newest, err
+}
+
+func (thisRef updatesLog) Read(parent context.Context, after uint64, limit int, _ string) ([]protocol.KeptEvent, uint64, error) {
+	var kept []protocol.KeptEvent
+	var through uint64
+	err := thisRef.cache.db.View(parent, func(_ context.Context, t *datasql.Tx) error {
+		updates, newest, err := updatesIn(parent, t, int64(after), limit)
+		if err != nil {
+			return err
+		}
+		kept = make([]protocol.KeptEvent, 0, len(updates))
+		for _, update := range updates {
+			id := update.ID
+			update.ID = 0
+			params, err := json.Marshal(update)
+			if err != nil {
+				return err
+			}
+			kept = append(kept, protocol.KeptEvent{ID: uint64(id), Event: string(update.Kind), Params: params})
+		}
+		through = uint64(newest)
+		if len(updates) == limit && limit > 0 {
+			through = uint64(updates[len(updates)-1].ID)
+		}
+		return nil
+	})
+	return kept, through, err
 }
 
 // pruneUpdates keeps the newest keptUpdates updates.

@@ -18,37 +18,6 @@ code once comms-chat-team uses the modules around them.
 
 ## Open
 
-### 1. An application's events are lost while a client is away
-
-app.md › events: "Each plugin has a bounded queue; an event past it is
-dropped and logged. Events are not kept for a plugin that is down." The
-same holds for clients of `kit/clienthost`; app-client-typescript's
-`reconnect: true` reconnects and leaves the catch-up to `onConnected:
-() => refresh()`.
-
-comms-chat-team needs the client daemon to miss nothing across a laptop's
-sleep or a dropped network: every UI and every client daemon resumes where
-it was. Each chat application would otherwise write the same thing on top
-of the protocol: a durable, ordered event log per subscriber with ids,
-`resume from <last id>`, a bound after which the client is told to reload
-(Zulip's event queue, Matrix's `since` token).
-
-Built around twice so far, the same way each time: the server daemon keeps
-its events in SQLite and offers `Events(after)` as a stream (internal/core,
-internal/server), and the client daemon keeps its own log of updates for
-the UIs and offers `Updates(after)` the same way (internal/clientd). Each
-is a table with ids, a pruning bound, "too old" and "newer than any"
-answers (the latter for a database made again), and a stream woken through
-goframework.io's `events` bus.
-
-Would fix it: resumable event streams in app-spec's protocol, kept per
-client by clienthost (in memory, or in a store the application gives, with
-a size or age bound), with the client stubs (Go and TypeScript) sending
-their last id on reconnect and hearing "too old, reload" when it has
-expired.
-
-Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988). The server and the client daemon are on it: the server's events table is its `KeptLog` (internal/core/kept.go: `Read` filtered by the reader's channels, the pruned ones `ErrNotKept`, the log's identity kept in the database), clienthost serves it (`Kept.Log`, `Clients.Appended` after each commit), and the client daemon follows it (`OnEvent` per kind, `From` its cache's cursor, `Reload` a snapshot); chatapi's `Events` and `ErrResync`, and the server's own stream and bus, are gone. The client daemon's updates to its UIs are next. See #17 for what the daemon works around.
-
 ### 4. No authentication building blocks
 
 No module does password hashing, TOTP, WebAuthn/passkeys, or OAuth 2.0 /
@@ -270,10 +239,29 @@ again from it after its wait, as after a failed stream; and an
 a connection (or a reload) is caught up with the log's newest; the same
 in app-client-typescript.
 
+### 18. The stub generator writes no types for an API's events
+
+app-plugin/stub writes the TypeScript types an API's methods carry, and
+no others: an application's events (kept or not) are named strings with
+payloads the generator never sees. comms-chat-team's client daemon keeps
+its updates as kept events now (clientapi.Update, of
+clientapi.UpdateKinds); with `Updates` gone from clientapi.Client, the
+generated web/src/clientapi.ts lost `Update` and `Notification`, and the
+page declares what it reads of them, and the kinds' names, itself
+(web/src/main.ts `Update`, `updateKinds`), to be kept in step with the Go
+by hand. Found against 144b817.
+
+Would fix it: events declared beside an API (`protocol.Events[Client]`
+naming each event and its payload's type, or a `//stub:event name Type`
+line) that app-plugin/stub writes, Go and TypeScript: the payloads' types,
+the names as constants, and a typed `events` map for
+app-client-typescript's `connect`.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 1 | An application's events were lost while a client was away | app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988 | both of comms-chat-team's logs are kept events now. The server's events table is its `KeptLog` (internal/core/kept.go: `Read` filtered by the reader's channels, the pruned `ErrNotKept`, the log's identity in the database, migration 10), served by clienthost (`Kept.Log`, `Clients.Appended` after each commit) and followed by the client daemon (`OnEvent` per kind, `From` its cache's cursor, `Reload` a snapshot). The client daemon's updates are its cache's `KeptLog` (internal/clientd `updatesLog`, its identity in the cache), served to the UIs' socket and the web page's (`Daemon.Clients`) and followed by the TUI, the GUI and `watch` (`clientapi.Following`, `Reload` reading `State`) and the page (`events`, `onReload`). chatapi's `Events`, clientapi's `Updates`, both `ErrResync`s, the two streams and their buses are gone (chatapi and clientapi 0.2.0). Checked over the binaries: a server restarted mid-run and the daemon follows on with no snapshot; a database and a cache made before, upgraded, follow on from their `lastEventId`. See #17 and #18 for what is worked around |
 | 3 | No full-text search | data-search cd6ddc7 | internal/core/search.go reads a query with `search.Parse` (from:, in:, topic:, before:, after: its Fields) and finds through `Index.Match` on migration 2's FTS5 table, described by its name: its own query parser, quoting and snippet SQL gone (193 lines to 109); TestSearch's cases, FTS5's syntax typed as text among them, as they were |
 | 2 | No database module for an application's own data | data-sql 9f604dc | internal/core opens its SQLite through `datasql.Open` (WAL, busy timeout, foreign keys, one writer), writes in `db.Update` (retried when another process holds the lock; the event streams woken in `AfterCommit`), reads in `db.View`, and migrates through `db.Migrate`, a database made before taking its `user_version` as its `Baseline`; its own write lock and migration loop gone; the client daemon's cache (internal/clientd) the same |
 | 5 | A command's title could not be changed with its keys | terminal-ui 9d45b27, terminal-ui-widgets d38b575 | `app.Retitle("textarea.submit", "Send")` beside its `app.Bind(…, "enter")` in internal/tui/tui.go: the key hints and the palette say "Enter Send" (checked in TestTUI) |

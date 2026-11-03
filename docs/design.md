@@ -43,7 +43,9 @@ decided. Open items are at the end.
     database is its log (each event read by those it is told to), the
     client daemon follows on from the cursor its cache keeps and reads a
     new snapshot when told the events after it are kept no longer. The
-    client daemon's own log of updates for its UIs is still its own.
+    client daemon's updates to its UIs are kept events too, its cache
+    their log: a UI follows on from its last update across the daemon's
+    restarts, and reads the state again when told to.
   - `(device_id, client_msg_id)` makes sends idempotent; HTTP carries file
     uploads and downloads.
 - Server code links no UI code; the client daemon links no UI code.

@@ -170,51 +170,44 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 // Root is the UI's widget, to run in the app.
 func (thisRef *TUI) Root() ui.Widget { return thisRef.root }
 
-// Start follows the client daemon's updates, refreshing the UI, until the
-// app ends; it focuses the composer.
+// Start shows the state and refreshes it after updates, until the app
+// ends; it focuses the composer. The updates come through Take (a
+// clientapi.Following set on the UI).
 func (thisRef *TUI) Start() {
 	thisRef.composer.Focus()
-	thisRef.app.Go(thisRef.follow)
 	thisRef.app.Go(thisRef.refreshLoop)
+	thisRef.Refresh()
 }
 
-// follow reads the state, then follows the updates; when the client
-// daemon goes away, it starts again once it is back.
-func (thisRef *TUI) follow(ctx context.Context) {
-	for ctx.Err() == nil {
-		state, err := thisRef.client.State(ctx)
-		if err != nil {
-			thisRef.app.Do(func() { thisRef.status.SetLeft("the client daemon is not reachable: " + err.Error()) })
-			sleep(ctx, time.Second)
-			continue
-		}
-		thisRef.reload(ctx)
-		updates, err := thisRef.client.Updates(ctx, state.LastUpdateID)
-		if err != nil {
-			sleep(ctx, time.Second)
-			continue
-		}
-		for update, err := range updates {
-			if err != nil {
-				break
+var _ clientapi.UI = (*TUI)(nil)
+
+// Take is told each update: the UI refreshes after a burst of them, and
+// tells a notification as it comes (not one kept while it was away).
+func (thisRef *TUI) Take(_ context.Context, update clientapi.Update) {
+	if update.Kind == clientapi.Notify && update.Notify != nil && time.Since(update.At) < time.Minute {
+		note := *update.Notify
+		thisRef.app.Do(func() {
+			// Not for what is on the screen.
+			if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
+				return
 			}
-			if update.Kind == clientapi.Notify && update.Notify != nil {
-				note := *update.Notify
-				thisRef.app.Do(func() {
-					// Not for what is on the screen.
-					if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
-						return
-					}
-					widgets.Notify(thisRef.app, note.Title+": "+note.Body, widgets.Info)
-				})
-			}
-			select {
-			case thisRef.dirty <- struct{}{}:
-			default:
-			}
-		}
-		sleep(ctx, 200*time.Millisecond)
+			widgets.Notify(thisRef.app, note.Title+": "+note.Body, widgets.Info)
+		})
 	}
+	thisRef.Refresh()
+}
+
+// Refresh reads the state again, soon.
+func (thisRef *TUI) Refresh() {
+	select {
+	case thisRef.dirty <- struct{}{}:
+	default:
+	}
+}
+
+// Lost is told the connection to the client daemon ended.
+func (thisRef *TUI) Lost() {
+	thisRef.app.Do(func() { thisRef.status.SetLeft("the client daemon is not reachable; connecting again…") })
 }
 
 // refreshLoop reloads what the UI shows after updates, a burst of them

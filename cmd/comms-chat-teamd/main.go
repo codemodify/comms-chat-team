@@ -228,10 +228,9 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		}
 	}()
 	info := protocol.Info{Name: a.Name, Version: a.Version}
-	offered := protocol.Implement[clientapi.Client](thisRef.client, clientapi.Version)
 	// The terminal and desktop UIs: this user's socket, which only this
 	// user reaches.
-	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: settings.Listen, Local: true}, offered)
+	thisRef.clients = thisRef.client.Clients(clienthost.ClientsConfig{Listen: settings.Listen, Local: true})
 	if err := thisRef.clients.Start(ctx, info, a.LogPipe()); err != nil {
 		return err
 	}
@@ -246,9 +245,9 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		if err != nil {
 			return err
 		}
-		thisRef.web = clienthost.NewClients(clienthost.ClientsConfig{
+		thisRef.web = thisRef.client.Clients(clienthost.ClientsConfig{
 			Origins: settings.Origins, Tokens: map[string]string{token: "web"},
-		}, offered)
+		})
 		clients := thisRef.web.Handler() // before Start, which takes no Listen without it
 		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
 			return err
@@ -333,6 +332,27 @@ func connect(invocation *cliflags.Invocation) (clientapi.Client, func(), error) 
 		return nil, nil, fmt.Errorf("reaching the daemon at %s (is %s serve running?): %w", address, Name, err)
 	}
 	return clientapi.NewClient(connection), func() { connection.Close() }, nil
+}
+
+// follow connects to the daemon taking its updates, from the state now
+// on: each is given to take, until the connection ends.
+func follow(invocation *cliflags.Invocation, take func(context.Context, clientapi.Update)) (*client.Connection, error) {
+	loaded, err := settings(invocation)
+	if err != nil {
+		return nil, err
+	}
+	address := loaded.DaemonAddress()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version,
+		Reload: func(ctx context.Context, connection *client.Connection) (protocol.Cursor, error) {
+			state, err := clientapi.NewClient(connection).State(ctx)
+			return clientapi.Cursor(state), err
+		}}, clientapi.Taking(take)...)
+	if err != nil {
+		return nil, fmt.Errorf("reaching the daemon at %s (is %s serve running?): %w", address, Name, err)
+	}
+	return connection, nil
 }
 
 func status(invocation *cliflags.Invocation) error {
@@ -563,28 +583,9 @@ func receipts(invocation *cliflags.Invocation) error {
 }
 
 func watch(invocation *cliflags.Invocation) error {
-	c, done, err := connect(invocation)
-	if err != nil {
-		return err
-	}
-	defer done()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	state, err := c.State(ctx)
-	if err != nil {
-		return err
-	}
-	updates, err := c.Updates(ctx, state.LastUpdateID)
-	if err != nil {
-		return err
-	}
-	for update, err := range updates {
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
-		}
+	connection, err := follow(invocation, func(_ context.Context, update clientapi.Update) {
 		switch update.Kind {
 		case clientapi.ServerEvent:
 			fmt.Printf("%d %s", update.ID, update.Event.Kind)
@@ -599,6 +600,15 @@ func watch(invocation *cliflags.Invocation) error {
 		default:
 			fmt.Printf("%d %s\n", update.ID, update.Kind)
 		}
+	})
+	if err != nil {
+		return err
 	}
-	return nil
+	defer connection.Close()
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-connection.Done(): // the daemon went away
+		return connection.Err()
+	}
 }
