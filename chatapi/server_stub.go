@@ -4,6 +4,7 @@ package chatapi
 
 import (
 	"context"
+	"io"
 	"iter"
 
 	"goframework.io/app-spec/protocol"
@@ -111,6 +112,18 @@ func (thisRef serverStub) History(ctx context.Context, in HistoryQuery) (History
 func (thisRef serverStub) React(ctx context.Context, in Reaction) (Message, error) {
 	var out Message
 	err := thisRef.caller.Invoke(ctx, serverAPI+".React", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Upload(ctx context.Context, in NewFile, stream io.Reader) (File, error) {
+	var out File
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Upload", protocol.Arguments{in, stream}, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Download(ctx context.Context, in string) (io.ReadCloser, error) {
+	var out io.ReadCloser
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Download", in, &out)
 	return out, err
 }
 

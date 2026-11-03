@@ -16,6 +16,7 @@ package chatapi
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
 	"time"
 
@@ -80,6 +81,13 @@ type Server interface {
 	// React adds an emoji to a message, or takes the caller's away; a
 	// member of its channel. Each person reacts with an emoji once.
 	React(ctx context.Context, reaction Reaction) (Message, error)
+	// Upload keeps a file for a channel the caller is a member of, to
+	// attach to a message (Outgoing.Files); at most the server's limit
+	// (50 MiB by default).
+	Upload(ctx context.Context, file NewFile, data io.Reader) (File, error)
+	// Download reads a file the caller may see: one attached to a message
+	// of a channel they see, or one they uploaded.
+	Download(ctx context.Context, fileID string) (io.ReadCloser, error)
 	// EditHistory returns a message's earlier texts, the oldest first.
 	EditHistory(ctx context.Context, messageID string) ([]Revision, error)
 
@@ -221,6 +229,8 @@ type Message struct {
 	// (came from it, or went to it); ExternalURL its address there.
 	Public      bool   `json:"public,omitempty"`
 	ExternalURL string `json:"externalUrl,omitempty"`
+	// Files are the files attached, in order.
+	Files []File `json:"files,omitempty"`
 }
 
 // Reactions is an emoji on a message and who reacted with it, the first
@@ -243,6 +253,24 @@ type Mention struct {
 	TopicID   string `json:"topicId,omitempty"`
 	Seq       int64  `json:"seq"`
 	MessageID string `json:"messageId"`
+}
+
+// NewFile is a file to upload: where to, its name and its type.
+type NewFile struct {
+	ChannelID   string `json:"channelId"`
+	Name        string `json:"name"`
+	ContentType string `json:"contentType,omitempty"`
+}
+
+// File is a file kept: its name, type and size, and its content's SHA-256.
+type File struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	ContentType string    `json:"contentType"`
+	Size        int64     `json:"size"`
+	SHA256      string    `json:"sha256"`
+	UploaderID  string    `json:"uploaderId"`
+	Created     time.Time `json:"created"`
 }
 
 // Revision is a message's text before an edit.
@@ -348,6 +376,8 @@ type Outgoing struct {
 	// platform, false keeps it an internal note, nil does as the channel
 	// does by default (Channel.BridgePublic).
 	Public *bool `json:"public,omitempty"`
+	// Files are files uploaded (Upload) to attach, by ID.
+	Files []string `json:"files,omitempty"`
 }
 
 // MessageEdit is a message's new text.
@@ -454,6 +484,7 @@ var (
 	ErrTopicRequired = errors.New("chatapi: this channel's messages need a topic")
 	ErrTooLate       = errors.New("chatapi: the time to change this message is over")
 	ErrArchived      = errors.New("chatapi: the channel is archived")
+	ErrTooLarge      = errors.New("chatapi: the file is larger than the server takes")
 )
 
 func init() {
@@ -465,5 +496,6 @@ func init() {
 		"chat.topic-required": ErrTopicRequired,
 		"chat.too-late":       ErrTooLate,
 		"chat.archived":       ErrArchived,
+		"chat.too-large":      ErrTooLarge,
 	})
 }

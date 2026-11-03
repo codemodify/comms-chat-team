@@ -248,6 +248,28 @@ CREATE TABLE outbound (
 );
 CREATE INDEX outbound_pending ON outbound(account_id, state, id);
 `,
+	// 7: files: uploaded to a channel, kept by their content's SHA-256 in
+	// the blob store, attached to messages.
+	`
+CREATE TABLE files (
+	id            TEXT PRIMARY KEY,
+	sha256        TEXT NOT NULL,
+	name          TEXT NOT NULL,
+	content_type  TEXT NOT NULL,
+	size          INTEGER NOT NULL,
+	uploader_id   TEXT NOT NULL REFERENCES users(id),
+	channel_id    TEXT NOT NULL REFERENCES channels(id),
+	created       INTEGER NOT NULL
+);
+CREATE INDEX files_sha256 ON files(sha256);
+CREATE TABLE message_files (
+	message_id  TEXT NOT NULL REFERENCES messages(id),
+	file_id     TEXT NOT NULL REFERENCES files(id),
+	position    INTEGER NOT NULL,
+	PRIMARY KEY (message_id, file_id)
+) WITHOUT ROWID;
+CREATE INDEX message_files_file ON message_files(file_id);
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

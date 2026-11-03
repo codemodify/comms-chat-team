@@ -16,6 +16,7 @@ package clientapi
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
 	"time"
 
@@ -76,6 +77,9 @@ type Client interface {
 	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
 	React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error)
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
+	// Upload and Download go to the server; ErrOffline while it is away.
+	Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error)
+	Download(ctx context.Context, fileID string) (io.ReadCloser, error)
 }
 
 // Connection is the client daemon's link to the server.
@@ -150,6 +154,8 @@ type Outgoing struct {
 	Text       string `json:"text"`
 	// Public, in a bridged channel: see chatapi.Outgoing.
 	Public *bool `json:"public,omitempty"`
+	// Files are files uploaded (Upload) to attach, by ID.
+	Files []string `json:"files,omitempty"`
 }
 
 // OutboxItem is a message on its way to the server.

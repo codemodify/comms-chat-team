@@ -16,8 +16,8 @@ const MaxText = 10000
 // Send posts a message. Sent again with the same ClientMsgID from the same
 // device, it returns the message already posted and changes nothing.
 func (thisRef *Core) Send(ctx context.Context, actor Actor, out chatapi.Outgoing) (chatapi.Message, error) {
-	if strings.TrimSpace(out.Text) == "" || utf8.RuneCountInString(out.Text) > MaxText {
-		return chatapi.Message{}, invalid("a message has 1 to %d characters", MaxText)
+	if strings.TrimSpace(out.Text) == "" && len(out.Files) == 0 || utf8.RuneCountInString(out.Text) > MaxText {
+		return chatapi.Message{}, invalid("a message has 1 to %d characters, or files", MaxText)
 	}
 	if out.ClientMsgID == "" || len(out.ClientMsgID) > 100 {
 		return chatapi.Message{}, invalid("a message needs a client message ID of up to 100 bytes")
@@ -69,6 +69,9 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 			}
 		}
 		if err := t.recordMentions(ctx, &message); err != nil {
+			return err
+		}
+		if err := t.attachFiles(ctx, actor, &message, out.Files); err != nil {
 			return err
 		}
 		// In a bridged channel, a public message goes to the platform.
@@ -326,6 +329,9 @@ func (thisRef *Core) History(ctx context.Context, actor Actor, query chatapi.His
 			pointers[i] = &page.Messages[i]
 		}
 		if err := withReactions(ctx, t, pointers); err != nil {
+			return err
+		}
+		if err := withFiles(ctx, t, pointers); err != nil {
 			return err
 		}
 		if order == `DESC` {

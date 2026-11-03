@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"sync"
 	"time"
@@ -280,7 +281,7 @@ func (thisRef *Daemon) sendNext(ctx context.Context) bool {
 	out := item.Message
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	message, err := server.Send(sendCtx, chatapi.Outgoing{ChannelID: out.ChannelID, TopicID: out.TopicID, TopicTitle: out.TopicTitle,
-		ThreadOf: out.ThreadOf, Text: out.Text, ClientMsgID: item.ClientMsgID, Public: out.Public})
+		ThreadOf: out.ThreadOf, Text: out.Text, ClientMsgID: item.ClientMsgID, Public: out.Public, Files: out.Files})
 	cancel()
 	switch {
 	case err == nil:
@@ -420,8 +421,8 @@ func (thisRef *Daemon) Topics(ctx context.Context, query chatapi.TopicQuery) ([]
 }
 
 func (thisRef *Daemon) Send(ctx context.Context, draft clientapi.Outgoing) (clientapi.OutboxItem, error) {
-	if draft.ChannelID == "" || draft.Text == "" {
-		return clientapi.OutboxItem{}, fmt.Errorf("%w: a message needs a channel and a text", chatapi.ErrInvalid)
+	if draft.ChannelID == "" || draft.Text == "" && len(draft.Files) == 0 {
+		return clientapi.OutboxItem{}, fmt.Errorf("%w: a message needs a channel, and a text or files", chatapi.ErrInvalid)
 	}
 	item, err := thisRef.cache.queue(ctx, draft)
 	if err == nil {
@@ -527,4 +528,12 @@ func (thisRef *Daemon) OpenDirect(ctx context.Context, userIDs []string) (chatap
 
 func (thisRef *Daemon) React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error) {
 	return call(thisRef, func(s chatapi.Server) (chatapi.Message, error) { return s.React(ctx, reaction) })
+}
+
+func (thisRef *Daemon) Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.File, error) { return s.Upload(ctx, file, data) })
+}
+
+func (thisRef *Daemon) Download(ctx context.Context, fileID string) (io.ReadCloser, error) {
+	return call(thisRef, func(s chatapi.Server) (io.ReadCloser, error) { return s.Download(ctx, fileID) })
 }

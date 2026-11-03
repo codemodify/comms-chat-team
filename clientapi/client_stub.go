@@ -4,6 +4,7 @@ package clientapi
 
 import (
 	"context"
+	"io"
 	"iter"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -140,5 +141,17 @@ func (thisRef clientStub) React(ctx context.Context, in chatapi.Reaction) (chata
 func (thisRef clientStub) Search(ctx context.Context, in chatapi.SearchQuery) (chatapi.SearchResults, error) {
 	var out chatapi.SearchResults
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Search", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Upload(ctx context.Context, in chatapi.NewFile, stream io.Reader) (chatapi.File, error) {
+	var out chatapi.File
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Upload", protocol.Arguments{in, stream}, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Download(ctx context.Context, in string) (io.ReadCloser, error) {
+	var out io.ReadCloser
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Download", in, &out)
 	return out, err
 }

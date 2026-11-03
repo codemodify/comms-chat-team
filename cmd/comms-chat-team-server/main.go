@@ -60,6 +60,10 @@ type Config struct {
 	// KeepEvents is how long events are kept for clients that were away;
 	// one that was away longer takes a new snapshot. 7 days by default.
 	KeepEvents time.Duration `json:"keepEvents,omitempty"`
+	// Files is the folder files are kept in (files in the data folder by
+	// default); MaxFileMiB the largest file taken, 50 by default.
+	Files      string `json:"files,omitempty"`
+	MaxFileMiB int64  `json:"maxFileMiB,omitempty"`
 	// Connectors are the bridges' connectors: goframework.io plugins, by
 	// name. Besides these, every bridge-* program beside this one and in
 	// the data folder's connectors folder is one, named as its file.
@@ -167,6 +171,9 @@ func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
 	}
 	if settings.KeepEvents <= 0 {
 		settings.KeepEvents = 7 * 24 * time.Hour
+	}
+	if settings.Files == "" {
+		settings.Files = filepath.Join(places.Data, "files")
 	}
 	return settings, places, nil
 }
@@ -321,6 +328,7 @@ type daemon struct {
 	clients *app.Clients
 	plugins *app.Plugins
 	bridges *bridges.Host
+	blobs   *disk.FS
 	lock    *disk.Lock
 }
 
@@ -369,7 +377,13 @@ func serve(invocation *cliflags.Invocation) error {
 func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error {
 	settings := a.Config()
 	var err error
-	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus), Outbound: func() {
+	if err := disk.MkdirAll(settings.Files, 0o700); err != nil {
+		return err
+	}
+	if thisRef.blobs, err = disk.Open(settings.Files); err != nil {
+		return err
+	}
+	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus), Blobs: thisRef.blobs, MaxFile: settings.MaxFileMiB << 20, Outbound: func() {
 		if thisRef.bridges != nil {
 			thisRef.bridges.Wake()
 		}
@@ -428,6 +442,7 @@ func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
 	thisRef.clients.Stop(ctx)
 	thisRef.bus.Close(ctx)
 	err := thisRef.core.Close()
+	thisRef.blobs.Close()
 	thisRef.lock.Unlock()
 	return err
 }

@@ -3,7 +3,9 @@ package clientd
 import (
 	"context"
 	"errors"
+	"io"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
 	"goframework.io/events"
+	disk "goframework.io/vfs-source-disk"
 )
 
 // testServer is a server daemon that can be stopped and started again on
@@ -29,7 +32,12 @@ type testServer struct {
 func newServer(t *testing.T) *testServer {
 	t.Helper()
 	bus := events.New()
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus)})
+	blobs, err := disk.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { blobs.Close() })
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus), Blobs: blobs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,4 +360,36 @@ func TestMentionsAndNotifications(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the mention read", func() bool { return state(t, d).Channels[0].Mentions == 0 })
+}
+
+// A file, up to the server and back, through the client daemon and over
+// the protocol's streams.
+func TestFilesThrough(t *testing.T) {
+	s, d, general, _ := setup(t)
+	ctx := context.Background()
+	content := strings.Repeat("the quick brown fox ", 20000) // 400 KB: many frames
+	file, err := d.Upload(ctx, chatapi.NewFile{ChannelID: general.ID, Name: "fox.txt"}, strings.NewReader(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Size != int64(len(content)) {
+		t.Fatalf("the file: %+v", file)
+	}
+	if _, err := d.Send(ctx, clientapi.Outgoing{ChannelID: general.ID, Text: "the fox", Files: []string{file.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the message with its file", func() bool {
+		page, _ := d.History(ctx, chatapi.HistoryQuery{ChannelID: general.ID})
+		return len(page.Messages) == 1 && len(page.Messages[0].Files) == 1
+	})
+	reader, err := d.Download(ctx, file.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(reader)
+	reader.Close()
+	if err != nil || string(data) != content {
+		t.Fatalf("read back %d bytes, %v", len(data), err)
+	}
+	_ = s
 }

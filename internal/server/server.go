@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"iter"
 	"strings"
 
@@ -203,6 +204,17 @@ func (thisRef *Server) History(ctx context.Context, query chatapi.HistoryQuery) 
 
 func (thisRef *Server) React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error) {
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.Message, error) { return thisRef.core.React(ctx, a, reaction) })
+}
+
+func (thisRef *Server) Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.File, error) { return thisRef.core.Upload(ctx, a, file, data) })
+}
+
+func (thisRef *Server) Download(ctx context.Context, fileID string) (io.ReadCloser, error) {
+	return as(thisRef, ctx, func(a core.Actor) (io.ReadCloser, error) {
+		_, reader, err := thisRef.core.Download(ctx, a, fileID)
+		return reader, err
+	})
 }
 
 func (thisRef *Server) EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error) {

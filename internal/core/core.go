@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/vfs"
 	randomx "goframework.io/xtend-random"
 	_ "modernc.org/sqlite"
 )
@@ -34,6 +35,8 @@ type Core struct {
 	// appended events commits.
 	appended func(lastEventID int64)
 	outbound func()
+	blobs    vfs.FS
+	maxFile  int64
 
 	now func() time.Time
 }
@@ -48,6 +51,10 @@ type Options struct {
 	// Outbound is called after a commit that queued a send to a bridged
 	// platform: the bridges' host sends it.
 	Outbound func()
+	// Blobs is where files are kept (a folder of the disk, an S3 bucket:
+	// any vfs FS); nil keeps none. MaxFile bounds a file (DefaultMaxFile).
+	Blobs   vfs.FS
+	MaxFile int64
 }
 
 // Open opens the database at path, creating it, and brings its schema up
@@ -73,7 +80,10 @@ func Open(path string, options Options) (*Core, error) {
 	if path == ":memory:" {
 		db.SetMaxOpenConns(1) // shared cache tables lock across connections
 	}
-	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now}
+	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile}
+	if core.maxFile <= 0 {
+		core.maxFile = DefaultMaxFile
+	}
 	if core.outbound == nil {
 		core.outbound = func() {}
 	}
