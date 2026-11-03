@@ -271,7 +271,10 @@ func (thisRef *TUI) apply(state clientapi.State, v view) {
 	// A thread or a topic being started: open it once it exists.
 	for _, topic := range thisRef.topics {
 		if thisRef.threadOf != "" && topic.RootID == thisRef.threadOf || thisRef.newTopic != "" && topic.RootID == "" && strings.EqualFold(topic.Title, thisRef.newTopic) {
+			// The topic now exists: show it, its messages once read (those
+			// held are the channel's).
 			thisRef.topic, thisRef.threadOf, thisRef.newTopic = topic.ID, "", ""
+			thisRef.messages = nil
 			thisRef.requestReload()
 		}
 	}
@@ -1021,17 +1024,32 @@ func message(err error) string {
 
 // --- the state's helpers
 
+// firstChannel is the channel opened first: the first the user is in, in
+// the sidebar's order (the top level before the groups, by name).
 func firstChannel(state clientapi.State) string {
-	best := ""
-	for _, channel := range state.Channels {
-		if channel.Member && (best == "" || channel.Name < nameOf(state, best)) {
-			best = channel.ID
+	best := -1
+	for i, c := range state.Channels {
+		if !c.Member {
+			continue
+		}
+		if best < 0 || sidebarLess(c, state.Channels[best]) {
+			best = i
 		}
 	}
-	if best == "" && len(state.Channels) > 0 {
-		best = state.Channels[0].ID
+	if best < 0 {
+		if len(state.Channels) == 0 {
+			return ""
+		}
+		best = 0
 	}
-	return best
+	return state.Channels[best].ID
+}
+
+func sidebarLess(a, b clientapi.Channel) bool {
+	if (a.GroupID == "") != (b.GroupID == "") {
+		return a.GroupID == ""
+	}
+	return strings.ToLower(a.Name) < strings.ToLower(b.Name)
 }
 
 func nameOf(state clientapi.State, id string) string {

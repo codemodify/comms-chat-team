@@ -4,8 +4,9 @@ on [goframework.io](https://goframework.io). Groups hold channels, channels
 hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
-Work in progress: the server daemon, the client daemon, the terminal UI and
-the web UI are built; the desktop UI comes next. The design is
+Work in progress: the server daemon, the client daemon and the three UIs
+(terminal, web, desktop) are built; search, files, notifications and the
+bridges come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -17,7 +18,7 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket and a loopback WebSocket |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
 | the web UI | a page the client daemon serves on the loopback interface, talking to it through goframework.io's TypeScript client; its link carries this machine's web token |
-| `comms-chat-team` | the desktop UI (to come) |
+| `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
 
 # layout
 - `chatapi/`: the server's API, `Server`, and its types; the stub is
@@ -38,10 +39,12 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
   (tsc, esbuild) into `internal/webui/frontend`, which the client daemon
   embeds; the built files are kept, so `go build` needs no Node
 - `internal/webui/`: serves the page
+- `internal/gui/`: the desktop UI
 - `cmd/comms-chat-team-server/`: the server daemon and its admin commands
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
 - `cmd/comms-chat-team-tui/`: the terminal UI
+- `cmd/comms-chat-team/`: the desktop UI
 
 # building
 Go 1.27. Until goframework.io's modules are published, comms-chat-team
@@ -157,6 +160,24 @@ unread one, Escape leaves a thread or a topic; a message's "Reply in
 thread" starts a thread.
 
 ![the web UI](docs/screenshots/web-thread.png)
+
+# the desktop UI
+With the client daemon serving:
+
+```sh
+bin/comms-chat-team            # the look every desktop-ui program shares (look.json)
+bin/comms-chat-team --headless shot.png   # paints offscreen once the org is read
+```
+
+It needs cgo on Linux (Wayland and X11), as desktop-ui does. The commands
+are in its menus, their shortcuts working anywhere in the window: Ctrl+K
+switches channel, Alt+Up, Alt+Down and Alt+A go through the channels,
+Ctrl+N and Ctrl+T make a channel and a topic, Ctrl+J joins, Ctrl+R (or
+Return on a message selected with Up and Down) replies in its thread,
+Escape goes back to the channel, Alt+R and Alt+X retry and discard what was
+not sent.
+
+![the desktop UI](docs/screenshots/desktop.png)
 
 # licence
 [The Free License](license).

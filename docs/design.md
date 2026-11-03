@@ -253,6 +253,6 @@ Each milestone builds, passes its tests and runs before the next starts.
    loopback WebSocket.
 3. **TUI** on terminal-ui. *Done 2026-11-03.*
 4. **WUI**: TypeScript page served by the client daemon. *Done 2026-11-03.*
-5. **GUI** on desktop-ui.
+5. **GUI** on desktop-ui. *Done 2026-11-03.*
 6. Search, files, notifications, permissions in depth, agents/MCP,
    bridges' core with a fake connector, importers.

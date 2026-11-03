@@ -1,0 +1,100 @@
+// Command comms-chat-team is the desktop UI, on goframework.io's
+// desktop-ui: it talks to the client daemon (comms-chat-teamd serve) on
+// this machine, over its Unix socket, as the terminal and web UIs do.
+//
+//	comms-chat-team [--config file] [--daemon unix:///…/client.sock] [--light]
+//	comms-chat-team --headless shot.png   # paints offscreen once the org is read, writes the PNG
+//
+// The look is the one every desktop-ui program on the machine shares
+// (look.json), followed while it changes.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/gui"
+	client "goframework.io/app-plugin/client"
+	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
+	_ "goframework.io/desktop-ui-platform-all"               // Wayland and X11, Win32 or AppKit
+	_ "goframework.io/desktop-ui-text-complex"               // shaping, right-to-left text, colour emoji, font fallback
+	_ "goframework.io/desktop-ui-themes-all"                 // every look the person may have chosen
+	ui "goframework.io/desktop-ui"
+	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/style"
+)
+
+// Version is the desktop UI's version.
+const Version = "0.1.0-dev"
+
+func main() {
+	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
+	daemon := flag.String("daemon", "", "the client daemon's address, instead of the one the settings give")
+	light := flag.Bool("light", false, "start with the light look")
+	headless := flag.String("headless", "", "paint offscreen once the org is read, write this PNG and exit")
+	flag.Parse()
+
+	address := *daemon
+	if address == "" {
+		loaded, err := clientconf.Load(*configFile)
+		if err != nil {
+			fail(err)
+		}
+		address = loaded.DaemonAddress()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "desktop", Version: Version, Reconnect: true})
+	cancel()
+	if err != nil {
+		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
+	}
+	defer connection.Close()
+
+	for _, note := range []string{style.MissingThemeNote(style.LoadAppearance().Name)} {
+		if note != "" {
+			fmt.Fprintln(os.Stderr, "comms-chat-team:", note)
+		}
+	}
+	var look style.LookAndFeel = style.LoadAppearance().Look()
+	if *light {
+		look = style.WithTheme(look, style.ThemeLight)
+	}
+	a := ui.New(ui.Options{Look: look, Headless: *headless != "", WatchLook: true, AppID: "comms-chat-team"})
+	win, err := a.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1280, Height: 800, MinWidth: 900, MinHeight: 520})
+	if err != nil {
+		fail(err)
+	}
+	view := gui.New(clientapi.NewClient(connection), a.Post)
+	defer view.Close()
+	win.SetContent(view.Root())
+	view.Start()
+
+	if *headless != "" {
+		// No run loop offscreen: run what the view posts until it shows
+		// the org, then paint.
+		deadline := time.Now().Add(15 * time.Second)
+		for !view.Ready() && time.Now().Before(deadline) {
+			a.DrainPosted()
+			time.Sleep(20 * time.Millisecond)
+		}
+		a.DrainPosted()
+		if err := win.WritePNG(*headless); err != nil {
+			fail(err)
+		}
+		fmt.Println("wrote", *headless)
+		return
+	}
+	if err := a.Run(); err != nil {
+		fail(err)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "comms-chat-team:", err)
+	os.Exit(1)
+}

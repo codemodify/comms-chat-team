@@ -1,0 +1,1019 @@
+// Package gui is the desktop UI: the client daemon's state (clientapi) in
+// a window of goframework.io's desktop-ui. Channels and groups on the
+// left, the messages of the channel, topic or thread open in the middle,
+// its topics and threads on the right, a composer, the connection's state;
+// the commands in a menu bar whose shortcuts work anywhere in the window.
+// It talks to the client daemon only.
+package gui
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/clientapi"
+	widgets "goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/widget"
+)
+
+const historyLimit = 200
+
+// GUI is the desktop UI over a client. Its widgets belong to the UI
+// thread: background work hands its results back through post.
+type GUI struct {
+	client clientapi.Client
+	post   func(func())
+	ctx    context.Context
+	stop   context.CancelFunc
+
+	// What the window shows, owned by the UI thread.
+	state    clientapi.State
+	handles  map[string]chatapi.User
+	channel  string
+	topic    string
+	threadOf string
+	newTopic string
+	topics   []chatapi.Topic
+	messages []chatapi.Message
+	more     bool
+	marked   map[string]int64
+	seen     map[string]chatapi.Message
+	shown    bool // a conversation was read and shown
+	rows     []sideRow
+	topicIDs []string // the topic list's rows: "" for the whole channel
+
+	root        widget.Component
+	org         *widgets.Label
+	channelList *widgets.ListView
+	title       *widgets.Label
+	subtitle    *widgets.Label
+	transcript  *transcript
+	scroll      *widgets.ScrollView
+	topicTitle  *widgets.Label
+	topicList   *widgets.ListView
+	composer    *widgets.TextField
+	status      *widgets.StatusBar
+
+	dirty   chan struct{}
+	loading sync.Mutex
+}
+
+// sideRow is a row of the channel list: a group's title, or a channel.
+type sideRow struct {
+	group   string
+	channel *clientapi.Channel
+}
+
+// New builds the window's content over client; post runs work on the UI
+// thread (the application's Post).
+func New(client clientapi.Client, post func(func())) *GUI {
+	ctx, stop := context.WithCancel(context.Background())
+	thisRef := &GUI{client: client, post: post, ctx: ctx, stop: stop, handles: map[string]chatapi.User{},
+		marked: map[string]int64{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
+
+	thisRef.org = widgets.NewTitle("comms-chat-team")
+	thisRef.channelList = widgets.NewListView(0, func(i int) string { return thisRef.rowText(i) }, func(i int) { thisRef.openRow(i) })
+	thisRef.channelList.Sidebar = true
+	thisRef.channelList.ItemDetail = func(i int) string { return thisRef.rowDetail(i) }
+	thisRef.channelList.Selectable = func(i int) bool { return i < len(thisRef.rows) && thisRef.rows[i].channel != nil }
+	thisRef.channelList.SetAccessibleName("Channels")
+	left := widgets.NewColumn().WithGap(6).WithPadding(10, 10, 6, 10)
+	left.Add(thisRef.org)
+	left.AddFlex(thisRef.channelList, 1)
+	left.Add(widgets.NewButton("New channel…", thisRef.newChannel))
+
+	thisRef.title = widgets.NewTitle("")
+	thisRef.subtitle = widgets.NewLabel("")
+	thisRef.transcript = newTranscript()
+	thisRef.transcript.activate = func(id string) { thisRef.openThread(id) }
+	thisRef.scroll = widgets.NewScrollView(thisRef.transcript)
+	thisRef.transcript.scroll = thisRef.scroll
+	thisRef.composer = widgets.NewTextField("", "Message", nil)
+	thisRef.composer.SetAccessibleName("Message")
+	thisRef.composer.OnSubmit = func(string) { thisRef.send() }
+	composerRow := widgets.NewRow().WithGap(8).WithPadding(14, 8, 14, 12)
+	composerRow.AddFlex(thisRef.composer, 1)
+	composerRow.Add(widgets.NewButton("Send", thisRef.send))
+	header := widgets.NewColumn(thisRef.title, thisRef.subtitle).WithGap(2).WithPadding(14, 10, 14, 8)
+	center := widgets.NewColumn(header, widgets.NewSeparator()).WithGap(0)
+	center.AddFlex(thisRef.scroll, 1)
+	center.Add(widgets.NewSeparator())
+	center.Add(composerRow)
+
+	thisRef.topicTitle = widgets.NewTitle("Threads")
+	thisRef.topicList = widgets.NewListView(0, func(i int) string { return thisRef.topicText(i) }, func(i int) { thisRef.openTopicRow(i) })
+	thisRef.topicList.ItemDetail = func(i int) string { return thisRef.topicDetail(i) }
+	thisRef.topicList.SetAccessibleName("Topics and threads")
+	right := widgets.NewColumn(thisRef.topicTitle).WithGap(6).WithPadding(10, 10, 10, 10)
+	right.AddFlex(thisRef.topicList, 1)
+	right.Add(widgets.NewButton("New topic…", thisRef.newTopicDialog))
+
+	inner := widgets.NewSplitter(widgets.SplitColumns, center, right)
+	inner.Ratio, inner.MinA, inner.MinB = 0.74, 320, 180
+	outer := widgets.NewSplitter(widgets.SplitColumns, left, inner)
+	outer.Ratio, outer.MinA, outer.MinB = 0.2, 180, 480
+
+	thisRef.status = widgets.NewStatusBar("connecting to the client daemon…", "")
+	body := widgets.NewColumn(thisRef.menuBar()).WithGap(0)
+	body.AddFlex(outer, 1)
+	body.Add(thisRef.status)
+	thisRef.root = newRoot(body, thisRef.handleKey)
+	return thisRef
+}
+
+// Root is the window's content.
+func (thisRef *GUI) Root() widget.Component { return thisRef.root }
+
+// Ready reports whether the window shows the org and a conversation read
+// from the client daemon: for a picture of it.
+func (thisRef *GUI) Ready() bool { return thisRef.shown }
+
+// Start follows the client daemon's updates; Close stops.
+func (thisRef *GUI) Start() {
+	go thisRef.follow()
+	go thisRef.refreshLoop()
+	thisRef.composer.RequestFocus()
+}
+
+func (thisRef *GUI) Close() { thisRef.stop() }
+
+func (thisRef *GUI) menuBar() *widgets.MenuBar {
+	item := func(text, shortcut string, on func()) *widgets.MenuItem {
+		it := widgets.Item(text, on)
+		it.Shortcut = shortcut
+		return it
+	}
+	return widgets.NewMenuBar(
+		widgets.NewMenu("&Chat",
+			item("&Switch to…", "Ctrl+K", thisRef.switcher),
+			item("&Next channel", "Alt+Down", func() { thisRef.step(1, false) }),
+			item("&Previous channel", "Alt+Up", func() { thisRef.step(-1, false) }),
+			item("Next &unread", "Alt+A", func() { thisRef.step(1, true) }),
+			&widgets.MenuItem{Separator: true},
+			item("New &channel…", "Ctrl+N", thisRef.newChannel),
+			item("&Join channel", "Ctrl+J", thisRef.join),
+		),
+		widgets.NewMenu("&Conversation",
+			item("New &topic…", "Ctrl+T", thisRef.newTopicDialog),
+			item("&Reply in thread", "Ctrl+R", func() {
+				if id := thisRef.transcript.selectedID(); id != "" {
+					thisRef.openThread(id)
+				}
+			}),
+			item("&Back to the channel", "Escape", func() { thisRef.openTopic("") }),
+			item("Res&olve topic", "", thisRef.toggleResolved),
+			&widgets.MenuItem{Separator: true},
+			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
+			item("&Discard unsent", "Alt+X", func() { thisRef.outbox(false) }),
+		),
+	)
+}
+
+// --- reading
+
+func (thisRef *GUI) follow() {
+	for thisRef.ctx.Err() == nil {
+		state, err := thisRef.client.State(thisRef.ctx)
+		if err != nil {
+			thisRef.post(func() { thisRef.status.Set(0, "The client daemon is not reachable: "+err.Error()) })
+			sleep(thisRef.ctx, time.Second)
+			continue
+		}
+		thisRef.reload()
+		updates, err := thisRef.client.Updates(thisRef.ctx, state.LastUpdateID)
+		if err != nil {
+			sleep(thisRef.ctx, time.Second)
+			continue
+		}
+		for _, err := range updates {
+			if err != nil {
+				break
+			}
+			thisRef.requestReload()
+		}
+		sleep(thisRef.ctx, 200*time.Millisecond)
+	}
+}
+
+func (thisRef *GUI) refreshLoop() {
+	for {
+		select {
+		case <-thisRef.dirty:
+		case <-thisRef.ctx.Done():
+			return
+		}
+		sleep(thisRef.ctx, 30*time.Millisecond)
+		select {
+		case <-thisRef.dirty:
+		default:
+		}
+		thisRef.reload()
+	}
+}
+
+func (thisRef *GUI) requestReload() {
+	select {
+	case thisRef.dirty <- struct{}{}:
+	default:
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-time.After(d):
+	case <-ctx.Done():
+	}
+}
+
+// onUI runs read on the UI thread and waits for it.
+func (thisRef *GUI) onUI(read func()) bool {
+	done := make(chan struct{})
+	thisRef.post(func() { read(); close(done) })
+	select {
+	case <-done:
+		return true
+	case <-thisRef.ctx.Done():
+		return false
+	}
+}
+
+// reload reads the state and the conversation open, and shows them.
+func (thisRef *GUI) reload() {
+	ctx := thisRef.ctx
+	state, err := thisRef.client.State(ctx)
+	if err != nil {
+		return
+	}
+	var channel, topic string
+	if !thisRef.onUI(func() { channel, topic = thisRef.channel, thisRef.topic }) {
+		return
+	}
+	if channel == "" {
+		channel = firstChannel(state)
+	}
+	var topics []chatapi.Topic
+	var page chatapi.HistoryPage
+	if c := channelIn(state, channel); c != nil && (c.Member || !c.Private) {
+		topics, _ = thisRef.client.Topics(ctx, chatapi.TopicQuery{ChannelID: channel})
+		page, _ = thisRef.client.History(ctx, chatapi.HistoryQuery{ChannelID: channel, TopicID: topic, Limit: historyLimit})
+	}
+	thisRef.post(func() { thisRef.apply(state, channel, topic, topics, page) })
+}
+
+func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics []chatapi.Topic, page chatapi.HistoryPage) {
+	thisRef.state = state
+	clear(thisRef.handles)
+	for _, user := range state.Users {
+		thisRef.handles[user.ID] = user
+	}
+	if thisRef.channel == "" && channel != "" {
+		thisRef.channel = channel
+		thisRef.loadDraft()
+	}
+	if channel == thisRef.channel && topic == thisRef.topic {
+		thisRef.topics, thisRef.messages, thisRef.more = topics, page.Messages, page.More
+		thisRef.shown = state.Known
+	}
+	for _, message := range page.Messages {
+		thisRef.seen[message.ID] = message
+	}
+	for _, t := range thisRef.topics {
+		if thisRef.threadOf != "" && t.RootID == thisRef.threadOf || thisRef.newTopic != "" && t.RootID == "" && strings.EqualFold(t.Title, thisRef.newTopic) {
+			// The topic now exists: show it, its messages once read (those
+			// held are the channel's).
+			thisRef.topic, thisRef.threadOf, thisRef.newTopic = t.ID, "", ""
+			thisRef.messages = nil
+			thisRef.requestReload()
+		}
+	}
+	thisRef.draw()
+	thisRef.markRead()
+}
+
+// --- drawing
+
+func (thisRef *GUI) draw() {
+	thisRef.drawSidebar()
+	thisRef.drawHeader()
+	thisRef.drawMessages()
+	thisRef.drawTopics()
+	thisRef.drawStatus()
+}
+
+func (thisRef *GUI) drawSidebar() {
+	if thisRef.state.Known {
+		thisRef.org.SetText(thisRef.state.Org.Name)
+	}
+	thisRef.rows = thisRef.rows[:0]
+	byName := func(a, b *clientapi.Channel) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
+	grouped := map[string][]*clientapi.Channel{}
+	for i := range thisRef.state.Channels {
+		c := &thisRef.state.Channels[i]
+		grouped[c.GroupID] = append(grouped[c.GroupID], c)
+	}
+	top := grouped[""]
+	slices.SortFunc(top, byName)
+	for _, c := range top {
+		thisRef.rows = append(thisRef.rows, sideRow{channel: c})
+	}
+	groups := slices.Clone(thisRef.state.Groups)
+	slices.SortFunc(groups, func(a, b chatapi.Group) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	for _, g := range groups {
+		thisRef.rows = append(thisRef.rows, sideRow{group: g.Name})
+		in := grouped[g.ID]
+		slices.SortFunc(in, byName)
+		for _, c := range in {
+			thisRef.rows = append(thisRef.rows, sideRow{channel: c})
+		}
+	}
+	thisRef.channelList.Count = len(thisRef.rows)
+	for i, row := range thisRef.rows {
+		if row.channel != nil && row.channel.ID == thisRef.channel {
+			thisRef.channelList.Selected = i
+		}
+	}
+	thisRef.channelList.RequestLayout()
+	thisRef.channelList.Invalidate()
+}
+
+func (thisRef *GUI) rowText(i int) string {
+	if i >= len(thisRef.rows) {
+		return ""
+	}
+	row := thisRef.rows[i]
+	if row.channel == nil {
+		return strings.ToUpper(row.group)
+	}
+	mark := "# "
+	if row.channel.Private {
+		mark = "🔒 "
+	}
+	indent := ""
+	if row.channel.GroupID != "" {
+		indent = "   "
+	}
+	name := indent + mark + row.channel.Name
+	if !row.channel.Member {
+		name += "  (not joined)"
+	}
+	return name
+}
+
+func (thisRef *GUI) rowDetail(i int) string {
+	if i >= len(thisRef.rows) || thisRef.rows[i].channel == nil || thisRef.rows[i].channel.Unread == 0 || !thisRef.rows[i].channel.Member {
+		return ""
+	}
+	return fmt.Sprint(thisRef.rows[i].channel.Unread)
+}
+
+func (thisRef *GUI) drawHeader() {
+	c := thisRef.current()
+	if c == nil {
+		title := "Waiting for the server…"
+		if thisRef.state.Known {
+			title = "No channel yet"
+		}
+		thisRef.title.SetText(title)
+		thisRef.subtitle.SetText("")
+		return
+	}
+	title := "# " + c.Name
+	if c.Private {
+		title = "🔒 " + c.Name
+	}
+	placeholder := "Message #" + c.Name
+	switch {
+	case thisRef.topic != "":
+		if t := thisRef.topicByID(thisRef.topic); t != nil {
+			title += "  ›  " + t.Title
+			if t.Resolved {
+				title += "  ✔"
+			}
+			placeholder = "Reply in " + t.Title
+		}
+	case thisRef.threadOf != "":
+		title += "  ›  new thread"
+		placeholder = "Reply in a new thread"
+	case thisRef.newTopic != "":
+		title += "  ›  " + thisRef.newTopic + " (new)"
+		placeholder = "First message of " + thisRef.newTopic
+	case c.Topics == chatapi.TopicsRequired:
+		placeholder = "Message #" + c.Name + " (asks for a topic)"
+	}
+	thisRef.title.SetText(title)
+	sub := c.Purpose
+	if !c.Member && !c.Private {
+		sub = "You are not in this channel: Chat › Join channel (Ctrl+J)."
+	}
+	thisRef.subtitle.SetText(sub)
+	thisRef.composer.Placeholder = placeholder
+	thisRef.composer.Invalidate()
+}
+
+func (thisRef *GUI) drawMessages() {
+	following := thisRef.scroll.OffsetY >= thisRef.scroll.MaxOffset()-4
+	c := thisRef.current()
+	empty := "No messages yet."
+	if c == nil {
+		empty = ""
+	} else if !c.Member && c.Private {
+		empty = "This channel is private."
+	}
+	thisRef.transcript.setEntries(thisRef.entries(c), empty)
+	if following {
+		thisRef.transcript.afterLayout = func() { thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset()) }
+	}
+}
+
+func (thisRef *GUI) whole() bool { return thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == "" }
+
+// entries are the messages of the conversation open, and the outbox's for
+// it, as the transcript shows them.
+func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
+	if c == nil {
+		return nil
+	}
+	var out []entry
+	threads := map[string]chatapi.Topic{}
+	for _, t := range thisRef.topics {
+		if t.RootID != "" {
+			threads[t.RootID] = t
+		}
+	}
+	if t := thisRef.topicByID(thisRef.topic); t != nil && t.RootID != "" {
+		if root, ok := thisRef.seen[t.RootID]; ok {
+			e := thisRef.entryOf(root)
+			e.root = true
+			out = append(out, e)
+		}
+	}
+	if thisRef.more && thisRef.whole() {
+		out = append(out, entry{text: "Older messages are above: scroll up for them.", muted: true, grouped: true})
+	}
+	var previous *chatapi.Message
+	for i := range thisRef.messages {
+		m := thisRef.messages[i]
+		tag := ""
+		if thisRef.whole() && m.TopicID != "" {
+			t := thisRef.topicByID(m.TopicID)
+			if t != nil && t.RootID != "" {
+				continue
+			}
+			if t != nil {
+				tag = t.Title
+			}
+		}
+		if thisRef.threadOf != "" && m.ID != thisRef.threadOf {
+			continue
+		}
+		e := thisRef.entryOf(m)
+		e.tag = tag
+		e.grouped = previous != nil && previous.AuthorID == m.AuthorID && tag == "" && m.Created.Sub(previous.Created) < 5*time.Minute
+		if t, ok := threads[m.ID]; ok && thisRef.whole() {
+			e.note = fmt.Sprintf("↳ %d %s", t.Replies, plural(t.Replies, "reply", "replies"))
+		}
+		out = append(out, e)
+		previous = &thisRef.messages[i]
+	}
+	me := thisRef.state.Me
+	for _, item := range thisRef.state.Outbox {
+		if item.Message.ChannelID != c.ID || !thisRef.inView(item.Message) {
+			continue
+		}
+		e := entry{author: nameOf(me), color: avatarColor(me.ID), meta: "@" + me.Handle, text: item.Message.Text, muted: true, note: "sending…"}
+		if item.State == clientapi.Failed {
+			e.note, e.noteBad = "Not sent: "+item.Error+" (Conversation › Retry or Discard)", true
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func (thisRef *GUI) entryOf(m chatapi.Message) entry {
+	user := thisRef.handles[m.AuthorID]
+	e := entry{id: m.ID, author: nameOf(user), color: avatarColor(m.AuthorID), meta: "@" + user.Handle + " · " + m.Created.Local().Format("15:04"), text: m.Text}
+	if m.Deleted {
+		e.text, e.muted = "(deleted)", true
+	} else if m.Edited != nil {
+		e.text += "  (edited)"
+	}
+	return e
+}
+
+func nameOf(user chatapi.User) string {
+	if user.Name != "" {
+		return user.Name
+	}
+	if user.Handle != "" {
+		return user.Handle
+	}
+	return "someone"
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+func (thisRef *GUI) inView(out clientapi.Outgoing) bool {
+	switch {
+	case thisRef.topic != "":
+		t := thisRef.topicByID(thisRef.topic)
+		return out.TopicID == thisRef.topic || t != nil && (t.RootID != "" && out.ThreadOf == t.RootID || strings.EqualFold(out.TopicTitle, t.Title))
+	case thisRef.threadOf != "":
+		return out.ThreadOf == thisRef.threadOf
+	case thisRef.newTopic != "":
+		return strings.EqualFold(out.TopicTitle, thisRef.newTopic)
+	}
+	return out.ThreadOf == ""
+}
+
+func (thisRef *GUI) drawTopics() {
+	c := thisRef.current()
+	thisRef.topicIDs = thisRef.topicIDs[:0]
+	if c != nil {
+		thisRef.topicIDs = append(thisRef.topicIDs, "")
+		for _, t := range thisRef.topics {
+			thisRef.topicIDs = append(thisRef.topicIDs, t.ID)
+		}
+		if c.Topics == chatapi.TopicsRequired {
+			thisRef.topicTitle.SetText("Topics")
+		} else {
+			thisRef.topicTitle.SetText("Threads")
+		}
+	}
+	thisRef.topicList.Count = len(thisRef.topicIDs)
+	thisRef.topicList.Selected = max(slices.Index(thisRef.topicIDs, thisRef.topic), 0)
+	thisRef.topicList.RequestLayout()
+	thisRef.topicList.Invalidate()
+}
+
+func (thisRef *GUI) topicText(i int) string {
+	if i >= len(thisRef.topicIDs) {
+		return ""
+	}
+	if thisRef.topicIDs[i] == "" {
+		if c := thisRef.current(); c != nil {
+			return "All of #" + c.Name
+		}
+		return ""
+	}
+	t := thisRef.topicByID(thisRef.topicIDs[i])
+	if t == nil {
+		return ""
+	}
+	mark := "• "
+	if t.RootID != "" {
+		mark = "↳ "
+	}
+	if t.Resolved {
+		mark = "✔ "
+	}
+	return mark + t.Title
+}
+
+func (thisRef *GUI) topicDetail(i int) string {
+	if i >= len(thisRef.topicIDs) || thisRef.topicIDs[i] == "" {
+		return ""
+	}
+	if t := thisRef.topicByID(thisRef.topicIDs[i]); t != nil {
+		return fmt.Sprint(t.Replies)
+	}
+	return ""
+}
+
+func (thisRef *GUI) drawStatus() {
+	c := thisRef.state.Connection
+	words := map[clientapi.ConnectionState]string{clientapi.Online: "● online", clientapi.Syncing: "◐ catching up",
+		clientapi.Offline: "○ offline: no server set up", clientapi.Connecting: "◌ connecting"}
+	left := words[c.State]
+	if c.State == clientapi.Connecting && c.Error != "" {
+		left += " (" + c.Error + ")"
+	}
+	if thisRef.state.Known {
+		left = thisRef.state.Org.Name + " · @" + thisRef.state.Me.Handle + " · " + left
+	}
+	pending, failed := 0, 0
+	for _, item := range thisRef.state.Outbox {
+		if item.State == clientapi.Failed {
+			failed++
+		} else {
+			pending++
+		}
+	}
+	right := ""
+	if pending > 0 {
+		right += fmt.Sprintf("%d sending  ", pending)
+	}
+	if failed > 0 {
+		right += fmt.Sprintf("%d not sent", failed)
+	}
+	thisRef.status.SetParts(left, right)
+}
+
+// --- opening
+
+func (thisRef *GUI) current() *clientapi.Channel { return channelIn(thisRef.state, thisRef.channel) }
+
+func (thisRef *GUI) topicByID(id string) *chatapi.Topic {
+	for i := range thisRef.topics {
+		if thisRef.topics[i].ID == id {
+			return &thisRef.topics[i]
+		}
+	}
+	return nil
+}
+
+func (thisRef *GUI) openRow(i int) {
+	if i >= 0 && i < len(thisRef.rows) && thisRef.rows[i].channel != nil {
+		thisRef.openChannel(thisRef.rows[i].channel.ID)
+	}
+}
+
+func (thisRef *GUI) openChannel(id string) {
+	if id == thisRef.channel && thisRef.whole() {
+		return
+	}
+	thisRef.saveDraft()
+	thisRef.channel, thisRef.topic, thisRef.threadOf, thisRef.newTopic = id, "", "", ""
+	thisRef.topics, thisRef.messages = nil, nil
+	thisRef.loadDraft()
+	thisRef.draw()
+	thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset())
+	thisRef.requestReload()
+}
+
+func (thisRef *GUI) openTopicRow(i int) {
+	if i >= 0 && i < len(thisRef.topicIDs) {
+		thisRef.openTopic(thisRef.topicIDs[i])
+	}
+}
+
+func (thisRef *GUI) openTopic(id string) {
+	if id == thisRef.topic && thisRef.threadOf == "" && thisRef.newTopic == "" {
+		return
+	}
+	thisRef.saveDraft()
+	thisRef.topic, thisRef.threadOf, thisRef.newTopic = id, "", ""
+	thisRef.messages = nil
+	thisRef.loadDraft()
+	thisRef.draw()
+	thisRef.requestReload()
+}
+
+func (thisRef *GUI) openThread(messageID string) {
+	for _, m := range thisRef.messages {
+		if m.ID != messageID {
+			continue
+		}
+		if m.TopicID != "" {
+			thisRef.openTopic(m.TopicID)
+		} else if i := slices.IndexFunc(thisRef.topics, func(t chatapi.Topic) bool { return t.RootID == messageID }); i >= 0 {
+			thisRef.openTopic(thisRef.topics[i].ID)
+		} else {
+			thisRef.saveDraft()
+			thisRef.topic, thisRef.threadOf, thisRef.newTopic = "", messageID, ""
+			thisRef.loadDraft()
+			thisRef.draw()
+		}
+		thisRef.composer.RequestFocus()
+		return
+	}
+}
+
+func (thisRef *GUI) step(direction int, unreadOnly bool) {
+	var channels []*clientapi.Channel
+	at := -1
+	for _, row := range thisRef.rows {
+		if row.channel == nil {
+			continue
+		}
+		if row.channel.ID == thisRef.channel {
+			at = len(channels)
+		}
+		channels = append(channels, row.channel)
+	}
+	for i := 1; i <= len(channels); i++ {
+		next := channels[((at+direction*i)%len(channels)+len(channels))%len(channels)]
+		if !unreadOnly || next.Unread > 0 {
+			thisRef.openChannel(next.ID)
+			return
+		}
+	}
+}
+
+// --- reading state
+
+func (thisRef *GUI) markRead() {
+	c := thisRef.current()
+	following := thisRef.scroll.OffsetY >= thisRef.scroll.MaxOffset()-4
+	if c == nil || !c.Member || c.Unread == 0 || !following || thisRef.marked[c.ID] >= c.LastSeq {
+		return
+	}
+	thisRef.marked[c.ID] = c.LastSeq
+	id, seq := c.ID, c.LastSeq
+	go thisRef.client.MarkRead(thisRef.ctx, chatapi.ReadMark{ChannelID: id, Seq: seq})
+}
+
+// --- sending
+
+func (thisRef *GUI) send() {
+	text := thisRef.composer.Text
+	c := thisRef.current()
+	if strings.TrimSpace(text) == "" || c == nil {
+		return
+	}
+	if !c.Member {
+		thisRef.toast("Join #" + c.Name + " first: Chat › Join channel.")
+		return
+	}
+	out := clientapi.Outgoing{ChannelID: c.ID, Text: text}
+	switch {
+	case thisRef.topic != "":
+		out.TopicID = thisRef.topic
+	case thisRef.threadOf != "":
+		out.ThreadOf = thisRef.threadOf
+	case thisRef.newTopic != "":
+		out.TopicTitle = thisRef.newTopic
+	case c.Topics == chatapi.TopicsRequired:
+		thisRef.ask("New topic", "This channel keeps every message in a topic. What is this one about?", "Start", func(title string) {
+			thisRef.newTopic = title
+			thisRef.drawHeader()
+			thisRef.send()
+		})
+		return
+	}
+	thisRef.composer.SetText("")
+	draft := clientapi.Draft{ChannelID: c.ID, TopicID: thisRef.topic}
+	thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset())
+	go func() {
+		if _, err := thisRef.client.Send(thisRef.ctx, out); err != nil {
+			thisRef.post(func() { thisRef.toast("Not sent: " + reason(err)) })
+			return
+		}
+		thisRef.client.SetDraft(thisRef.ctx, draft)
+	}()
+}
+
+func (thisRef *GUI) outbox(retry bool) {
+	var ids []string
+	for _, item := range thisRef.state.Outbox {
+		if item.State == clientapi.Failed && item.Message.ChannelID == thisRef.channel {
+			ids = append(ids, item.ClientMsgID)
+		}
+	}
+	go func() {
+		for _, id := range ids {
+			if retry {
+				thisRef.client.Retry(thisRef.ctx, id)
+			} else {
+				thisRef.client.Discard(thisRef.ctx, id)
+			}
+		}
+	}()
+}
+
+// --- drafts
+
+func (thisRef *GUI) saveDraft() {
+	if thisRef.channel == "" || thisRef.threadOf != "" || thisRef.newTopic != "" {
+		return
+	}
+	draft := clientapi.Draft{ChannelID: thisRef.channel, TopicID: thisRef.topic, Text: thisRef.composer.Text}
+	saved := ""
+	for _, d := range thisRef.state.Drafts {
+		if d.ChannelID == draft.ChannelID && d.TopicID == draft.TopicID {
+			saved = d.Text
+		}
+	}
+	if draft.Text != saved {
+		go thisRef.client.SetDraft(thisRef.ctx, draft)
+	}
+}
+
+func (thisRef *GUI) loadDraft() {
+	text := ""
+	if thisRef.threadOf == "" && thisRef.newTopic == "" {
+		for _, d := range thisRef.state.Drafts {
+			if d.ChannelID == thisRef.channel && d.TopicID == thisRef.topic {
+				text = d.Text
+			}
+		}
+	}
+	thisRef.composer.SetText(text)
+}
+
+// --- dialogs
+
+func (thisRef *GUI) toast(text string) {
+	widgets.ShowToast(thisRef.root, text, widgets.ToastWarning, 4*time.Second)
+}
+
+// ask asks for a line of text in a dialog, and gives it to then.
+func (thisRef *GUI) ask(title, question, action string, then func(string)) {
+	field := widgets.NewTextField("", "", nil)
+	field.SetAccessibleName(title)
+	var overlay *widgets.Overlay
+	done := func() {
+		text := strings.TrimSpace(field.Text)
+		widget.DismissOverlay(thisRef.root)
+		if text != "" {
+			then(text)
+		}
+	}
+	field.OnSubmit = func(string) { done() }
+	card := widgets.DialogCard(title, question,
+		widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }),
+		widgets.NewButton(action, done))
+	card.Content().Add(field)
+	overlay = widgets.NewOverlay(card)
+	overlay.Modal = true
+	overlay.InitialFocus = field
+	widget.ShowOverlay(thisRef.root, overlay)
+}
+
+func (thisRef *GUI) newTopicDialog() {
+	if thisRef.current() == nil {
+		return
+	}
+	thisRef.ask("New topic", "The topic's title. Its first message starts it.", "Start", func(title string) {
+		thisRef.saveDraft()
+		thisRef.topic, thisRef.threadOf, thisRef.newTopic = "", "", title
+		for _, t := range thisRef.topics {
+			if t.RootID == "" && strings.EqualFold(t.Title, title) {
+				thisRef.topic, thisRef.newTopic = t.ID, ""
+			}
+		}
+		thisRef.loadDraft()
+		thisRef.draw()
+		thisRef.requestReload()
+		thisRef.composer.RequestFocus()
+	})
+}
+
+func (thisRef *GUI) newChannel() {
+	name := widgets.NewTextField("", "name", nil)
+	name.SetAccessibleName("Channel name")
+	private := widgets.NewCheckbox("Private: members only", false, nil)
+	required := widgets.NewCheckbox("Every message in a topic", false, nil)
+	create := func() {
+		channel := chatapi.NewChannel{Name: strings.TrimPrefix(strings.TrimSpace(name.Text), "#"), Private: private.Checked, Topics: chatapi.TopicsOptional}
+		if required.Checked {
+			channel.Topics = chatapi.TopicsRequired
+		}
+		if c := thisRef.current(); c != nil {
+			channel.GroupID = c.GroupID
+		}
+		widget.DismissOverlay(thisRef.root)
+		if channel.Name == "" {
+			return
+		}
+		go func() {
+			made, err := thisRef.client.CreateChannel(thisRef.ctx, channel)
+			thisRef.post(func() {
+				if err != nil {
+					thisRef.toast("Not made: " + reason(err))
+					return
+				}
+				thisRef.channel = ""
+				thisRef.openChannel(made.ID)
+			})
+		}()
+	}
+	name.OnSubmit = func(string) { create() }
+	card := widgets.DialogCard("New channel", "Its name, and who may read it.",
+		widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }),
+		widgets.NewButton("Create", create))
+	card.Content().Add(name)
+	card.Content().Add(private)
+	card.Content().Add(required)
+	overlay := widgets.NewOverlay(card)
+	overlay.Modal = true
+	overlay.InitialFocus = name
+	widget.ShowOverlay(thisRef.root, overlay)
+}
+
+func (thisRef *GUI) switcher() {
+	field := widgets.NewTextField("", "Jump to a channel", nil)
+	var shown []*clientapi.Channel
+	list := widgets.NewListView(0, func(i int) string {
+		if i < len(shown) {
+			return "# " + shown[i].Name
+		}
+		return ""
+	}, nil)
+	list.ItemDetail = func(i int) string {
+		if i < len(shown) && shown[i].Unread > 0 {
+			return fmt.Sprint(shown[i].Unread)
+		}
+		return ""
+	}
+	fill := func(typed string) {
+		shown = shown[:0]
+		for _, row := range thisRef.rows {
+			if row.channel != nil && strings.Contains(strings.ToLower(row.channel.Name), strings.ToLower(strings.TrimPrefix(typed, "#"))) {
+				shown = append(shown, row.channel)
+			}
+		}
+		list.Count, list.Selected = len(shown), 0
+		list.RequestLayout()
+		list.Invalidate()
+	}
+	go_ := func(i int) {
+		widget.DismissOverlay(thisRef.root)
+		if i >= 0 && i < len(shown) {
+			thisRef.openChannel(shown[i].ID)
+		}
+		thisRef.composer.RequestFocus()
+	}
+	field.OnChange = fill
+	field.OnSubmit = func(string) { go_(list.Selected) }
+	list.OnActivate = go_
+	fill("")
+	card := widgets.DialogCard("Switch to", "", widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }))
+	card.Content().Add(field)
+	card.Content().Add(widgets.NewHeightBox(240, list))
+	overlay := widgets.NewOverlay(card)
+	overlay.Modal = true
+	overlay.InitialFocus = field
+	widget.ShowOverlay(thisRef.root, overlay)
+}
+
+func (thisRef *GUI) join() {
+	c := thisRef.current()
+	if c == nil || c.Member {
+		return
+	}
+	id := c.ID
+	go func() {
+		if err := thisRef.client.JoinChannel(thisRef.ctx, id); err != nil {
+			thisRef.post(func() { thisRef.toast("Not joined: " + reason(err)) })
+		}
+	}()
+}
+
+func (thisRef *GUI) toggleResolved() {
+	t := thisRef.topicByID(thisRef.topic)
+	if t == nil {
+		return
+	}
+	resolved := !t.Resolved
+	id := t.ID
+	go thisRef.client.UpdateTopic(thisRef.ctx, chatapi.TopicUpdate{ID: id, Resolved: &resolved})
+}
+
+// --- helpers
+
+func reason(err error) string {
+	text := err.Error()
+	if strings.Contains(text, "clientapi: the server is not reachable") {
+		return "the server is not reachable now"
+	}
+	if at := strings.LastIndex(text, "chatapi: "); at >= 0 {
+		text = text[at+len("chatapi: "):]
+	}
+	return text
+}
+
+func channelIn(state clientapi.State, id string) *clientapi.Channel {
+	for i := range state.Channels {
+		if state.Channels[i].ID == id {
+			return &state.Channels[i]
+		}
+	}
+	return nil
+}
+
+// firstChannel is the channel opened first: the first the user is in, in
+// the sidebar's order (the top level before the groups, by name).
+func firstChannel(state clientapi.State) string {
+	best := -1
+	for i, c := range state.Channels {
+		if !c.Member {
+			continue
+		}
+		if best < 0 || sidebarLess(c, state.Channels[best]) {
+			best = i
+		}
+	}
+	if best < 0 {
+		if len(state.Channels) == 0 {
+			return ""
+		}
+		best = 0
+	}
+	return state.Channels[best].ID
+}
+
+func sidebarLess(a, b clientapi.Channel) bool {
+	if (a.GroupID == "") != (b.GroupID == "") {
+		return a.GroupID == ""
+	}
+	return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+}

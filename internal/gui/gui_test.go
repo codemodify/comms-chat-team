@@ -1,0 +1,235 @@
+package gui
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/clientd"
+	"github.com/codemodify/comms-chat-team/internal/core"
+	"github.com/codemodify/comms-chat-team/internal/server"
+	"goframework.io/app-spec/kit/clienthost"
+	"goframework.io/app-spec/protocol"
+	"goframework.io/desktop-ui-widgets/uitest"
+	"goframework.io/desktop-ui/platform"
+	"goframework.io/events"
+	paint2d "goframework.io/graphics-paint2d"
+)
+
+// stack is a server with an org, and ana's client daemon connected to it.
+type stack struct {
+	core          *core.Core
+	ana, bob      core.Actor
+	general, help chatapi.Channel
+	daemon        *clientd.Daemon
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+	ctx := context.Background()
+	bus := events.New()
+	t.Cleanup(func() { bus.Close(context.Background()) })
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	s := &stack{core: c}
+	_, anaToken, _ := c.Init(ctx, "Acme", core.NewUser{Handle: "ana", Name: "Ana Ionescu"}, "laptop")
+	_, bobToken, _ := c.AddUser(ctx, core.NewUser{Handle: "bob", Name: "Bob Smith"}, "phone")
+	s.ana, _ = c.Authenticate(ctx, anaToken)
+	s.bob, _ = c.Authenticate(ctx, bobToken)
+	s.general, _ = c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "general", Purpose: "Company-wide news and chat"})
+	s.help, _ = c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "support", Topics: chatapi.TopicsRequired})
+	group, _ := c.CreateGroup(ctx, s.ana, chatapi.NewGroup{Name: "Acme Corp"})
+	c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "acme-onboarding", GroupID: group.ID})
+	c.JoinChannel(ctx, s.bob, s.general.ID)
+	for i, text := range []string{"Morning all. The build machine is back up.", "It was the switch in the cupboard, again."} {
+		c.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: text, ClientMsgID: "b" + string(rune('0'+i))})
+	}
+
+	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c)},
+		protocol.Implement[chatapi.Server](server.New(c, bus), chatapi.Version))
+	if err := clients.Start(ctx, protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { clients.Stop(context.Background()) })
+	s.daemon, err = clientd.Open(clientd.Options{Cache: filepath.Join(t.TempDir(), "client.db"), Server: address, Token: anaToken, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.daemon.Close() })
+	s.daemon.Start()
+	for deadline := time.Now().Add(20 * time.Second); ; {
+		state, _ := s.daemon.State(ctx)
+		if state.Connection.State == clientapi.Online {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the client daemon did not come online")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return s
+}
+
+// loop stands in for the application's run loop: posted work waits for
+// the test to run it, on the test's goroutine, as the UI thread.
+type loop struct {
+	lock sync.Mutex
+	work []func()
+}
+
+func (thisRef *loop) post(work func()) {
+	thisRef.lock.Lock()
+	thisRef.work = append(thisRef.work, work)
+	thisRef.lock.Unlock()
+}
+
+func (thisRef *loop) run() {
+	thisRef.lock.Lock()
+	work := thisRef.work
+	thisRef.work = nil
+	thisRef.lock.Unlock()
+	for _, w := range work {
+		w()
+	}
+}
+
+type window struct {
+	t       *testing.T
+	gui     *GUI
+	loop    *loop
+	session *uitest.Session
+}
+
+func open(t *testing.T, s *stack) *window {
+	l := &loop{}
+	g := New(s.daemon, l.post)
+	t.Cleanup(g.Close)
+	w := &window{t: t, gui: g, loop: l, session: uitest.Mount(g.Root(), paint2d.XYWH(0, 0, 1280, 760))}
+	g.Start()
+	return w
+}
+
+// waitFor runs posted work and lays out until done holds.
+func (thisRef *window) waitFor(what string, done func() bool) {
+	thisRef.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		thisRef.loop.run()
+		thisRef.session.Layout()
+		if done() {
+			return
+		}
+		if time.Now().After(deadline) {
+			thisRef.t.Fatalf("waited too long for %s: title %q, entries %q, channels %d, connection %s",
+				what, thisRef.gui.title.Text, thisRef.texts(), len(thisRef.gui.state.Channels), thisRef.gui.state.Connection.State)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// texts are the transcript's entries' texts.
+func (thisRef *window) texts() []string {
+	var texts []string
+	for _, e := range thisRef.gui.transcript.entries {
+		texts = append(texts, e.text)
+	}
+	return texts
+}
+
+func (thisRef *window) shows(text string) func() bool {
+	return func() bool { return slices.ContainsFunc(thisRef.texts(), func(t string) bool { return strings.Contains(t, text) }) }
+}
+
+// shot paints the window to a PNG in the test's output folder, when
+// COMMS_CHAT_TEAM_SHOTS names one.
+func (thisRef *window) shot(name string) {
+	folder := os.Getenv("COMMS_CHAT_TEAM_SHOTS")
+	if folder == "" {
+		return
+	}
+	thisRef.session.Layout()
+	if err := thisRef.session.Paint().WritePNGFile(filepath.Join(folder, name)); err != nil {
+		thisRef.t.Fatal(err)
+	}
+}
+
+func (thisRef *window) typeAndSend(text string) {
+	thisRef.session.Focus(thisRef.gui.composer)
+	thisRef.session.Type(text)
+	thisRef.session.Key(platform.KeyReturn)
+}
+
+func TestGUI(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	w := open(t, s)
+
+	w.waitFor("#general and bob's messages", func() bool {
+		return w.gui.title.Text == "# general" && w.shows("switch in the cupboard")()
+	})
+	if got := w.gui.rowText(0); got != "# general" {
+		t.Fatalf("the first channel: %q", got)
+	}
+	w.shot("1-general.png")
+
+	// Sending with Return.
+	w.typeAndSend("hi from the desktop")
+	w.waitFor("the message posted", func() bool {
+		page, _ := s.core.History(ctx, s.ana, chatapi.HistoryQuery{ChannelID: s.general.ID})
+		return len(page.Messages) == 3 && page.Messages[2].Text == "hi from the desktop"
+	})
+	w.waitFor("the message shown", w.shows("hi from the desktop"))
+	if w.gui.composer.Text != "" {
+		t.Fatalf("the composer kept %q", w.gui.composer.Text)
+	}
+
+	// A message from bob comes in live.
+	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "Lunch at noon?", ClientMsgID: "b9"})
+	w.waitFor("bob's live message", w.shows("Lunch at noon?"))
+
+	// A thread: select bob's last message, Return opens its thread.
+	w.session.Focus(w.gui.transcript)
+	w.session.Key(platform.KeyUp)
+	if id := w.gui.transcript.selectedID(); id == "" {
+		t.Fatal("Up selected nothing")
+	}
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("a new thread", func() bool { return strings.Contains(w.gui.title.Text, "new thread") })
+	w.typeAndSend("Count me in")
+	w.waitFor("the thread made and opened", func() bool {
+		return strings.Contains(w.gui.title.Text, "Lunch at noon?") && w.shows("Count me in")()
+	})
+	if !w.gui.transcript.entries[0].root || w.gui.transcript.entries[0].text != "Lunch at noon?" {
+		t.Fatalf("the thread's root is not first: %+v", w.gui.transcript.entries)
+	}
+	w.shot("2-thread.png")
+	w.gui.openTopic("")
+	w.waitFor("the reply count under the root", func() bool {
+		return slices.ContainsFunc(w.gui.transcript.entries, func(e entry) bool { return e.note == "↳ 1 reply" })
+	})
+
+	// #support asks for a topic.
+	w.gui.step(1, false) // the next channel: #support
+	w.waitFor("#support", func() bool { return w.gui.title.Text == "# support" })
+	w.typeAndSend("The invoice total is wrong")
+	w.waitFor("the topic dialog", func() bool { return w.session.Host.Overlay() != nil })
+	w.session.Type("Billing")
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("the topic made", func() bool {
+		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
+		return len(topics) == 1 && topics[0].Title == "Billing" && strings.Contains(w.gui.title.Text, "Billing")
+	})
+	w.waitFor("the message in the topic", w.shows("The invoice total is wrong"))
+	w.shot("3-topic.png")
+}

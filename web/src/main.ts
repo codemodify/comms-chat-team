@@ -113,7 +113,8 @@ async function reload(): Promise<void> {
 			// A thread or a topic being started: open it once it exists.
 			for (const t of model.topics) {
 				if ((model.threadOf && t.rootId === model.threadOf) || (model.newTopic && !t.rootId && t.title.toLowerCase() === model.newTopic.toLowerCase())) {
-					model.topic = t.id; model.threadOf = ""; model.newTopic = ""; again = true;
+					// The topic now exists: show it, its messages once read (those held are the channel's).
+					model.topic = t.id; model.threadOf = ""; model.newTopic = ""; model.messages = []; again = true;
 				}
 			}
 			draw();
@@ -124,7 +125,9 @@ async function reload(): Promise<void> {
 }
 
 function firstChannel(state: State): string {
-	const member = (state.channels ?? []).filter((c) => c.member).sort((a, b) => a.name.localeCompare(b.name));
+	// The first the user is in, in the sidebar's order: the top level before the groups.
+	const member = (state.channels ?? []).filter((c) => c.member)
+		.sort((a, b) => (a.groupId ? 1 : 0) - (b.groupId ? 1 : 0) || a.name.localeCompare(b.name));
 	return member[0]?.id ?? state.channels?.[0]?.id ?? "";
 }
 

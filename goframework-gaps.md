@@ -132,6 +132,14 @@ wrapped across resizes, bottom-anchored with following, `OnTop` for older
 pages (keeping the place when they are prepended), and a selection by
 entry; the desktop toolkit would want the same.
 
+desktop-ui has none either: its `ListView` and `CardList` give rows of a
+line (a card's snippet is cut to one), so the desktop UI paints its own
+(internal/gui/transcript.go, `transcript`, inside a `ScrollView`: wrapping
+with `Font.Wrap`, an author's run of messages under one header, a thread's
+root over its replies, selection by Up and Down), as comms-chat-lan's
+chatui did before it (chatui/transcript.go). Two applications, the same
+widget.
+
 ### 7. Clients' WebSocket cannot share the application's HTTP server
 
 app-spec's clienthost listens on a `ws://` or `wss://` address of its own
@@ -148,6 +156,22 @@ Would fix it: `Clients.Handler()`, an `http.Handler` doing what the
 WebSocket listener does (the upgrade, the token subprotocol, Origins,
 Admit) for an application to mount on its own `networking-http-server`
 mux, so the page and its WebSocket share one origin and one port.
+
+### 8. uitest has no stand-in for Application.Post
+
+desktop-ui-widgets' `uitest.Session` mounts a tree with no application, so
+nothing runs work posted to the UI thread. A view written as an
+application writes it, taking `Application.Post` to hand back what its
+goroutines read, cannot be driven in a test without the test supplying a
+queue of its own and running it between steps (comms-chat-team's
+internal/gui/gui_test.go, `loop`). terminal-ui's uitest has this built in:
+its `Driver.Wait` runs the work posted with `App.Do`. Found against
+44aadd3.
+
+Would fix it: a `Session.Post(func())` (or the Host offering one) with
+`Session.Wait(condition)` running what was posted until the condition
+holds, as terminal-ui's driver does, so a view takes the same `post`
+function in the application and in its tests.
 
 ## Fixed
 
