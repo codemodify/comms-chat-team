@@ -379,7 +379,7 @@ func (thisRef *Daemon) History(ctx context.Context, query chatapi.HistoryQuery) 
 	}
 	limit = min(limit, 500)
 	if page, whole, err := thisRef.cache.cachedPage(ctx, query, limit, true); err != nil || whole {
-		return page, err
+		return rendered(page), err
 	}
 	server, ok := thisRef.online()
 	if ok {
@@ -389,7 +389,7 @@ func (thisRef *Daemon) History(ctx context.Context, query chatapi.HistoryQuery) 
 			if err := thisRef.cache.storePage(ctx, query, page); err != nil {
 				thisRef.logf("clientd: keeping a page of history: %v", err)
 			}
-			return page, nil
+			return rendered(page), nil
 		}
 		if refused(err) {
 			return page, err
@@ -397,7 +397,7 @@ func (thisRef *Daemon) History(ctx context.Context, query chatapi.HistoryQuery) 
 	}
 	// Offline: what the cache holds.
 	page, _, err := thisRef.cache.cachedPage(ctx, query, limit, false)
-	return page, err
+	return rendered(page), err
 }
 
 func (thisRef *Daemon) Topics(ctx context.Context, query chatapi.TopicQuery) ([]chatapi.Topic, error) {
@@ -527,7 +527,11 @@ func (thisRef *Daemon) EditHistory(ctx context.Context, messageID string) ([]cha
 }
 
 func (thisRef *Daemon) Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error) {
-	return call(thisRef, func(s chatapi.Server) (chatapi.SearchResults, error) { return s.Search(ctx, query) })
+	results, err := call(thisRef, func(s chatapi.Server) (chatapi.SearchResults, error) { return s.Search(ctx, query) })
+	for i := range results.Hits {
+		render(&results.Hits[i].Message)
+	}
+	return results, err
 }
 
 func (thisRef *Daemon) OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error) {

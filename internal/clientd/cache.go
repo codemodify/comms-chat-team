@@ -313,6 +313,9 @@ func (thisRef *cache) applyEvent(parent context.Context, event chatapi.Event) er
 		if err := c.setMeta("lastEventId", event.ID); err != nil {
 			return err
 		}
+		if event.Message != nil {
+			render(event.Message)
+		}
 		if err := c.tell(clientapi.Update{Kind: clientapi.ServerEvent, Event: &event}); err != nil {
 			return err
 		}

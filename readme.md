@@ -228,6 +228,14 @@ tells the UIs of a new one: a toast in the terminal, a desktop
 notification (a click opens the conversation), a browser notification
 once allowed, `@2` beside the channel and the message marked.
 
+# formatting
+Messages are Markdown as GitHub reads it: `**bold**`, `_italic_`,
+`` `code` ``, fenced code blocks, quotes, lists, tables, links. The client
+daemon renders it for the UIs with goframework.io's codecs-text-markdown,
+safe (HTML typed in a message is shown as text, unsafe links are
+emptied); the web shows it formatted, the terminal and the desktop as it
+was typed.
+
 # read receipts
 Under a conversation's newest message, who else read it: "✓ seen by @bob"
 in the terminal, "✓ Seen by Bob Smith" in the desktop and the web. They

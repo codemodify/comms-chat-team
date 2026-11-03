@@ -250,6 +250,10 @@ type Message struct {
 	AwaitingApproval bool `json:"awaitingApproval,omitempty"`
 	// Files are the files attached, in order.
 	Files []File `json:"files,omitempty"`
+	// HTML is the text, Markdown, as HTML safe to show (raw HTML as text, no
+	// unsafe links): the client daemon fills it for the UIs; the server
+	// leaves it empty.
+	HTML string `json:"html,omitempty"`
 }
 
 // Reactions is an emoji on a message and who reacted with it, the first

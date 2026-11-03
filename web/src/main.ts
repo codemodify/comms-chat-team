@@ -466,6 +466,19 @@ async function toggleReceipts(): Promise<void> {
 	} catch (error) { toast("Not switched: " + reason(error)); }
 }
 
+// richText is a message's Markdown as the client daemon rendered it (safe:
+// no raw HTML, no unsafe links), its links opening a tab of their own.
+function richText(message: Message): HTMLElement {
+	const box = h("div", { class: "text rich" });
+	box.innerHTML = message.html ?? "";
+	for (const a of box.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+	if (message.edited) {
+		const last = box.lastElementChild;
+		(last?.tagName === "P" ? last : box).append(h("span", { class: "edited" }, " (edited)"));
+	}
+	return box;
+}
+
 function messageRow(message: Message, grouped: boolean, tag: string, thread: Topic | undefined, root = false): HTMLElement {
 	const text = message.deleted ? "(deleted)" : message.text + (message.edited ? " (edited)" : "");
 	const gutter = grouped
@@ -481,7 +494,7 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
 					: h("span", { class: "public-badge" }, "⇄ public")) : null,
 				message.awaitingApproval ? h("button", { class: "public-badge awaiting", title: "Send the agent's message to the platform", onclick: () => void approve(message) }, "⧗ awaiting approval · Approve") : null),
-			text ? h("div", { class: "text" }, text) : null,
+			message.html && !message.deleted ? richText(message) : text ? h("div", { class: "text" }, text) : null,
 			(message.files ?? []).length ? h("div", { class: "files" }, ...(message.files ?? []).map(fileView)) : null,
 			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
 				const users = r.users ?? [];

@@ -137,6 +137,7 @@ export interface Message {
 	externalUrl?: string;
 	awaitingApproval?: boolean;
 	files?: File[] | null;
+	html?: string;
 }
 
 export interface MessageEdit {
