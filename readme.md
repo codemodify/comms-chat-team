@@ -7,7 +7,7 @@ other chat networks.
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
 mentions and notifications, read receipts, reactions, edits and deletes, files, an
-importer of Slack exports, the bridges with a connector to Bluesky, and
+importer of Slack exports, the bridges with connectors to Bluesky and Mastodon, and
 agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
@@ -165,6 +165,12 @@ name (`connectors`). The real platforms come one at a time
   printf 'identifier=acme.bsky.social\npassword=xxxx-xxxx-xxxx-xxxx\n' > bsky.credentials
   bin/comms-chat-team-server bridge add --channel bluesky --connector bridge-bluesky --credentials-file bsky.credentials
   ```
+- `bridge-mastodon`: a Mastodon account (or GoToSocial's, Akkoma's,
+  Pleroma's): the same, a private ("direct") thread a topic; a reply
+  mentions who it answers, as Mastodon's apps do, and a send is made once
+  however often it is retried (Idempotency-Key). Settings `instance`
+  (https://mastodon.social) and `poll`; credentials `token=`, an access
+  token with the read and write scopes (Preferences › Development).
 - `bridge-fake`: a platform that is a folder, for trying the bridges:
   what happens there is a line appended to its `inbox.jsonl`, what it
   publishes appears in its `outbox.jsonl`.

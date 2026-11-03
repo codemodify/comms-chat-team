@@ -332,6 +332,13 @@ through the server's bridge host; not yet against bsky.social itself.
 Not yet: images, deletes read back (notifications do not tell them),
 Jetstream instead of polling.
 
+Then `bridge-mastodon` (internal/bridges/mastodon), any server speaking
+Mastodon's API: the account's mentions (replies in its posts' threads,
+mentions elsewhere, private threads) and its own posts, paged with
+`min_id`; posts, replies (mentioning who they answer) and direct replies
+sent once each through `Idempotency-Key`; HTML read as text. Tested
+against a fake server. Not yet: edits and deletes read back, streaming.
+
 Now: the model (section 3), `bridgeapi` (section 4), the bridge host in
 the server, intake (stream, poll, webhook), the outbound queue, the
 composer modes and preflight, publish groups, and a **fake connector**
