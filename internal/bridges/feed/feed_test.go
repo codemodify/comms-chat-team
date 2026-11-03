@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/bridgeapi"
+	codec "goframework.io/codecs-text-feed"
 )
 
 // server serves a feed, its ETag the feed's version.
@@ -138,6 +139,15 @@ func TestAtomAndRDF(t *testing.T) {
 	}
 	if len(document.entries) != 1 || document.entries[0].title != "Café" || document.entries[0].id != "https://news.example/1" || document.entries[0].at.IsZero() {
 		t.Fatalf("rdf: %+v", document)
+	}
+	// A code page refused before: its charset the answer's, over the
+	// document's own.
+	cp1252 := "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<rss version=\"2.0\"><channel><title>Notes</title><item><guid>n1</guid><title>\x93Quoted\x94 \x96 done</title></item></channel></rss>"
+	if document, err = parse([]byte(cp1252), codec.Charset(charsetOf("application/rss+xml; charset=windows-1252"))); err != nil {
+		t.Fatal(err)
+	}
+	if document.entries[0].title != "“Quoted” – done" {
+		t.Fatalf("windows-1252: %q", document.entries[0].title)
 	}
 	if _, err := parse([]byte(`<html><body>not a feed</body></html>`)); err == nil {
 		t.Fatal("read a page as a feed")

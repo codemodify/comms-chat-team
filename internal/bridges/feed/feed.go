@@ -1,5 +1,6 @@
 // Package feed is the bridge connector to a web feed: RSS 2.0, RSS 1.0
-// (RDF) or Atom. A bridged channel follows one feed, read-only: each entry
+// (RDF) or Atom, in any charset, read by goframework.io's codecs-text-feed.
+// A bridged channel follows one feed, read-only: each entry
 // is a topic, its title the topic's, its summary (or its content) the
 // first message, its link the message's. Nothing is sent back: a feed has
 // no replies.
@@ -18,13 +19,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"errors"
 	"fmt"
-	"html"
-	"io"
+	"mime"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -33,6 +31,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/bridgeapi"
 	plugin "goframework.io/app-plugin"
+	codec "goframework.io/codecs-text-feed"
 	httpclient "goframework.io/networking-http-client"
 )
 
@@ -154,7 +153,7 @@ func (thisRef *account) read(ctx context.Context, at cursor) ([]bridgeapi.Inboun
 		}
 		return nil, at, err
 	}
-	document, err := parse(data)
+	document, err := parse(data, codec.URL(thisRef.url), codec.Charset(charsetOf(header.Get("Content-Type"))))
 	if err != nil {
 		return nil, at, fmt.Errorf("bridge-feed: %s: %w", thisRef.url, err)
 	}
@@ -210,7 +209,7 @@ func message(e entry) string {
 
 // --- the formats
 
-// entry is an item of any of the formats.
+// entry is an entry as the connector reads it.
 type entry struct {
 	id, title, text, link, author string
 	at                            time.Time
@@ -221,172 +220,34 @@ type document struct {
 	entries []entry
 }
 
-type rssDocument struct {
-	XMLName xml.Name
-	Channel struct {
-		Title string    `xml:"title"`
-		Items []rssItem `xml:"item"`
-	} `xml:"channel"`
-	Items []rssItem `xml:"item"` // RSS 1.0's: beside its channel
-	// Atom's.
-	Title   atomText    `xml:"title"`
-	Entries []atomEntry `xml:"entry"`
-}
-
-type rssItem struct {
-	Title       string `xml:"title"`
-	Link        string `xml:"link"`
-	GUID        string `xml:"guid"`
-	About       string `xml:"http://www.w3.org/1999/02/22-rdf-syntax-ns# about,attr"`
-	Description string `xml:"description"`
-	Content     string `xml:"http://purl.org/rss/1.0/modules/content/ encoded"`
-	PubDate     string `xml:"pubDate"`
-	Date        string `xml:"http://purl.org/dc/elements/1.1/ date"`
-	Author      string `xml:"author"`
-	Creator     string `xml:"http://purl.org/dc/elements/1.1/ creator"`
-}
-
-type atomText struct {
-	Type string `xml:"type,attr"`
-	Body string `xml:",innerxml"`
-}
-
-// text is an Atom text construct as text: HTML's (type html, its markup
-// escaped) and XHTML's (type xhtml, its markup itself) markup taken out.
-func (thisRef atomText) text() string {
-	switch thisRef.Type {
-	case "html":
-		return htmlText(xmlUnescape(thisRef.Body))
-	case "xhtml":
-		return htmlText(thisRef.Body)
+// parse reads a feed of any of the formats (codecs-text-feed): its title,
+// and its entries' text as plain text, their paragraphs and lines kept.
+func parse(data []byte, options ...codec.Option) (document, error) {
+	got, err := codec.Read(bytes.NewReader(data), options...)
+	if err != nil {
+		return document{}, err
 	}
-	return strings.TrimSpace(xmlUnescape(stripCDATA(thisRef.Body)))
-}
-
-type atomEntry struct {
-	ID    string   `xml:"id"`
-	Title atomText `xml:"title"`
-	Links []struct {
-		Rel  string `xml:"rel,attr"`
-		Href string `xml:"href,attr"`
-	} `xml:"link"`
-	Summary   atomText `xml:"summary"`
-	Content   atomText `xml:"content"`
-	Published string   `xml:"published"`
-	Updated   string   `xml:"updated"`
-	Author    struct {
-		Name string `xml:"name"`
-	} `xml:"author"`
-}
-
-// parse reads a feed: RSS 2.0's <rss>, RSS 1.0's <rdf:RDF> or Atom's
-// <feed>; in UTF-8, or ISO-8859-1 when it says so.
-func parse(data []byte) (document, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
-	decoder.Strict = false
-	decoder.Entity = xml.HTMLEntity
-	decoder.CharsetReader = func(charset string, input io.Reader) (io.Reader, error) {
-		switch strings.ToLower(charset) {
-		case "utf-8", "utf8", "us-ascii", "ascii":
-			return input, nil
-		case "iso-8859-1", "latin1", "latin-1", "iso_8859-1":
-			raw, err := io.ReadAll(input)
-			if err != nil {
-				return nil, err
-			}
-			runes := make([]rune, len(raw))
-			for i, b := range raw {
-				runes[i] = rune(b)
-			}
-			return strings.NewReader(string(runes)), nil
+	read := document{title: plain(got.Title)}
+	for _, e := range got.Entries {
+		var author string
+		if len(e.Authors) > 0 {
+			author = firstOf(e.Authors[0].Name, e.Authors[0].Email)
 		}
-		return nil, fmt.Errorf("a feed in %s, which this connector does not read", charset)
+		read.entries = append(read.entries, entry{id: e.ID, title: plain(e.Title), text: firstOf(plain(e.Summary), plain(e.Content)),
+			link: e.Link(), author: strings.TrimSpace(author), at: e.Time()})
 	}
-	var raw rssDocument
-	if err := decoder.Decode(&raw); err != nil {
-		return document{}, fmt.Errorf("not a feed: %w", err)
-	}
-	var out document
-	switch strings.ToLower(raw.XMLName.Local) {
-	case "rss", "rdf":
-		out.title = strings.TrimSpace(raw.Channel.Title)
-		for _, item := range append(raw.Channel.Items, raw.Items...) {
-			e := entry{title: htmlText(item.Title), link: strings.TrimSpace(item.Link), author: strings.TrimSpace(firstOf(item.Creator, item.Author)),
-				text: htmlText(firstOf(item.Description, item.Content)), at: parseTime(firstOf(item.PubDate, item.Date))}
-			e.id = firstOf(strings.TrimSpace(item.GUID), strings.TrimSpace(item.About), e.link, e.title+"\x00"+e.text)
-			out.entries = append(out.entries, e)
-		}
-	case "feed":
-		out.title = raw.Title.text()
-		for _, item := range raw.Entries {
-			e := entry{id: strings.TrimSpace(item.ID), title: item.Title.text(), author: strings.TrimSpace(item.Author.Name),
-				text: firstOf(item.Summary.text(), item.Content.text()), at: parseTime(firstOf(item.Published, item.Updated))}
-			for _, link := range item.Links {
-				if link.Rel == "" || link.Rel == "alternate" {
-					e.link = strings.TrimSpace(link.Href)
-					break
-				}
-			}
-			e.id = firstOf(e.id, e.link, e.title+"\x00"+e.text)
-			out.entries = append(out.entries, e)
-		}
-	default:
-		return document{}, fmt.Errorf("not a feed: <%s>", raw.XMLName.Local)
-	}
-	return out, nil
+	return read, nil
 }
 
-var timeLayouts = []string{time.RFC1123Z, time.RFC1123, time.RFC3339, time.RFC3339Nano, "Mon, 2 Jan 2006 15:04:05 -0700",
-	"Mon, 2 Jan 2006 15:04:05 MST", "2 Jan 2006 15:04:05 -0700", "2006-01-02T15:04:05", "2006-01-02"}
-
-func parseTime(text string) time.Time {
-	text = strings.TrimSpace(text)
-	for _, layout := range timeLayouts {
-		if t, err := time.Parse(layout, text); err == nil {
-			return t.UTC()
-		}
-	}
-	return time.Time{}
+// plain is a text as plain text.
+func plain(text codec.Text) string {
+	return strings.TrimSpace(text.Plain())
 }
 
-// --- text
-
-var (
-	breaks    = regexp.MustCompile(`(?i)<br\s*/?>`)
-	blocks    = regexp.MustCompile(`(?i)</(p|div|li|h[1-6]|blockquote|pre)>|<(p|div|li|h[1-6]|blockquote|pre)(\s[^>]*)?>`)
-	tags      = regexp.MustCompile(`<[^>]*>`)
-	blankRuns = regexp.MustCompile(`\n[ \t]*\n(\s*\n)+`)
-	spaceRuns = regexp.MustCompile(`[ \t]+`)
-)
-
-// htmlText is an entry's HTML as text: its paragraphs and lines kept, its
-// markup taken out, its entities read.
-func htmlText(content string) string {
-	content = stripCDATA(content)
-	content = breaks.ReplaceAllString(content, "\n")
-	content = blocks.ReplaceAllString(content, "\n\n")
-	content = tags.ReplaceAllString(content, "")
-	content = strings.ReplaceAll(html.UnescapeString(content), "\u00a0", " ")
-	var lines []string
-	for _, line := range strings.Split(content, "\n") {
-		lines = append(lines, strings.TrimSpace(spaceRuns.ReplaceAllString(line, " ")))
-	}
-	content = strings.Join(lines, "\n")
-	return strings.TrimSpace(blankRuns.ReplaceAllString(content, "\n\n"))
-}
-
-func stripCDATA(text string) string {
-	text = strings.TrimSpace(text)
-	if strings.HasPrefix(text, "<![CDATA[") && strings.HasSuffix(text, "]]>") {
-		return text[len("<![CDATA[") : len(text)-len("]]>")]
-	}
-	return text
-}
-
-// xmlUnescape reads the entities of XML's own markup (an Atom text's
-// inner XML).
-func xmlUnescape(text string) string {
-	return html.UnescapeString(text)
+// charsetOf is the charset an answer's Content-Type gives, if any.
+func charsetOf(contentType string) string {
+	_, params, _ := mime.ParseMediaType(contentType)
+	return params["charset"]
 }
 
 func excerpt(text string, n int) string {

@@ -163,22 +163,6 @@ caller gives, which terminal-ui-widgets' view and any custom-painted
 list could share; and a desktop-ui painter of those lines (with an
 oblique face) for views that are not editors.
 
-### 14. No web feed codec; no ISO-8859 or Windows code pages
-
-Following a blog or a release page means reading RSS 2.0, RSS 1.0 (RDF)
-and Atom: three shapes of one thing, with their dates in RFC 822 or RFC
-3339 (and the variants feeds write), their text as escaped HTML, CDATA
-or XHTML, and their IDs (guid, rdf:about, id) to tell entries apart.
-Nothing in goframework.io reads them; comms-chat-team's bridge-feed
-reads them with encoding/xml (internal/bridges/feed). Many feeds are
-still in ISO-8859-1 or Windows-1252, and codecs-text-charsets has CP437
-and CS0 only: bridge-feed decodes Latin-1 itself and refuses the rest.
-Found against 3d9d868.
-
-Would fix it: a codecs-text-feed reading the three into one model (and
-writing them, for an app that publishes one), and codecs-text-charsets'
-ISO-8859 and Windows-125x pages with a CharsetReader for encoding/xml.
-
 ### 15. Markdown cannot read a paragraph's line endings as line breaks
 
 A chat's messages are typed a line at a time: "Deploy at 5⏎then the
@@ -261,6 +245,7 @@ app-client-typescript's `connect`.
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 14 | No web feed codec; no ISO-8859 or Windows code pages | codecs-text-feed 8cb6165, codecs-text-charsets | bridge-feed reads a feed with `feed.Read` (its address for relative links, the answer's Content-Type charset over the document's): RSS 2.0 and 0.9x, RSS 1.0, Atom, Atom's XHTML, every single-byte code page; its own structs, HTML-to-text, dates and Latin-1 reader gone (feed.go 407 lines to 268), its tests as they were, a Windows-1252 feed added |
 | 1 | An application's events were lost while a client was away | app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988 | both of comms-chat-team's logs are kept events now. The server's events table is its `KeptLog` (internal/core/kept.go: `Read` filtered by the reader's channels, the pruned `ErrNotKept`, the log's identity in the database, migration 10), served by clienthost (`Kept.Log`, `Clients.Appended` after each commit) and followed by the client daemon (`OnEvent` per kind, `From` its cache's cursor, `Reload` a snapshot). The client daemon's updates are its cache's `KeptLog` (internal/clientd `updatesLog`, its identity in the cache), served to the UIs' socket and the web page's (`Daemon.Clients`) and followed by the TUI, the GUI and `watch` (`clientapi.Following`, `Reload` reading `State`) and the page (`events`, `onReload`). chatapi's `Events`, clientapi's `Updates`, both `ErrResync`s, the two streams and their buses are gone (chatapi and clientapi 0.2.0). Checked over the binaries: a server restarted mid-run and the daemon follows on with no snapshot; a database and a cache made before, upgraded, follow on from their `lastEventId`. See #17 and #18 for what is worked around |
 | 3 | No full-text search | data-search cd6ddc7 | internal/core/search.go reads a query with `search.Parse` (from:, in:, topic:, before:, after: its Fields) and finds through `Index.Match` on migration 2's FTS5 table, described by its name: its own query parser, quoting and snippet SQL gone (193 lines to 109); TestSearch's cases, FTS5's syntax typed as text among them, as they were |
 | 2 | No database module for an application's own data | data-sql 9f604dc | internal/core opens its SQLite through `datasql.Open` (WAL, busy timeout, foreign keys, one writer), writes in `db.Update` (retried when another process holds the lock; the event streams woken in `AfterCommit`), reads in `db.View`, and migrates through `db.Migrate`, a database made before taking its `user_version` as its `Baseline`; its own write lock and migration loop gone; the client daemon's cache (internal/clientd) the same |
