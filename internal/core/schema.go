@@ -284,6 +284,14 @@ ALTER TABLE org ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE channels ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
 `,
+
+	// 10: the event log's identity, which a client's cursor names (kept
+	// events): a database made again has another, and its clients read the
+	// org again rather than following on from a place in another log.
+	`
+ALTER TABLE event_log ADD COLUMN identity TEXT NOT NULL DEFAULT '';
+UPDATE event_log SET identity = lower(hex(randomblob(8)));
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

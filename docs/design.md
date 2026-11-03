@@ -38,10 +38,12 @@ decided. Open items are at the end.
     (app-client-typescript).
   - Client daemon ↔ server daemon: the same protocol over `wss://` with a
     token, the client daemon being one of the server's clients.
-  - Resuming after a disconnect (`last_event_id`, Zulip-style) is not in
-    the protocol yet: [gap #1](../goframework-gaps.md). Until it is,
-    comms-chat-team keeps a per-client event log with ids itself, shaped
-    so it can move into the framework.
+  - Resuming after a disconnect is the protocol's kept events
+    ([gap #1](../goframework-gaps.md), fixed upstream): the server's
+    database is its log (each event read by those it is told to), the
+    client daemon follows on from the cursor its cache keeps and reads a
+    new snapshot when told the events after it are kept no longer. The
+    client daemon's own log of updates for its UIs is still its own.
   - `(device_id, client_msg_id)` makes sends idempotent; HTTP carries file
     uploads and downloads.
 - Server code links no UI code; the client daemon links no UI code.

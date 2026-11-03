@@ -5,7 +5,6 @@ package chatapi
 import (
 	"context"
 	"io"
-	"iter"
 
 	"goframework.io/app-spec/protocol"
 )
@@ -24,12 +23,6 @@ type serverStub struct{ caller protocol.Caller }
 func (thisRef serverStub) Snapshot(ctx context.Context) (Snapshot, error) {
 	var out Snapshot
 	err := thisRef.caller.Invoke(ctx, serverAPI+".Snapshot", nil, &out)
-	return out, err
-}
-
-func (thisRef serverStub) Events(ctx context.Context, in int64) (iter.Seq2[Event, error], error) {
-	var out iter.Seq2[Event, error]
-	err := thisRef.caller.Invoke(ctx, serverAPI+".Events", in, &out)
 	return out, err
 }
 

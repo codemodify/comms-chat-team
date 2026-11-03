@@ -1,6 +1,7 @@
 // Package server offers the org (package core) to clients over
 // goframework.io's application protocol: chatapi.Server, for each call
-// acting as the user the client's token names, and the live event stream.
+// acting as the user the client's token names, and the org's events, kept
+// in its database (Kept).
 package server
 
 import (
@@ -8,25 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"iter"
 	"strings"
+	"sync/atomic"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"goframework.io/app-spec/kit/clienthost"
-	"goframework.io/events"
+	"goframework.io/app-spec/protocol"
 )
-
-// batch is how many events a stream reads from the database at once.
-const batch = 500
-
-// appendedTopic carries the newest event's ID after a commit.
-var appendedTopic = events.NewTopic[int64]("chat.events.appended")
 
 // Server is chatapi.Server over a Core.
 type Server struct {
 	core *core.Core
-	bus  *events.Bus
 	// actorOf names who is calling; from the client's identity by
 	// default, set in tests.
 	actorOf func(ctx context.Context) (core.Actor, error)
@@ -34,21 +28,31 @@ type Server struct {
 
 var _ chatapi.Server = (*Server)(nil)
 
-// New returns the Server for c. Events are woken through bus: open c
-// with Options.Appended set to Appended(bus).
-func New(c *core.Core, bus *events.Bus) *Server {
-	return &Server{core: c, bus: bus, actorOf: identityActor}
+// New returns the Server for c.
+func New(c *core.Core) *Server {
+	return &Server{core: c, actorOf: identityActor}
 }
 
-// Appended returns the function to give core.Options.Appended: it tells
-// the streams of the bus that events were appended.
-func Appended(bus *events.Bus) func(int64) {
-	return func(lastEventID int64) {
-		// The streams' subscriptions drop the oldest wake-up when one is
-		// waiting: publishing never blocks a commit.
-		appendedTopic.Publish(context.Background(), bus, lastEventID)
+// Kept is how the clients are given the org's events: from its database,
+// each to those it is told to.
+func Kept(c *core.Core) clienthost.Kept { return clienthost.Kept{Log: c.KeptLog()} }
+
+// Wake wakes the clients following the org's events after each commit
+// that appended some: give its Appended to core.Options.Appended, then the
+// clients, once made, to Follow.
+type Wake struct {
+	clients atomic.Pointer[clienthost.Clients]
+}
+
+// Appended is core.Options.Appended.
+func (thisRef *Wake) Appended(int64) {
+	if clients := thisRef.clients.Load(); clients != nil {
+		clients.Appended()
 	}
 }
+
+// Follow wakes clients from now on.
+func (thisRef *Wake) Follow(clients *clienthost.Clients) { thisRef.clients.Store(clients) }
 
 // Identity is how a client's identity names its actor: "user/device".
 func Identity(actor core.Actor) string { return actor.UserID + "/" + actor.DeviceID }
@@ -94,56 +98,6 @@ func asErr(thisRef *Server, ctx context.Context, do func(core.Actor) error) erro
 
 func (thisRef *Server) Snapshot(ctx context.Context) (chatapi.Snapshot, error) {
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.Snapshot, error) { return thisRef.core.Snapshot(ctx, a) })
-}
-
-// Events streams the actor's events after the one given: what the
-// database holds first, then, woken by each commit, what comes.
-func (thisRef *Server) Events(ctx context.Context, after int64) (iter.Seq2[chatapi.Event, error], error) {
-	actor, err := thisRef.actorOf(ctx)
-	if err != nil {
-		return nil, err
-	}
-	// Asked now, so that a client asking for events too old hears it as
-	// the call's answer rather than as the stream's first error.
-	if _, err := thisRef.core.Events(ctx, actor, after, 1); err != nil {
-		return nil, err
-	}
-	return func(yield func(chatapi.Event, error) bool) {
-		// Subscribed before reading, so that a commit between the read and
-		// the wait still wakes it.
-		wake := make(chan struct{}, 1)
-		subscription := appendedTopic.Subscribe(thisRef.bus, func(context.Context, int64) error {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
-			return nil
-		}, events.Async(1, events.DropOldest))
-		defer subscription.Close()
-		for {
-			found, err := thisRef.core.Events(ctx, actor, after, batch)
-			if err != nil {
-				if ctx.Err() == nil {
-					yield(chatapi.Event{}, err)
-				}
-				return
-			}
-			for _, event := range found {
-				if !yield(event, nil) {
-					return
-				}
-				after = event.ID
-			}
-			if len(found) == batch {
-				continue
-			}
-			select {
-			case <-wake:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}, nil
 }
 
 func (thisRef *Server) CreateGroup(ctx context.Context, group chatapi.NewGroup) (chatapi.Group, error) {
@@ -245,7 +199,7 @@ func (thisRef *Server) MarkRead(ctx context.Context, mark chatapi.ReadMark) erro
 // not a failure of the server), for logging.
 func IsClientError(err error) bool {
 	for _, known := range []error{chatapi.ErrNotFound, chatapi.ErrForbidden, chatapi.ErrInvalid, chatapi.ErrTopicRequired,
-		chatapi.ErrTooLate, chatapi.ErrArchived, chatapi.ErrResync} {
+		chatapi.ErrTooLate, chatapi.ErrArchived, protocol.ErrNotKept} {
 		if errors.Is(err, known) {
 			return true
 		}

@@ -6,18 +6,18 @@
 //	go generate ./chatapi
 //
 // A client is admitted by its device token, which names the user and the
-// device. It reads the org with Snapshot, then follows Events from the
-// snapshot's LastEventID; after a disconnect it asks for Events again from
-// the last event it handled, and gets every event it missed, in order. When
-// that event is older than the server keeps, Events fails with ErrResync
-// and the client takes a new Snapshot.
+// device. The server keeps its events (goframework.io's kept events: the
+// server's log is its database), each an Event named by its Kind: a client
+// taking them (OnEvent, for EventKinds) reads the org with Snapshot, follows
+// on from the snapshot's LastEventID, and after a disconnect gets every
+// event it missed, in order. When it was away longer than the server keeps
+// them, it is told to read the org again (its Reload: a new Snapshot).
 package chatapi
 
 import (
 	"context"
 	"errors"
 	"io"
-	"iter"
 	"time"
 
 	"goframework.io/app-spec/protocol"
@@ -26,7 +26,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub Server
 
 // Version is the version of the Server API.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // Server is offered by the server daemon to its clients. Every call acts
 // as the user the client's token names.
@@ -34,11 +34,6 @@ type Server interface {
 	// Snapshot returns what the user sees of the org now, and the event the
 	// snapshot is current at.
 	Snapshot(ctx context.Context) (Snapshot, error)
-	// Events streams the user's events after the one given (0: from the
-	// oldest kept), the missed ones first, then each as it happens, until
-	// the client stops reading. ErrResync when after is older than the
-	// oldest event kept.
-	Events(ctx context.Context, after int64) (iter.Seq2[Event, error], error)
 
 	// CreateGroup makes a group; admins only.
 	CreateGroup(ctx context.Context, group NewGroup) (Group, error)
@@ -322,8 +317,8 @@ type Snapshot struct {
 	Reads    []ReadState `json:"reads"`
 	// Mentions are the user's mentions after their read pointers.
 	Mentions []Mention `json:"mentions"`
-	// LastEventID is the event the snapshot is current at: follow Events
-	// from it.
+	// LastEventID is the event the snapshot is current at: follow the
+	// events on from it (a Reload's cursor).
 	LastEventID int64 `json:"lastEventId"`
 }
 
@@ -517,11 +512,14 @@ const (
 	ReceiptMoved EventKind = "receipt.moved"
 )
 
+// EventKinds are the kinds of events the server keeps: a client taking
+// them all takes each (OnEvent).
+var EventKinds = []EventKind{UserAdded, UserUpdated, GroupCreated, GroupUpdated, ChannelCreated, ChannelUpdated,
+	MemberJoined, MemberLeft, TopicCreated, TopicUpdated, MessagePosted, MessageEdited, MessageDeleted, MessageReacted,
+	ReadMoved, ReceiptMoved}
+
 // The errors the server answers, matched with errors.Is on either side.
 var (
-	// ErrResync: Events was asked for events older than the server keeps;
-	// take a new Snapshot.
-	ErrResync        = errors.New("chatapi: the events asked for are no longer kept; take a new snapshot")
 	ErrNotFound      = errors.New("chatapi: not found")
 	ErrForbidden     = errors.New("chatapi: not allowed")
 	ErrInvalid       = errors.New("chatapi: invalid request")
@@ -533,7 +531,6 @@ var (
 
 func init() {
 	protocol.DeclareErrors(map[string]error{
-		"chat.resync":         ErrResync,
 		"chat.not-found":      ErrNotFound,
 		"chat.forbidden":      ErrForbidden,
 		"chat.invalid":        ErrInvalid,

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/app-spec/protocol"
 	datasql "goframework.io/data-sql"
 )
 
@@ -52,56 +53,66 @@ func lastEventID(ctx context.Context, q querier) (int64, error) {
 }
 
 // Events returns up to limit of the events the actor is told, after the
-// event given, the oldest first. ErrResync when after is older than the
-// events kept.
+// event given, the oldest first. protocol.ErrNotKept when after is older
+// than the events kept, or past the newest.
 func (thisRef *Core) Events(ctx context.Context, actor Actor, after int64, limit int) ([]chatapi.Event, error) {
 	var events []chatapi.Event
-	err := thisRef.view(ctx, func(t *datasql.Tx) error {
-		var prunedThrough int64
-		if err := t.QueryRowContext(ctx, `SELECT pruned_through FROM event_log WHERE id = 1`).Scan(&prunedThrough); err != nil {
-			return err
-		}
-		if after < prunedThrough {
-			return chatapi.ErrResync
-		}
-		// An event newer than any: the client knew another database (one
-		// restored from a backup, or made again). It must start over.
-		if last, err := lastEventID(ctx, t); err != nil {
-			return err
-		} else if after > last {
-			return chatapi.ErrResync
-		}
-		user, err := userByID(ctx, t, actor.UserID)
-		if err != nil {
-			return err
-		}
-		rows, err := t.QueryContext(ctx, `
+	err := thisRef.view(ctx, func(t *datasql.Tx) (err error) {
+		events, _, err = eventsIn(ctx, t, actor, after, limit)
+		return err
+	})
+	return events, err
+}
+
+// eventsIn returns up to limit of the events the actor is told after the
+// one given, and the newest event's ID.
+func eventsIn(ctx context.Context, t *datasql.Tx, actor Actor, after int64, limit int) ([]chatapi.Event, int64, error) {
+	var prunedThrough int64
+	if err := t.QueryRowContext(ctx, `SELECT pruned_through FROM event_log WHERE id = 1`).Scan(&prunedThrough); err != nil {
+		return nil, 0, err
+	}
+	if after < prunedThrough {
+		return nil, 0, fmt.Errorf("%w: they are kept from %d on", protocol.ErrNotKept, prunedThrough+1)
+	}
+	// An event newer than any: the client knew another database (one
+	// restored from a backup, or made again). It must start over.
+	last, err := lastEventID(ctx, t)
+	if err != nil {
+		return nil, 0, err
+	}
+	if after > last {
+		return nil, 0, fmt.Errorf("%w: %d is past the newest event, %d", protocol.ErrNotKept, after, last)
+	}
+	user, err := userByID(ctx, t, actor.UserID)
+	if err != nil {
+		return nil, 0, err
+	}
+	rows, err := t.QueryContext(ctx, `
 SELECT id, payload FROM events
 WHERE id > ? AND (
 	(channel_id IS NULL AND user_id IS NULL AND (guests = 1 OR ?))
 	OR user_id = ?
 	OR channel_id IN (SELECT channel_id FROM members WHERE user_id = ?))
 ORDER BY id LIMIT ?`, after, user.Role != chatapi.RoleGuest, actor.UserID, actor.UserID, limit)
-		if err != nil {
-			return err
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	var events []chatapi.Event
+	for rows.Next() {
+		var id int64
+		var payload []byte
+		if err := rows.Scan(&id, &payload); err != nil {
+			return nil, 0, err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var id int64
-			var payload []byte
-			if err := rows.Scan(&id, &payload); err != nil {
-				return err
-			}
-			var event chatapi.Event
-			if err := json.Unmarshal(payload, &event); err != nil {
-				return fmt.Errorf("core: event %d: %w", id, err)
-			}
-			event.ID = id
-			events = append(events, event)
+		var event chatapi.Event
+		if err := json.Unmarshal(payload, &event); err != nil {
+			return nil, 0, fmt.Errorf("core: event %d: %w", id, err)
 		}
-		return rows.Err()
-	})
-	return events, err
+		event.ID = id
+		events = append(events, event)
+	}
+	return events, last, rows.Err()
 }
 
 // PruneEvents deletes the events older than the time given, and records

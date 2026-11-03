@@ -15,7 +15,6 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/server"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
-	"goframework.io/events"
 	disk "goframework.io/vfs-source-disk"
 )
 
@@ -25,35 +24,33 @@ type testServer struct {
 	t       *testing.T
 	address string
 	core    *core.Core
-	bus     *events.Bus
+	wake    server.Wake
 	clients *clienthost.Clients
 }
 
 func newServer(t *testing.T) *testServer {
 	t.Helper()
-	bus := events.New()
 	blobs, err := disk.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { blobs.Close() })
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus), Blobs: blobs})
-	if err != nil {
+	s := &testServer{t: t, address: "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))}
+	if s.core, err = core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: s.wake.Appended, Blobs: blobs}); err != nil {
 		t.Fatal(err)
 	}
-	s := &testServer{t: t, core: c, bus: bus, address: "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))}
 	t.Cleanup(func() {
 		s.stop()
-		bus.Close(context.Background())
-		c.Close()
+		s.core.Close()
 	})
 	s.start()
 	return s
 }
 
 func (thisRef *testServer) start() {
-	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{thisRef.address}, Admit: server.Admit(thisRef.core)},
-		protocol.Implement[chatapi.Server](server.New(thisRef.core, thisRef.bus), chatapi.Version))
+	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{thisRef.address}, Admit: server.Admit(thisRef.core), Kept: server.Kept(thisRef.core)},
+		protocol.Implement[chatapi.Server](server.New(thisRef.core), chatapi.Version))
+	thisRef.wake.Follow(thisRef.clients)
 	if err := thisRef.clients.Start(context.Background(), protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
 		thisRef.t.Fatal(err)
 	}
@@ -301,13 +298,36 @@ func TestResyncAfterPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.start()
+	waitFor(t, "a resync", func() bool { return countResyncs(t, d) == resyncs+1 })
 	waitFor(t, "online again", online(t, d))
-	if got := countResyncs(t, d); got != resyncs+1 {
-		t.Fatalf("resyncs: %d, was %d", got, resyncs)
-	}
 	if got := state(t, d); got.Channels[0].LastSeq != 1 {
 		t.Fatalf("after resyncing, #general's newest: %d", got.Channels[0].LastSeq)
 	}
+}
+
+// An event the cache cannot take is taken again, on another connection,
+// once it can: none is skipped.
+func TestEventTakenAgain(t *testing.T) {
+	s, d, general, ana := setup(t)
+	ctx := context.Background()
+	if _, err := d.cache.db.ExecContext(ctx, `ALTER TABLE messages RENAME TO messages_away`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.core.Send(ctx, ana, chatapi.Outgoing{ChannelID: general.ID, Text: "first", ClientMsgID: "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.core.Send(ctx, ana, chatapi.Outgoing{ChannelID: general.ID, Text: "second", ClientMsgID: "2"}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond) // refused, the connection closed
+	if _, err := d.cache.db.ExecContext(ctx, `ALTER TABLE messages_away RENAME TO messages`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "both messages", func() bool {
+		page, err := d.History(ctx, chatapi.HistoryQuery{ChannelID: general.ID, Limit: 10})
+		return err == nil && len(page.Messages) == 2
+	})
+	waitFor(t, "online again", online(t, d))
 }
 
 func TestUpdatesResync(t *testing.T) {

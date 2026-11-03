@@ -11,6 +11,7 @@ import (
 	"io"
 	"iter"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -59,7 +60,12 @@ type Daemon struct {
 	lock       sync.Mutex
 	connection clientapi.Connection
 	server     chatapi.Server // while online
+	reloading  bool           // reading the org again
 	sendWake   chan struct{}
+
+	broken atomic.Bool   // an event the cache could not take: the connection ends
+	took   atomic.Bool   // the connection gave the cache an event
+	failed chan struct{} // told so
 
 	stop    context.CancelFunc
 	stopped sync.WaitGroup
@@ -80,7 +86,7 @@ func Open(options Options) (*Daemon, error) {
 		bus.Close(context.Background())
 		return nil, err
 	}
-	d := &Daemon{options: options, cache: c, bus: bus, log: options.Log, sendWake: make(chan struct{}, 1)}
+	d := &Daemon{options: options, cache: c, bus: bus, log: options.Log, sendWake: make(chan struct{}, 1), failed: make(chan struct{}, 1)}
 	state := clientapi.Offline
 	if options.Server != "" {
 		state = clientapi.Connecting
@@ -100,12 +106,32 @@ func (thisRef *Daemon) Start() {
 	if thisRef.options.Server == "" {
 		return
 	}
-	thisRef.go_(func() {
+	thisRef.go_(func() { thisRef.connect(ctx) })
+}
+
+// connect keeps the connection to the server, following its kept events
+// into the cache from where the cache is. A connection whose event the
+// cache could not take is closed, and another made, following on from the
+// last event the cache took: none is skipped.
+func (thisRef *Daemon) connect(ctx context.Context) {
+	parts := make([]client.Part, 0, len(chatapi.EventKinds))
+	for _, kind := range chatapi.EventKinds {
+		parts = append(parts, client.OnEvent(string(kind), thisRef.take))
+	}
+	delay := time.Second // before connecting again after a failure, doubling while they follow
+	for ctx.Err() == nil {
+		from, err := thisRef.cache.cursor(ctx)
+		if err != nil {
+			thisRef.setConnection(clientapi.Connecting, err)
+			return
+		}
+		thisRef.broken.Store(false)
+		thisRef.took.Store(false)
 		connection, err := client.Connect(ctx, client.Options{
 			Address: thisRef.options.Server, Name: "comms-chat-teamd", Version: thisRef.options.Version,
 			Token: thisRef.options.Token, TLS: thisRef.options.TLS, Reconnect: true, Log: thisRef.log,
-			Connected: thisRef.connected,
-		})
+			Connected: thisRef.connected, From: from, Reload: thisRef.reload,
+		}, parts...)
 		if err != nil {
 			if ctx.Err() == nil {
 				thisRef.setConnection(clientapi.Connecting, err)
@@ -115,7 +141,42 @@ func (thisRef *Daemon) Start() {
 		thisRef.lock.Lock()
 		thisRef.client = connection
 		thisRef.lock.Unlock()
-	})
+		select {
+		case <-thisRef.failed:
+			connection.Close()
+		case <-ctx.Done():
+		}
+		if thisRef.took.Load() {
+			delay = time.Second
+		}
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+		}
+		delay = min(2*delay, time.Minute)
+	}
+}
+
+// take applies a server event to the cache; the first it cannot apply
+// stops the connection (connect makes another), the events after it
+// dropped until then.
+func (thisRef *Daemon) take(ctx context.Context, event chatapi.Event) {
+	if thisRef.broken.Load() {
+		return
+	}
+	cursor, _ := protocol.KeptOf(ctx)
+	event.ID = int64(cursor.ID)
+	err := thisRef.cache.applyEvent(ctx, cursor, event)
+	if err == nil {
+		thisRef.took.Store(true)
+		return
+	}
+	thisRef.broken.Store(true)
+	thisRef.logf("%v: connecting again, to follow on from the last event kept", err)
+	select {
+	case thisRef.failed <- struct{}{}:
+	default:
+	}
 }
 
 // Close stops the daemon and closes the cache.
@@ -148,75 +209,55 @@ func (thisRef *Daemon) logf(format string, args ...any) {
 	}
 }
 
-// connected runs for each connection to the server, until it ends: it
-// catches up (from the last event the cache holds, or from a new
-// snapshot) and follows the events.
+// connected runs for each connection to the server, until it ends: the
+// daemon is online while it lasts (syncing while it reads the org again).
 func (thisRef *Daemon) connected(ctx context.Context, connection *client.Connection) {
-	server := chatapi.NewServer(connection)
-	thisRef.setConnection(clientapi.Syncing, nil)
-	err := thisRef.follow(ctx, server)
+	thisRef.lock.Lock()
+	thisRef.server = chatapi.NewServer(connection)
+	reloading := thisRef.reloading
+	thisRef.lock.Unlock()
+	if !reloading {
+		thisRef.setConnection(clientapi.Online, nil)
+	}
+	thisRef.wakeSender()
+	<-ctx.Done()
 	thisRef.lock.Lock()
 	thisRef.server = nil
 	thisRef.lock.Unlock()
-	if ctx.Err() != nil && err == nil {
-		err = errors.New("the connection to the server ended")
-	}
-	thisRef.setConnection(clientapi.Connecting, err)
+	thisRef.setConnection(clientapi.Connecting, errors.New("the connection to the server ended"))
 }
 
-func (thisRef *Daemon) follow(ctx context.Context, server chatapi.Server) error {
-	after, known, err := thisRef.cache.lastEventID(ctx)
-	if err != nil {
-		return err
-	}
-	if !known {
-		if after, err = thisRef.resync(ctx, server); err != nil {
-			return err
-		}
-	}
-	stream, err := server.Events(ctx, after)
-	if errors.Is(err, chatapi.ErrResync) {
-		if after, err = thisRef.resync(ctx, server); err != nil {
-			return err
-		}
-		stream, err = server.Events(ctx, after)
-	}
-	if err != nil {
-		return err
-	}
+// reload reads the org again from a snapshot, when the cache holds none or
+// the events after it are kept no longer, and returns its place in the
+// server's events.
+func (thisRef *Daemon) reload(ctx context.Context, connection *client.Connection) (protocol.Cursor, error) {
 	thisRef.lock.Lock()
-	thisRef.server = server
+	thisRef.reloading = true
 	thisRef.lock.Unlock()
-	thisRef.setConnection(clientapi.Online, nil)
-	thisRef.wakeSender()
-	for event, err := range stream {
-		if err != nil {
-			if errors.Is(err, chatapi.ErrResync) {
-				// Fell behind while following: start over from a snapshot,
-				// on the next connection.
-				thisRef.cache.update(ctx, func(c *wtx) error {
-					_, err := c.ExecContext(c, `DELETE FROM meta WHERE key = 'lastEventId'`)
-					return err
-				})
-			}
-			return err
+	thisRef.setConnection(clientapi.Syncing, nil)
+	defer func() {
+		thisRef.lock.Lock()
+		thisRef.reloading = false
+		online := thisRef.server != nil
+		thisRef.lock.Unlock()
+		if online {
+			thisRef.setConnection(clientapi.Online, nil)
 		}
-		if err := thisRef.cache.applyEvent(ctx, event); err != nil {
-			return err
-		}
+	}()
+	// The log's identity, which does not change while it is used: the
+	// snapshot is of it.
+	var newest protocol.Cursor
+	if err := connection.Invoke(ctx, protocol.KeptAPI+".Newest", nil, &newest); err != nil {
+		return protocol.Cursor{}, err
 	}
-	return ctx.Err()
-}
-
-func (thisRef *Daemon) resync(ctx context.Context, server chatapi.Server) (int64, error) {
-	snapshot, err := server.Snapshot(ctx)
+	snapshot, err := chatapi.NewServer(connection).Snapshot(ctx)
 	if err != nil {
-		return 0, err
+		return protocol.Cursor{}, err
 	}
-	if err := thisRef.cache.applySnapshot(ctx, snapshot); err != nil {
-		return 0, err
+	if err := thisRef.cache.applySnapshot(ctx, snapshot, newest.Log); err != nil {
+		return protocol.Cursor{}, err
 	}
-	return snapshot.LastEventID, nil
+	return protocol.Cursor{Log: newest.Log, ID: uint64(snapshot.LastEventID)}, nil
 }
 
 func (thisRef *Daemon) setConnection(state clientapi.ConnectionState, cause error) {

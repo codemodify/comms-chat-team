@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"iter"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,7 +13,6 @@ import (
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
-	"goframework.io/events"
 )
 
 // serve starts a server for a new org over a Unix socket, and returns its
@@ -20,9 +20,8 @@ import (
 func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core) {
 	t.Helper()
 	ctx := context.Background()
-	bus := events.New()
-	t.Cleanup(func() { bus.Close(context.Background()) })
-	c, err := core.Open(":memory:", core.Options{Appended: Appended(bus)})
+	wake := &Wake{}
+	c, err := core.Open(":memory:", core.Options{Appended: wake.Appended})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,8 +33,9 @@ func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core)
 		t.Fatal(err)
 	}
 	address = "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "server.sock"))
-	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: Admit(c)},
-		protocol.Implement[chatapi.Server](New(c, bus), chatapi.Version))
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: Admit(c), Kept: Kept(c)},
+		protocol.Implement[chatapi.Server](New(c), chatapi.Version))
+	wake.Follow(clients)
 	if err := clients.Start(ctx, protocol.Info{Name: "comms-chat-team-server", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -43,28 +43,43 @@ func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core)
 	return address, ownerToken, memberToken, c
 }
 
-func connect(t *testing.T, address, token string) (chatapi.Server, error) {
+// connect connects a client taking the server's events into received,
+// following on from a snapshot.
+func connect(t *testing.T, address, token string, received chan<- chatapi.Event) (chatapi.Server, *client.Connection, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "test", Version: "test", Token: token})
+	var parts []client.Part
+	for _, kind := range chatapi.EventKinds {
+		parts = append(parts, client.OnEvent(string(kind), func(ctx context.Context, event chatapi.Event) {
+			cursor, _ := protocol.KeptOf(ctx)
+			event.ID = int64(cursor.ID)
+			received <- event
+		}))
+	}
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "test", Version: "test", Token: token,
+		Reload: func(ctx context.Context, connection *client.Connection) (protocol.Cursor, error) {
+			snapshot, err := chatapi.NewServer(connection).Snapshot(ctx)
+			return protocol.Cursor{ID: uint64(snapshot.LastEventID)}, err
+		}}, parts...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	t.Cleanup(func() { connection.Close() })
-	return chatapi.NewServer(connection), nil
+	return chatapi.NewServer(connection), connection, nil
 }
 
 func TestOverTheProtocol(t *testing.T) {
 	address, ownerToken, memberToken, c := serve(t)
-	if _, err := connect(t, address, "a wrong token"); err == nil {
+	if _, _, err := connect(t, address, "a wrong token", nil); err == nil {
 		t.Fatal("a wrong token was admitted")
 	}
-	owner, err := connect(t, address, ownerToken)
+	owner, _, err := connect(t, address, ownerToken, make(chan chatapi.Event, 64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	member, err := connect(t, address, memberToken)
+	received := make(chan chatapi.Event, 64)
+	member, connection, err := connect(t, address, memberToken, received)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,19 +93,6 @@ func TestOverTheProtocol(t *testing.T) {
 	if snapshot.Me.Handle != "bob" || snapshot.Org.Name != "Acme" {
 		t.Fatalf("the snapshot: %+v", snapshot)
 	}
-	stream, err := member.Events(ctx, snapshot.LastEventID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	received := make(chan chatapi.Event, 16)
-	go func() {
-		for event, err := range stream {
-			if err != nil {
-				return
-			}
-			received <- event
-		}
-	}()
 
 	channel, err := owner.CreateChannel(ctx, chatapi.NewChannel{Name: "general"})
 	if err != nil {
@@ -104,11 +106,18 @@ func TestOverTheProtocol(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The member is told what it may see: the channel made public, its own
+	// joining, the message; each once, in order.
 	var kinds []chatapi.EventKind
+	var last int64
 	for len(kinds) < 3 {
 		select {
 		case event := <-received:
 			kinds = append(kinds, event.Kind)
+			if event.ID <= last {
+				t.Fatalf("event %d after %d", event.ID, last)
+			}
+			last = event.ID
 			if event.Kind == chatapi.MessagePosted && (event.Message.ID != sent.ID || event.Message.Text != "hello **team**") {
 				t.Fatalf("the message told: %+v", event.Message)
 			}
@@ -127,7 +136,8 @@ func TestOverTheProtocol(t *testing.T) {
 	if _, err := c.PruneEvents(ctx, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := member.Events(ctx, 1); !errors.Is(err, chatapi.ErrResync) {
+	var items iter.Seq2[protocol.KeptEvent, error]
+	if err := connection.Invoke(ctx, protocol.KeptAPI+".Follow", protocol.Cursor{ID: 1}, &items); !errors.Is(err, protocol.ErrNotKept) {
 		t.Fatalf("events after pruning: %v", err)
 	}
 }

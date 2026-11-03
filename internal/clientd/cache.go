@@ -11,6 +11,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"goframework.io/app-spec/protocol"
 	datasql "goframework.io/data-sql"
 	_ "modernc.org/sqlite"
 )
@@ -233,17 +234,32 @@ func one[T any](c context.Context, q querier, query string, args ...any) (T, boo
 	return value, true, json.Unmarshal(data, &value)
 }
 
-// lastEventID returns the server event the cache is current at, and
-// whether the cache holds the org at all.
-func (thisRef *cache) lastEventID(c context.Context) (int64, bool, error) {
-	var id int64
+// cursor returns the place in the server's kept events the cache is
+// current at; zero when the cache does not hold the org. A cache made
+// before the log's identity was kept has its event's ID alone: the
+// server's log, whichever it is.
+func (thisRef *cache) cursor(c context.Context) (protocol.Cursor, error) {
+	var id uint64
 	known, err := getMeta(c, thisRef.db, "lastEventId", &id)
-	return id, known, err
+	if err != nil || !known {
+		return protocol.Cursor{}, err
+	}
+	cursor := protocol.Cursor{ID: id}
+	_, err = getMeta(c, thisRef.db, "lastEventLog", &cursor.Log)
+	return cursor, err
+}
+
+// setCursor records the place the cache is current at.
+func (thisRef *wtx) setCursor(cursor protocol.Cursor) error {
+	if err := thisRef.setMeta("lastEventId", cursor.ID); err != nil {
+		return err
+	}
+	return thisRef.setMeta("lastEventLog", cursor.Log)
 }
 
 // applySnapshot replaces what the cache holds of the org with a snapshot.
 // The messages and topics kept go: what changed while away is unknown.
-func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Snapshot) error {
+func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Snapshot, log string) error {
 	return thisRef.update(parent, func(c *wtx) error {
 		for _, table := range []string{"users", "groups_", "channels", "reads", "topics", "messages", "mentions"} {
 			if _, err := c.ExecContext(c, `DELETE FROM `+table); err != nil {
@@ -275,17 +291,21 @@ func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Sna
 				return err
 			}
 		}
-		for key, value := range map[string]any{"org": snapshot.Org, "me": snapshot.Me, "lastEventId": snapshot.LastEventID} {
+		for key, value := range map[string]any{"org": snapshot.Org, "me": snapshot.Me} {
 			if err := c.setMeta(key, value); err != nil {
 				return err
 			}
+		}
+		if err := c.setCursor(protocol.Cursor{Log: log, ID: uint64(snapshot.LastEventID)}); err != nil {
+			return err
 		}
 		return c.tell(clientapi.Update{Kind: clientapi.Resynced})
 	})
 }
 
-// applyEvent applies a server event and tells it to the UIs.
-func (thisRef *cache) applyEvent(parent context.Context, event chatapi.Event) error {
+// applyEvent applies a server event, the kept event at cursor, and tells
+// it to the UIs.
+func (thisRef *cache) applyEvent(parent context.Context, cursor protocol.Cursor, event chatapi.Event) error {
 	return thisRef.update(parent, func(c *wtx) error {
 		var me chatapi.User
 		if _, err := getMeta(c, c, "me", &me); err != nil {
@@ -294,7 +314,7 @@ func (thisRef *cache) applyEvent(parent context.Context, event chatapi.Event) er
 		if err := c.apply(me, event); err != nil {
 			return fmt.Errorf("clientd: applying event %d (%s): %w", event.ID, event.Kind, err)
 		}
-		if err := c.setMeta("lastEventId", event.ID); err != nil {
+		if err := c.setCursor(cursor); err != nil {
 			return err
 		}
 		if event.Message != nil {

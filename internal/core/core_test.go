@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/app-spec/protocol"
 )
 
 // org is a test org: an owner, a member and a guest, each on a device.
@@ -312,13 +313,13 @@ func TestEvents(t *testing.T) {
 		t.Fatalf("the guest is told %v", kinds(guestEvents))
 	}
 
-	if _, err := o.core.Events(ctx, o.member, 1_000_000, 100); !errors.Is(err, chatapi.ErrResync) {
+	if _, err := o.core.Events(ctx, o.member, 1_000_000, 100); !errors.Is(err, protocol.ErrNotKept) {
 		t.Fatalf("events after one newer than any: %v", err)
 	}
 
 	*o.clock = o.clock.Add(time.Hour)
 	must[int64](t)(o.core.PruneEvents(ctx, o.clock.Add(-time.Minute)))
-	if _, err := o.core.Events(ctx, o.member, start, 100); !errors.Is(err, chatapi.ErrResync) {
+	if _, err := o.core.Events(ctx, o.member, start, 100); !errors.Is(err, protocol.ErrNotKept) {
 		t.Fatalf("after pruning: %v", err)
 	}
 	snapshot := must[chatapi.Snapshot](t)(o.core.Snapshot(ctx, o.member))

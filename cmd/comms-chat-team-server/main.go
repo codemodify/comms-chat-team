@@ -40,7 +40,6 @@ import (
 	"goframework.io/cliflags"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
-	"goframework.io/events"
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
@@ -470,7 +469,7 @@ func withCore(invocation *cliflags.Invocation, do func(context.Context, *core.Co
 
 // daemon is the server while it runs.
 type daemon struct {
-	bus     *events.Bus
+	wake    server.Wake
 	core    *core.Core
 	clients *app.Clients
 	plugins *app.Plugins
@@ -494,7 +493,7 @@ func serve(invocation *cliflags.Invocation) error {
 	} else if err != nil {
 		return err
 	}
-	d := &daemon{lock: lock, bus: events.New()}
+	d := &daemon{lock: lock}
 	// The connectors: plugins named, and bridge-* programs found beside this
 	// one and in the data folder's connectors folder, as they come.
 	folders := []app.PluginFolder{{Path: filepath.Join(places.Data, "connectors"), Pattern: "bridge-*", Poll: app.Duration(30 * time.Second)}}
@@ -527,7 +526,7 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	if thisRef.blobs, err = disk.Open(settings.Files); err != nil {
 		return err
 	}
-	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus), Blobs: thisRef.blobs, MaxFile: settings.MaxFileMiB << 20, Outbound: func() {
+	if thisRef.core, err = open(settings, core.Options{Appended: thisRef.wake.Appended, Blobs: thisRef.blobs, MaxFile: settings.MaxFileMiB << 20, Outbound: func() {
 		if thisRef.bridges != nil {
 			thisRef.bridges.Wake()
 		}
@@ -547,10 +546,12 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		TLS:     settings.TLS,
 		Origins: settings.Origins,
 		Admit:   server.Admit(thisRef.core),
+		Kept:    server.Kept(thisRef.core),
 		Disconnected: func(client *app.Client, err error) {
 			a.Log.Debugf("client %d (%s, %s) left: %v", client.ID(), client.Name(), client.Identity(), err)
 		},
-	}, app.Implement[chatapi.Server](server.New(thisRef.core, thisRef.bus), chatapi.Version))
+	}, app.Implement[chatapi.Server](server.New(thisRef.core), chatapi.Version))
+	thisRef.wake.Follow(thisRef.clients)
 	if err := thisRef.clients.Start(ctx, app.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
 		thisRef.core.Close()
 		return err
@@ -600,7 +601,6 @@ func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
 		thisRef.mcp.Shutdown(ctx)
 	}
 	thisRef.clients.Stop(ctx)
-	thisRef.bus.Close(ctx)
 	err := thisRef.core.Close()
 	thisRef.blobs.Close()
 	thisRef.lock.Unlock()

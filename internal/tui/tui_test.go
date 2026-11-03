@@ -16,7 +16,6 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/server"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
-	"goframework.io/events"
 	"goframework.io/terminal-ui/uitest"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -32,14 +31,13 @@ type stack struct {
 func newStack(t *testing.T) *stack {
 	t.Helper()
 	ctx := context.Background()
-	bus := events.New()
-	t.Cleanup(func() { bus.Close(context.Background()) })
+	wake := &server.Wake{}
 	blobs, err := disk.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { blobs.Close() })
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus), Blobs: blobs})
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: wake.Appended, Blobs: blobs})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,8 +58,9 @@ func newStack(t *testing.T) *stack {
 	}
 
 	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))
-	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c)},
-		protocol.Implement[chatapi.Server](server.New(c, bus), chatapi.Version))
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c), Kept: server.Kept(c)},
+		protocol.Implement[chatapi.Server](server.New(c), chatapi.Version))
+	wake.Follow(clients)
 	if err := clients.Start(ctx, protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}

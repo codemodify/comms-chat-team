@@ -8,7 +8,7 @@ as they turn up; numbers are never reused, so a number always means the
 same gap.
 
 comms-chat-team builds against the local goframework.io workspace at
-`~/go/src/goframework.io`, last checked at **c578da4** (2026-11-03).
+`~/go/src/goframework.io`, last checked at **144b817** (2026-11-03).
 
 Entries #1–#4 were found while designing ([docs/design.md](docs/design.md)), before any
 code: each is something the design needs and a framework could hold for
@@ -47,7 +47,7 @@ a size or age bound), with the client stubs (Go and TypeScript) sending
 their last id on reconnect and hearing "too old, reload" when it has
 expired.
 
-Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988); comms-chat-team has not moved onto it yet.
+Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988). The server and the client daemon are on it: the server's events table is its `KeptLog` (internal/core/kept.go: `Read` filtered by the reader's channels, the pruned ones `ErrNotKept`, the log's identity kept in the database), clienthost serves it (`Kept.Log`, `Clients.Appended` after each commit), and the client daemon follows it (`OnEvent` per kind, `From` its cache's cursor, `Reload` a snapshot); chatapi's `Events` and `ErrResync`, and the server's own stream and bus, are gone. The client daemon's updates to its UIs are next. See #17 for what the daemon works around.
 
 ### 4. No authentication building blocks
 
@@ -240,6 +240,35 @@ Would fix it: `Transcript.OnLink func(url string)`, run on a click on a
 span with a Link (the entry not selected then), and a pointer cursor over
 one; the same on terminal-ui-widgets' Transcript for terminals that
 report the mouse but take no hyperlinks.
+
+### 17. A kept event's handler cannot refuse it; a client cannot tell it caught up
+
+A Go client following kept events (app-plugin's client, `OnEvent` with
+`Options.From` and `Reload`) moves its cursor past an event whatever its
+handler did: `OnEvent`'s handler returns nothing, and the Follower sets
+the cursor after `deliverKept`. comms-chat-team's client daemon writes
+each event into its cache, its cursor with it, in one transaction; when
+the write fails (a full disk, a locked file) the event must be had again,
+not skipped. The daemon works around it (internal/clientd/daemon.go
+`take`, `connect`): the first event it cannot write marks the connection
+broken, every event after it on that connection is dropped, and the
+connection is closed and made again (`client.Connect` with `From` the
+cache's cursor), with a backoff: a second client made for what the first
+could do itself. TestEventTakenAgain renames the cache's table under it.
+
+And nothing tells a client it has caught up: `Connected` runs at the
+handshake, beside `Reload`, so the daemon says it is online before
+reading the org again, then syncing, then online (TestResyncAfterPruning
+waits for the resync rather than for "online"). Before, its own stream
+said so when it opened. Found against 144b817.
+
+Would fix it: a handler for kept events that returns an error
+(`client.OnKept[T](event, func(ctx, T) error)`, or `OnEvent`'s error
+taken for kept ones), on which the Follower keeps its cursor and follows
+again from it after its wait, as after a failed stream; and an
+`Options.Following func(ctx, protocol.Cursor)` run once the stream after
+a connection (or a reload) is caught up with the log's newest; the same
+in app-client-typescript.
 
 ## Fixed
 
