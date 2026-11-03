@@ -81,6 +81,9 @@ type Server interface {
 	// React adds an emoji to a message, or takes the caller's away; a
 	// member of its channel. Each person reacts with an emoji once.
 	React(ctx context.Context, reaction Reaction) (Message, error)
+	// Approve sends an agent's message awaiting approval to the platform;
+	// any person in its channel but a guest may.
+	Approve(ctx context.Context, messageID string) (Message, error)
 	// Upload keeps a file for a channel the caller is a member of, to
 	// attach to a message (Outgoing.Files); at most the server's limit
 	// (50 MiB by default).
@@ -229,6 +232,9 @@ type Message struct {
 	// (came from it, or went to it); ExternalURL its address there.
 	Public      bool   `json:"public,omitempty"`
 	ExternalURL string `json:"externalUrl,omitempty"`
+	// AwaitingApproval: an agent's message meant for the platform, kept
+	// internal until a person approves it (Server.Approve).
+	AwaitingApproval bool `json:"awaitingApproval,omitempty"`
 	// Files are the files attached, in order.
 	Files []File `json:"files,omitempty"`
 }

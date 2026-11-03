@@ -202,6 +202,10 @@ func (thisRef *Server) History(ctx context.Context, query chatapi.HistoryQuery) 
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.HistoryPage, error) { return thisRef.core.History(ctx, a, query) })
 }
 
+func (thisRef *Server) Approve(ctx context.Context, messageID string) (chatapi.Message, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.Message, error) { return thisRef.core.Approve(ctx, a, messageID) })
+}
+
 func (thisRef *Server) React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error) {
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.Message, error) { return thisRef.core.React(ctx, a, reaction) })
 }

@@ -110,3 +110,44 @@ func TestBridges(t *testing.T) {
 		t.Fatalf("the delete: %+v", page.Messages[1])
 	}
 }
+
+func TestAgentsAwaitApproval(t *testing.T) {
+	o := newOrg(t)
+	ctx := context.Background()
+	social := must[chatapi.Channel](t)(o.core.CreateChannel(ctx, o.owner, chatapi.NewChannel{Name: "fake-social"}))
+	account := must[BridgeAccount](t)(o.core.AddBridge(ctx, o.owner, NewBridge{ChannelID: social.ID, Connector: "bridge-fake"}))
+	_, token, err := o.core.AddUser(ctx, NewUser{Handle: "helper", Name: "Helper", Role: chatapi.RoleBot}, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := must[Actor](t)(o.core.Authenticate(ctx, token))
+	must[struct{}](t)(struct{}{}, o.core.AddMembers(ctx, o.owner, chatapi.Members{ChannelID: social.ID, UserIDs: []string{agent.UserID, o.member.UserID}}))
+	public := true
+	draft := must[chatapi.Message](t)(o.core.Send(ctx, agent, chatapi.Outgoing{ChannelID: social.ID, TopicTitle: "Launch", Text: "We shipped!", Public: &public, ClientMsgID: "a1"}))
+	if draft.Public || !draft.AwaitingApproval {
+		t.Fatalf("the agent's public message: %+v", draft)
+	}
+	if _, found, _ := o.core.NextOutbound(ctx, account.ID); found {
+		t.Fatal("an agent's message went out unapproved")
+	}
+	if _, err := o.core.Approve(ctx, agent, draft.ID); !errors.Is(err, chatapi.ErrForbidden) {
+		t.Fatalf("an agent approving: %v", err)
+	}
+	if _, err := o.core.Approve(ctx, o.guest, draft.ID); !errors.Is(err, chatapi.ErrNotFound) {
+		t.Fatalf("a guest outside the channel approving: %v", err)
+	}
+	approved := must[chatapi.Message](t)(o.core.Approve(ctx, o.member, draft.ID))
+	if !approved.Public || approved.AwaitingApproval {
+		t.Fatalf("approved: %+v", approved)
+	}
+	if out, found, _ := o.core.NextOutbound(ctx, account.ID); !found || out.Text != "We shipped!" {
+		t.Fatalf("the approved message is not queued: %+v %v", out, found)
+	}
+	if _, err := o.core.Approve(ctx, o.member, draft.ID); !errors.Is(err, chatapi.ErrInvalid) {
+		t.Fatalf("approving twice: %v", err)
+	}
+	page := must[chatapi.HistoryPage](t)(o.core.History(ctx, o.owner, chatapi.HistoryQuery{ChannelID: social.ID}))
+	if last := page.Messages[len(page.Messages)-1]; !last.Public || last.AwaitingApproval {
+		t.Fatalf("in the history: %+v", last)
+	}
+}

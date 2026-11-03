@@ -526,6 +526,10 @@ func (thisRef *Daemon) OpenDirect(ctx context.Context, userIDs []string) (chatap
 	return call(thisRef, func(s chatapi.Server) (chatapi.Channel, error) { return s.OpenDirect(ctx, userIDs) })
 }
 
+func (thisRef *Daemon) Approve(ctx context.Context, messageID string) (chatapi.Message, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.Message, error) { return s.Approve(ctx, messageID) })
+}
+
 func (thisRef *Daemon) React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error) {
 	return call(thisRef, func(s chatapi.Server) (chatapi.Message, error) { return s.React(ctx, reaction) })
 }

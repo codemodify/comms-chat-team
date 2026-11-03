@@ -138,6 +138,12 @@ func (thisRef clientStub) React(ctx context.Context, in chatapi.Reaction) (chata
 	return out, err
 }
 
+func (thisRef clientStub) Approve(ctx context.Context, in string) (chatapi.Message, error) {
+	var out chatapi.Message
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Approve", in, &out)
+	return out, err
+}
+
 func (thisRef clientStub) Search(ctx context.Context, in chatapi.SearchQuery) (chatapi.SearchResults, error) {
 	var out chatapi.SearchResults
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Search", in, &out)

@@ -8,6 +8,9 @@
 //	comms-chat-team-server token --handle bob --device desktop
 //	comms-chat-team-server serve
 //
+// Agents (a user with the bot role) reach the org over MCP at
+// http://127.0.0.1:7483/mcp, their device token as the bearer token.
+//
 // init, user add and token print the new device's token, once: give it to
 // that user's client daemon. Settings: comms-chat-team-server.json in the
 // user's config folder for "comms-chat-team-server" (or --config), and
@@ -18,6 +21,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +31,7 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/bridges"
 	"github.com/codemodify/comms-chat-team/internal/core"
+	"github.com/codemodify/comms-chat-team/internal/mcp"
 	"github.com/codemodify/comms-chat-team/internal/server"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
@@ -35,6 +41,7 @@ import (
 	source "goframework.io/config-source-file"
 	"goframework.io/events"
 	logconfig "goframework.io/logging-config"
+	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
 	vfszip "goframework.io/vfs-source-archive-zip"
 	disk "goframework.io/vfs-source-disk"
@@ -68,6 +75,10 @@ type Config struct {
 	// name. Besides these, every bridge-* program beside this one and in
 	// the data folder's connectors folder is one, named as its file.
 	Connectors []Connector `json:"connectors,omitempty"`
+	// MCP is the address agents reach the org at over the Model Context
+	// Protocol, http://ADDRESS/mcp, each with its bot's device token;
+	// 127.0.0.1:7483 by default, "off" for none.
+	MCP string `json:"mcp,omitempty"`
 }
 
 // Connector is a connector's program. (app.Plugin itself cannot be read by
@@ -174,6 +185,9 @@ func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
 	}
 	if settings.Files == "" {
 		settings.Files = filepath.Join(places.Data, "files")
+	}
+	if settings.MCP == "" {
+		settings.MCP = "127.0.0.1:7483"
 	}
 	return settings, places, nil
 }
@@ -330,6 +344,7 @@ type daemon struct {
 	bridges *bridges.Host
 	blobs   *disk.FS
 	lock    *disk.Lock
+	mcp     *httpserver.Server
 }
 
 func serve(invocation *cliflags.Invocation) error {
@@ -414,6 +429,19 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	for _, address := range thisRef.clients.Addresses() {
 		a.Log.Infof("serving clients at %s", address)
 	}
+	if settings.MCP != "off" {
+		listener, err := net.Listen("tcp", settings.MCP)
+		if err != nil {
+			thisRef.clients.Stop(ctx)
+			thisRef.core.Close()
+			return fmt.Errorf("serving agents (MCP) at %s: %w", settings.MCP, err)
+		}
+		mux := httpserver.NewMux(httpserver.Recover(nil))
+		mux.Handle("/mcp", mcp.Handler(thisRef.core, Version))
+		thisRef.mcp = &httpserver.Server{HTTP: &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}}
+		go thisRef.mcp.Serve(listener)
+		a.Log.Infof("serving agents (MCP) at http://%s/mcp", listener.Addr())
+	}
 	return nil
 }
 
@@ -439,6 +467,9 @@ func (thisRef *daemon) run(ctx context.Context, a *app.Context[Config]) error {
 }
 
 func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
+	if thisRef.mcp != nil {
+		thisRef.mcp.Shutdown(ctx)
+	}
 	thisRef.clients.Stop(ctx)
 	thisRef.bus.Close(ctx)
 	err := thisRef.core.Close()

@@ -7,8 +7,8 @@ other chat networks.
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
 mentions and notifications, reactions, edits and deletes, files, an
-importer of Slack exports, and the bridges' core with a fake connector;
-agents (MCP) and the real platforms' connectors come next. The design is
+importer of Slack exports, the bridges' core with a fake connector, and
+agents over MCP; the real platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -46,6 +46,7 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
   account); the stub is generated (`go generate ./bridgeapi`)
 - `internal/bridges/`: runs the bridges in the server; `fake/` is the
   fake platform's connector
+- `internal/mcp/`: the agents' MCP endpoint
 - `cmd/comms-chat-team-server/`: the server daemon and its admin commands
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
@@ -152,6 +153,22 @@ that is a folder: what happens there is a line appended to its
 `inbox.jsonl`, what it publishes appears in its `outbox.jsonl`. The real
 platforms come next, one at a time ([docs/bridges.md](docs/bridges.md),
 section 10).
+
+# agents
+An AI agent is a member with the bot role, reaching the org over MCP
+(Streamable HTTP, answered as JSON) at `http://127.0.0.1:7483/mcp` (the
+setting `mcp`; `off` for none), its device token as the bearer token. It
+sees and does what its member may: the tools `list_channels`,
+`read_messages`, `search_messages`, `my_mentions`, `send_message` and
+`react`. An agent's public message in a bridged channel does not go to
+the platform: it waits, internal and marked awaiting approval, until a
+person in the channel approves it (`a` on it in the terminal, Conversation
+› Approve in the desktop, its button in the web).
+
+```sh
+bin/comms-chat-team-server user add --handle helper --name "Helper" --role bot   # prints its token
+claude mcp add --transport http chat http://127.0.0.1:7483/mcp --header "Authorization: Bearer cct_…"
+```
 
 # files
 Files are attached to messages: the terminal's Alt+U (a path) and `s` on a

@@ -239,6 +239,23 @@ Would fix it: `InProcess` tagged `config:"-"` as well (and
 `PluginFolder.Plugin`'s, if it holds one), or config-spec taking
 `json:"-"` as leaving a field out, as encoding/json does.
 
+### 12. No MCP server
+
+AI agents speak the Model Context Protocol: JSON-RPC 2.0 over Streamable
+HTTP (or stdio), with `initialize`, `tools/list` and `tools/call`.
+app-spec already frames JSON-RPC 2.0 calls, describes an interface's
+methods and their types, and admits clients by token, yet nothing in
+goframework.io offers an interface as MCP tools. comms-chat-team writes
+the protocol by hand (internal/mcp: the handshake, the tool list with
+hand-written JSON schemas, the bearer token, the errors), over
+networking-http-server. Found against 6855516.
+
+Would fix it: an `app-mcp` module serving an interface's methods (or
+chosen ones, with descriptions) as MCP tools, their input schemas made
+from the argument types, over Streamable HTTP and stdio, admitting by
+the same `Admit` as clienthost; a plugin could then be offered to agents
+as it is to clients.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

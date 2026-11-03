@@ -257,5 +257,7 @@ Each milestone builds, passes its tests and runs before the next starts.
 6. Search, files, notifications, permissions in depth, agents/MCP,
    bridges' core with a fake connector, importers. *Done 2026-11-03:*
    search, direct messages, mentions and notifications, reactions, edits
-   and deletes in the UIs, the bridges' core with the fake connector.
-   Next: files, agents/MCP, the real connectors, importers.
+   and deletes in the UIs, the bridges' core with the fake connector,
+   files, the Slack importer, agents over MCP with their public replies
+   approved by people. Next: read receipts, the real connectors, the
+   other importers.

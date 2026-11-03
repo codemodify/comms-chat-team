@@ -115,6 +115,12 @@ func (thisRef serverStub) React(ctx context.Context, in Reaction) (Message, erro
 	return out, err
 }
 
+func (thisRef serverStub) Approve(ctx context.Context, in string) (Message, error) {
+	var out Message
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Approve", in, &out)
+	return out, err
+}
+
 func (thisRef serverStub) Upload(ctx context.Context, in NewFile, stream io.Reader) (File, error) {
 	var out File
 	err := thisRef.caller.Invoke(ctx, serverAPI+".Upload", protocol.Arguments{in, stream}, &out)

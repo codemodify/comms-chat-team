@@ -449,7 +449,8 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null,
 				message.public ? (message.externalUrl
 					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
-					: h("span", { class: "public-badge" }, "⇄ public")) : null),
+					: h("span", { class: "public-badge" }, "⇄ public")) : null,
+				message.awaitingApproval ? h("button", { class: "public-badge awaiting", title: "Send the agent's message to the platform", onclick: () => void approve(message) }, "⧗ awaiting approval · Approve") : null),
 			text ? h("div", { class: "text" }, text) : null,
 			(message.files ?? []).length ? h("div", { class: "files" }, ...(message.files ?? []).map(fileView)) : null,
 			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
@@ -471,6 +472,12 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 async function react(message: Message, emoji: string): Promise<void> {
 	const mine = (message.reactions ?? []).some((r) => r.emoji === emoji && (r.users ?? []).includes(model.state?.me.id ?? ""));
 	try { await client.React({ messageId: message.id, emoji, remove: mine }); } catch (error) { toast("No reaction: " + reason(error)); }
+}
+
+// approve sends an agent's message awaiting approval to the platform.
+async function approve(message: Message): Promise<void> {
+	if (!confirm(`Send the agent's message to the platform, public?\n\n${message.text.slice(0, 200)}`)) return;
+	try { await client.Approve(message.id); } catch (error) { toast("Not approved: " + reason(error)); }
 }
 
 async function reactWith(message: Message): Promise<void> {

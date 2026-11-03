@@ -786,6 +786,9 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 	if message.Public {
 		it.tag = "⇄ public"
 	}
+	if message.AwaitingApproval {
+		it.tag = "⧗ awaiting approval (a)"
+	}
 	return it
 }
 
@@ -841,6 +844,21 @@ func (thisRef *TUI) act(action, id string) {
 					widgets.Notify(thisRef.app, "Saved "+path, widgets.Success)
 				})
 			}
+		})
+	case "approve":
+		if !target.AwaitingApproval {
+			widgets.Notify(thisRef.app, "The message awaits no approval.", widgets.Info)
+			return
+		}
+		widgets.Confirm(thisRef.app, "Send it to the platform?", excerptOf(target.Text), []string{"Cancel", "Approve"}, func(choice int) {
+			if choice != 1 {
+				return
+			}
+			thisRef.app.Go(func(ctx context.Context) {
+				if _, err := thisRef.client.Approve(ctx, id); err != nil {
+					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not approved: "+message(err), widgets.Failure) })
+				}
+			})
 		})
 	case "thumbsup":
 		react("👍")

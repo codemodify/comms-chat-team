@@ -131,6 +131,7 @@ export interface Message {
 	reactions?: Reactions[] | null;
 	public?: boolean;
 	externalUrl?: string;
+	awaitingApproval?: boolean;
 	files?: File[] | null;
 }
 
@@ -295,6 +296,7 @@ export const ClientVersion = "0.1.0";
 
 export interface Client {
 	AddMembers(input: Members, options?: CallOptions): Promise<void>;
+	Approve(input: string, options?: CallOptions): Promise<Message>;
 	CreateChannel(input: NewChannel, options?: CallOptions): Promise<Channel>;
 	CreateGroup(input: NewGroup, options?: CallOptions): Promise<Group>;
 	Delete(input: string, options?: CallOptions): Promise<void>;
@@ -326,6 +328,7 @@ export function newClient(caller: Caller): Client {
 	caller.use(ClientAPI, ClientVersion);
 	return {
 		AddMembers: (input: Members, options?: CallOptions) => caller.call(ClientAPI + ".AddMembers", { value: input }, "none", options) as Promise<void>,
+		Approve: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Approve", { value: input }, "value", options) as Promise<Message>,
 		CreateChannel: (input: NewChannel, options?: CallOptions) => caller.call(ClientAPI + ".CreateChannel", { value: input }, "value", options) as Promise<Channel>,
 		CreateGroup: (input: NewGroup, options?: CallOptions) => caller.call(ClientAPI + ".CreateGroup", { value: input }, "value", options) as Promise<Group>,
 		Delete: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Delete", { value: input }, "none", options) as Promise<void>,
@@ -356,6 +359,7 @@ export function newClient(caller: Caller): Client {
 // ClientImplementation is Client as a client implements it, to offer it.
 export interface ClientImplementation {
 	AddMembers(input: Members, context: HandlerContext): Promise<void> | void;
+	Approve(input: string, context: HandlerContext): Promise<Message> | Message;
 	CreateChannel(input: NewChannel, context: HandlerContext): Promise<Channel> | Channel;
 	CreateGroup(input: NewGroup, context: HandlerContext): Promise<Group> | Group;
 	Delete(input: string, context: HandlerContext): Promise<void> | void;
@@ -389,6 +393,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 		version: ClientVersion,
 		functions: {
 			AddMembers: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.AddMembers(input as Members, context) },
+			Approve: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Approve(input as string, context) },
 			CreateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateChannel(input as NewChannel, context) },
 			CreateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateGroup(input as NewGroup, context) },
 			Delete: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Delete(input as string, context) },

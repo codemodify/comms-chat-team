@@ -76,6 +76,8 @@ type Client interface {
 	UpdateTopic(ctx context.Context, update chatapi.TopicUpdate) (chatapi.Topic, error)
 	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
 	React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error)
+	// Approve sends an agent's message awaiting approval to the platform.
+	Approve(ctx context.Context, messageID string) (chatapi.Message, error)
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
 	// Upload and Download go to the server; ErrOffline while it is away.
 	Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error)

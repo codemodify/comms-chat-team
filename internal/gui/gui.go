@@ -188,6 +188,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("Res&olve topic", "", thisRef.toggleResolved),
 			&widgets.MenuItem{Separator: true},
 			item("Send &publicly (bridged channels)", "Ctrl+P", thisRef.togglePublic),
+			item("Appro&ve an agent's message…", "Ctrl+Shift+A", func() { thisRef.act("approve", thisRef.transcript.selectedID()) }),
 			item("Attach a &file…", "Ctrl+U", thisRef.attachFile),
 			item("&Save the message's files", "Ctrl+Shift+S", func() { thisRef.act("save", thisRef.transcript.selectedID()) }),
 			&widgets.MenuItem{Separator: true},
@@ -598,6 +599,9 @@ func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 	e.mention = slices.Contains(m.Mentions, thisRef.state.Me.ID)
 	if m.Public {
 		e.meta += " · ⇄ public"
+	}
+	if m.AwaitingApproval {
+		e.meta += " · ⧗ awaiting approval"
 	}
 	return e
 }
@@ -1210,6 +1214,22 @@ func (thisRef *GUI) act(action, id string) {
 				})
 			}
 		}()
+	case "approve":
+		if !target.AwaitingApproval {
+			thisRef.toast("The message awaits no approval.")
+			return
+		}
+		label := widgets.NewLabel("“" + excerptOf(target.Text) + "” goes to the platform, public.")
+		label.Wrap = true
+		approve := func() {
+			thisRef.close()
+			go func() {
+				if _, err := thisRef.client.Approve(thisRef.ctx, id); err != nil {
+					thisRef.post(func() { thisRef.toast("Not approved: " + reason(err)) })
+				}
+			}()
+		}
+		thisRef.dialog("Approve the agent's message?", label, nil, widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Approve", approve))
 	case "thumbsup":
 		react("👍")
 	case "react":

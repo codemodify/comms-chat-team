@@ -74,13 +74,14 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 		if err := t.attachFiles(ctx, actor, &message, out.Files); err != nil {
 			return err
 		}
-		// In a bridged channel, a public message goes to the platform.
+		// In a bridged channel, a public message goes to the platform; an
+		// agent's waits for a person to approve it.
 		if channel.Bridge != "" && (out.Public == nil && channel.BridgePublic || out.Public != nil && *out.Public) {
-			message.Public = true
-			if _, err := t.ExecContext(ctx, `UPDATE messages SET public = 1 WHERE id = ?`, message.ID); err != nil {
+			author, err := userByID(ctx, t, actor.UserID)
+			if err != nil {
 				return err
 			}
-			if err := t.queueOutbound(ctx, channel, message); err != nil {
+			if err := t.goPublic(ctx, channel, &message, author.Role == chatapi.RoleBot); err != nil {
 				return err
 			}
 		}
@@ -94,6 +95,62 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 			}
 		}
 		return t.emit(ctx, audience{channelID: channel.ID}, chatapi.Event{Kind: chatapi.MessagePosted, Message: &message})
+	})
+	return message, err
+}
+
+// goPublic sends a message to its channel's platform or, held, keeps it
+// awaiting a person's approval.
+func (thisRef *tx) goPublic(ctx context.Context, channel chatapi.Channel, message *chatapi.Message, held bool) error {
+	message.Public, message.AwaitingApproval = !held, held
+	if _, err := thisRef.ExecContext(ctx, `UPDATE messages SET public = ?, awaiting_approval = ? WHERE id = ?`,
+		message.Public, message.AwaitingApproval, message.ID); err != nil {
+		return err
+	}
+	if held {
+		return nil
+	}
+	return thisRef.queueOutbound(ctx, channel, *message)
+}
+
+// Approve sends an agent's message awaiting approval to its channel's
+// platform: any member of the channel but a guest or an agent may.
+func (thisRef *Core) Approve(ctx context.Context, actor Actor, messageID string) (chatapi.Message, error) {
+	var message chatapi.Message
+	err := thisRef.update(ctx, func(t *tx) error {
+		var err error
+		if message, err = messageByID(ctx, t, messageID); err != nil {
+			return err
+		}
+		if err := mustSee(ctx, t, actor, message.ChannelID); err != nil {
+			return err
+		}
+		if !message.AwaitingApproval || message.Deleted {
+			return invalid("the message awaits no approval")
+		}
+		approver, err := userByID(ctx, t, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if member, err := isMember(ctx, t, message.ChannelID, actor.UserID); err != nil {
+			return err
+		} else if !member || approver.Role == chatapi.RoleGuest || approver.Role == chatapi.RoleBot {
+			return forbidden("a person in the channel, not a guest, approves an agent's message")
+		}
+		channel, err := channelByID(ctx, t, message.ChannelID)
+		if err != nil {
+			return err
+		}
+		if err := t.goPublic(ctx, channel, &message, false); err != nil {
+			return err
+		}
+		if err := withReactions(ctx, t, []*chatapi.Message{&message}); err != nil {
+			return err
+		}
+		if err := withFiles(ctx, t, []*chatapi.Message{&message}); err != nil {
+			return err
+		}
+		return t.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageEdited, Message: &message})
 	})
 	return message, err
 }
@@ -530,7 +587,7 @@ func mustSee(ctx context.Context, q querier, actor Actor, channelID string) erro
 	return nil
 }
 
-const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted, mentions, public, external_url`
+const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted, mentions, public, external_url, awaiting_approval`
 
 func scanMessage(row interface{ Scan(...any) error }) (chatapi.Message, error) {
 	var message chatapi.Message
@@ -538,7 +595,7 @@ func scanMessage(row interface{ Scan(...any) error }) (chatapi.Message, error) {
 	var edited sql.NullInt64
 	var mentions string
 	err := row.Scan(&message.ID, &message.ChannelID, &message.TopicID, &message.Seq, &message.AuthorID, &message.ClientMsgID,
-		&message.Text, &created, &edited, &message.Deleted, &mentions, &message.Public, &message.ExternalURL)
+		&message.Text, &created, &edited, &message.Deleted, &mentions, &message.Public, &message.ExternalURL, &message.AwaitingApproval)
 	message.Created = fromMillis(created)
 	message.Edited = fromNullMillis(edited)
 	if mentions != "" {
