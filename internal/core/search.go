@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 )
 
 // Marks around the words found in a snippet.
@@ -120,7 +121,7 @@ func (thisRef *Core) Search(ctx context.Context, actor Actor, query chatapi.Sear
 	}
 	limit = min(limit, 200)
 	var results chatapi.SearchResults
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		user, err := userByID(ctx, t, actor.UserID)
 		if err != nil {
 			return err

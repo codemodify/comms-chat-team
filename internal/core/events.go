@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 )
 
 // audience is who is told an event.
@@ -55,7 +56,7 @@ func lastEventID(ctx context.Context, q querier) (int64, error) {
 // events kept.
 func (thisRef *Core) Events(ctx context.Context, actor Actor, after int64, limit int) ([]chatapi.Event, error) {
 	var events []chatapi.Event
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		var prunedThrough int64
 		if err := t.QueryRowContext(ctx, `SELECT pruned_through FROM event_log WHERE id = 1`).Scan(&prunedThrough); err != nil {
 			return err

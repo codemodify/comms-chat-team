@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 	"goframework.io/vfs"
 )
 
@@ -377,7 +378,7 @@ func (thisRef *zulipImport) files(ctx context.Context, export vfs.FS, root strin
 			continue
 		}
 		imported := false
-		if err := thisRef.core.view(ctx, func(t *sql.Tx) error {
+		if err := thisRef.core.view(ctx, func(t *datasql.Tx) error {
 			err := t.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE device_id = 'import:zulip' AND client_msg_id = ?`, "zulip:"+strconv.FormatInt(m.ID, 10)).Scan(new(int))
 			imported = err == nil
 			if errors.Is(err, sql.ErrNoRows) {

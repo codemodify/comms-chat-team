@@ -49,26 +49,6 @@ expired.
 
 Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988); comms-chat-team has not moved onto it yet.
 
-### 2. No database module for an application's own data
-
-No module opens, migrates or queries a database. etl.md plans `etl-sql`
-(PostgreSQL, MySQL/MariaDB, SQLite) as a pipeline's source and sink, not as
-an application's store.
-
-comms-chat-team keeps its org (messages, channels, members, read state) in
-SQLite now and PostgreSQL later (design D3), and would take
-`modernc.org/sqlite` and write migrations, transactions-with-retry for
-`SQLITE_BUSY`, and a dialect seam itself.
-
-Would fix it: a data module (say `data-sql`) over `database/sql`: opening
-SQLite (pure Go, no cgo) and PostgreSQL by URL with good defaults (WAL,
-busy timeout, foreign keys on), versioned migrations embedded in the
-binary, transactions with retry, and the dialect differences an
-application meets (placeholders, upsert, `RETURNING`). etl-sql could sit
-on it.
-
-Fixed upstream (data-sql 9f604dc); comms-chat-team has not moved onto it yet.
-
 ### 3. No full-text search
 
 Nothing indexes or searches text. comms-chat-team searches messages with
@@ -290,6 +270,7 @@ report the mouse but take no hyperlinks.
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 2 | No database module for an application's own data | data-sql 9f604dc | internal/core opens its SQLite through `datasql.Open` (WAL, busy timeout, foreign keys, one writer), writes in `db.Update` (retried when another process holds the lock; the event streams woken in `AfterCommit`), reads in `db.View`, and migrates through `db.Migrate`, a database made before taking its `user_version` as its `Baseline`; its own write lock and migration loop gone |
 | 5 | A command's title could not be changed with its keys | terminal-ui 9d45b27, terminal-ui-widgets d38b575 | `app.Retitle("textarea.submit", "Send")` beside its `app.Bind(…, "enter")` in internal/tui/tui.go: the key hints and the palette say "Enter Send" (checked in TestTUI) |
 | 7 | Clients' WebSocket could not share the application's HTTP server | app-spec 873304e, app-plugin d2096f3, app-client-typescript cf4f72a | the client daemon mounts the web clients' `Clients.Handler()` at /clients on the page's own server (internal/webui): one origin, one port; config.json and port 7481 gone, the page's CSP `connect-src 'self'` |
 | 11 | config could not read app-spec's plugin settings | app-spec 6a89d45, config-spec b371177, config-all 71de8aa | the server's `Config.Connectors` is `[]app.Plugin` (command, or dial and token, idleTimeout as text), its own Connector type gone |

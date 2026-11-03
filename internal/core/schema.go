@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"fmt"
+
+	datasql "goframework.io/data-sql"
 )
 
 // migrations are the schema's versions, in order; migrate applies those a
@@ -285,33 +287,19 @@ ALTER TABLE users ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
 }
 
 // migrate applies the migrations the database lacks, each in its own
-// transaction, recording the version in user_version.
+// transaction, as data-sql records them. A database made before it did
+// kept its version in user_version: that is its baseline.
 func (thisRef *Core) migrate(ctx context.Context) error {
-	thisRef.write.Lock()
-	defer thisRef.write.Unlock()
-	var version int
-	if err := thisRef.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return fmt.Errorf("core: reading the schema's version: %w", err)
+	var list []datasql.Migration
+	for i, statements := range migrations {
+		list = append(list, datasql.Migration{Version: int64(i + 1), Name: fmt.Sprintf("schema %d", i+1), SQL: statements})
 	}
-	if version > len(migrations) {
-		return fmt.Errorf("core: the database's schema is version %d, newer than this program's %d", version, len(migrations))
-	}
-	for next := version; next < len(migrations); next++ {
-		t, err := thisRef.db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		if _, err := t.ExecContext(ctx, migrations[next]); err != nil {
-			t.Rollback()
-			return fmt.Errorf("core: migrating the schema to version %d: %w", next+1, err)
-		}
-		if _, err := t.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", next+1)); err != nil {
-			t.Rollback()
-			return err
-		}
-		if err := t.Commit(); err != nil {
-			return err
-		}
+	_, err := thisRef.db.Migrate(ctx, list, datasql.Baseline(func(ctx context.Context, t *datasql.Tx) (int64, error) {
+		var version int64
+		return version, t.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
+	}))
+	if err != nil {
+		return fmt.Errorf("core: migrating the schema: %w", err)
 	}
 	return nil
 }

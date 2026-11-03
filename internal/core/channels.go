@@ -2,17 +2,17 @@ package core
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 )
 
 // Snapshot returns what the actor sees of the org now, current at the
 // event it names.
 func (thisRef *Core) Snapshot(ctx context.Context, actor Actor) (chatapi.Snapshot, error) {
 	var snapshot chatapi.Snapshot
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		var err error
 		if snapshot.Org, err = orgOf(ctx, t); err != nil {
 			return err

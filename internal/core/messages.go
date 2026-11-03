@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 )
 
 // MaxText bounds a message's text, in characters.
@@ -346,7 +347,7 @@ func (thisRef *Core) History(ctx context.Context, actor Actor, query chatapi.His
 	}
 	limit = min(limit, 500)
 	var page chatapi.HistoryPage
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		if err := mustSee(ctx, t, actor, query.ChannelID); err != nil {
 			return err
 		}
@@ -405,7 +406,7 @@ func (thisRef *Core) History(ctx context.Context, actor Actor, query chatapi.His
 // first.
 func (thisRef *Core) EditHistory(ctx context.Context, actor Actor, messageID string) ([]chatapi.Revision, error) {
 	var revisions []chatapi.Revision
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		message, err := messageByID(ctx, t, messageID)
 		if err != nil {
 			return err
@@ -440,7 +441,7 @@ func (thisRef *Core) Topics(ctx context.Context, actor Actor, query chatapi.Topi
 	}
 	limit = min(limit, 1000)
 	var topics []chatapi.Topic
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		if err := mustSee(ctx, t, actor, query.ChannelID); err != nil {
 			return err
 		}

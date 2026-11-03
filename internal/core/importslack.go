@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 	"goframework.io/vfs"
 )
 
@@ -208,7 +208,7 @@ func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export
 	sort.SliceStable(messages, func(i, j int) bool { return slackTime(messages[i].TS).Before(slackTime(messages[j].TS)) })
 
 	handles := map[string]string{}
-	err = thisRef.view(ctx, func(t *sql.Tx) error {
+	err = thisRef.view(ctx, func(t *datasql.Tx) error {
 		for slackID, id := range userIDs {
 			user, err := userByID(ctx, t, id)
 			if err != nil {

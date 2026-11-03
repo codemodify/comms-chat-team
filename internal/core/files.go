@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 	"goframework.io/vfs"
 	randomx "goframework.io/xtend-random"
 )
@@ -33,7 +34,7 @@ func (thisRef *Core) Upload(ctx context.Context, actor Actor, file chatapi.NewFi
 	if name == "" || name == "." || name == "/" || utf8.RuneCountInString(name) > 255 {
 		return chatapi.File{}, invalid("a file needs a name of up to 255 characters")
 	}
-	if err := thisRef.view(ctx, func(t *sql.Tx) error {
+	if err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		if member, err := isMember(ctx, t, file.ChannelID, actor.UserID); err != nil {
 			return err
 		} else if !member {
@@ -168,7 +169,7 @@ func (thisRef *Core) Download(ctx context.Context, actor Actor, fileID string) (
 		return chatapi.File{}, nil, notFound(sql.ErrNoRows, "file")
 	}
 	var file chatapi.File
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		var created int64
 		if err := t.QueryRowContext(ctx, `SELECT id, name, content_type, size, sha256, uploader_id, created FROM files WHERE id = ?`, fileID).
 			Scan(&file.ID, &file.Name, &file.ContentType, &file.Size, &file.SHA256, &file.UploaderID, &created); err != nil {

@@ -2,9 +2,9 @@ package core
 
 import (
 	"context"
-	"database/sql"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	datasql "goframework.io/data-sql"
 )
 
 // Read receipts are the read pointers the server keeps anyway, shown to
@@ -16,7 +16,7 @@ import (
 // topics.
 func (thisRef *Core) Receipts(ctx context.Context, actor Actor, channelID string) ([]chatapi.Receipt, error) {
 	var receipts []chatapi.Receipt
-	err := thisRef.view(ctx, func(t *sql.Tx) error {
+	err := thisRef.view(ctx, func(t *datasql.Tx) error {
 		if err := mustSee(ctx, t, actor, channelID); err != nil {
 			return err
 		}
