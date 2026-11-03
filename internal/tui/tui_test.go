@@ -196,11 +196,11 @@ func TestTUI(t *testing.T) {
 	driver.Press("ctrl+u")
 	driver.Type("hi team, edited")
 	driver.Press("enter")
-	driver.Wait(shows(driver, "hi team, edited (edited)"))
+	driver.Wait(shows(driver, "(edited) hi team, edited"))
 	view.pane.Focus()
 	for _, m := range view.messages {
 		if m.Text == "hi team, edited" {
-			view.pane.selected = m.ID
+			view.pane.SetSelected(m.ID)
 		}
 	}
 	driver.Press("delete")
@@ -268,7 +268,7 @@ func TestTUI(t *testing.T) {
 	view.pane.Focus()
 	for _, m := range view.messages {
 		if len(m.Files) == 1 {
-			view.pane.selected = m.ID
+			view.pane.SetSelected(m.ID)
 		}
 	}
 	driver.Press("s")

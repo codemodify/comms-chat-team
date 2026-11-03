@@ -272,12 +272,13 @@ Messages are Markdown as GitHub reads it: `**bold**`, `_italic_`,
 `` `code` ``, fenced code blocks, quotes, lists, tables, links. The client
 daemon renders it for the UIs with goframework.io's codecs-text-markdown,
 safe (HTML typed in a message is shown as text, unsafe links are
-emptied) for the web, which shows it as HTML. The terminal and the
-desktop lay the same Markdown out themselves (internal/mdlines): bold,
-italic, struck and code text in their styles, links underlined with
-their address after them (a terminal that knows hyperlinks opens them),
-quotes behind a bar, lists behind their bullets, a line break typed
-kept.
+emptied) for the web, which shows it as HTML. The terminal shows it
+through goframework.io's Transcript (laid out by codecs-text-markdown),
+the desktop through its own layout (internal/mdlines): bold, italic,
+struck and code text in their styles, links underlined (a terminal that
+knows hyperlinks opens them, the desktop opens them on a click), quotes
+behind a bar, lists behind their bullets. In all three a line break typed
+is kept, as chat keeps it (internal/chatmd).
 
 # read receipts
 Under a conversation's newest message, who else read it: "✓ seen by @bob"

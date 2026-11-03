@@ -92,9 +92,8 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.header = widgets.NewLabel("")
 	thisRef.header.SetTruncate(widgets.TruncateEnd)
 	thisRef.pane = newMessagePane()
-	thisRef.pane.SetHeight(ui.Fill(1))
-	thisRef.pane.atTop = func() { thisRef.loadOlder() }
-	thisRef.pane.activate = func(id string) { thisRef.openThread(id) }
+	thisRef.pane.OnTop(func() { thisRef.loadOlder() })
+	thisRef.pane.OnActivate(func(id string) { thisRef.openThread(id) })
 	thisRef.pane.act = func(action, id string) { thisRef.act(action, id) }
 
 	thisRef.topicList = widgets.NewList(0, thisRef.paintTopic)
@@ -637,9 +636,9 @@ func (thisRef *TUI) showMessages() {
 	channel := thisRef.current()
 	if channel == nil {
 		thisRef.header.SetText("")
-		thisRef.pane.empty = "No channel yet: Ctrl+N makes one."
+		thisRef.pane.SetEmpty("No channel yet: Ctrl+N makes one.")
 		if !thisRef.known {
-			thisRef.pane.empty = "Waiting for the server…"
+			thisRef.pane.SetEmpty("Waiting for the server…")
 		}
 		thisRef.pane.setItems(nil)
 		thisRef.composer.SetPlaceholder("")
@@ -691,11 +690,11 @@ func (thisRef *TUI) showMessages() {
 
 	switch {
 	case !channel.Member && channel.Private:
-		thisRef.pane.empty = "This channel is private."
+		thisRef.pane.SetEmpty("This channel is private.")
 	case !channel.Member:
-		thisRef.pane.empty = "You are not in #" + channel.Name + ": Ctrl+J joins it."
+		thisRef.pane.SetEmpty("You are not in #" + channel.Name + ": Ctrl+J joins it.")
 	default:
-		thisRef.pane.empty = "No messages yet."
+		thisRef.pane.SetEmpty("No messages yet.")
 	}
 	thisRef.pane.setItems(thisRef.items(channel))
 }
@@ -719,7 +718,7 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		}
 	}
 	if thisRef.more && whole {
-		items = append(items, item{text: "…", style: func(theme *ui.Theme) ui.Style { return theme.Muted }})
+		items = append(items, item{text: "…", tone: widgets.ToneMuted})
 	}
 	for _, message := range thisRef.messages {
 		tag := ""
@@ -768,7 +767,7 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 			continue
 		}
 		it := item{time: "     ", author: "@" + thisRef.state.Me.Handle, text: out.Message.Text, markdown: true,
-			style: func(theme *ui.Theme) ui.Style { return theme.Muted }, note: "… sending"}
+			tone: widgets.ToneMuted, note: "… sending"}
 		if out.State == clientapi.Failed {
 			it.note, it.noteBad = "✗ not sent: "+out.Error+" (Alt+R retries, Alt+X discards)", true
 		}
@@ -796,13 +795,13 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 		markdown: true}
 	if message.Deleted {
 		it.text, it.markdown = "(deleted)", false
-		it.style = func(theme *ui.Theme) ui.Style { return theme.Muted }
+		it.tone = widgets.ToneMuted
 	}
 	if message.Edited != nil && !message.Deleted {
-		it.suffix = " (edited)"
+		it.suffix = "(edited)"
 	}
 	if slices.Contains(message.Mentions, thisRef.state.Me.ID) {
-		it.style = func(theme *ui.Theme) ui.Style { return bold(theme.Warning) }
+		it.tone, it.bold = widgets.ToneWarning, true
 	}
 	if message.Public {
 		it.tag = "⇄ public"

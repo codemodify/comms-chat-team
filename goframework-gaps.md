@@ -142,7 +142,7 @@ root over its replies, selection by Up and Down), as comms-chat-lan's
 chatui did before it (chatui/transcript.go). Two applications, the same
 widget.
 
-Fixed upstream (terminal-ui-widgets 9fe29be, desktop-ui-widgets fd1dbab, desktop-ui 8ac514b, terminal-ui 48ea02a); comms-chat-team has not moved onto it yet.
+Fixed upstream (terminal-ui-widgets 9fe29be, desktop-ui-widgets fd1dbab, desktop-ui 8ac514b, terminal-ui 48ea02a). The TUI's message pane is terminal-ui-widgets' Transcript now (internal/tui/messages.go: an item an entry, its Markdown the entry's, its own wrapping gone). The GUI's transcript waits for #16 (a link clicked in it) and #13's desktop part (Markdown in its entries).
 
 ### 8. uitest has no stand-in for Application.Post
 
@@ -254,6 +254,37 @@ Found against 3d9d868.
 Would fix it: a codecs-text-feed reading the three into one model (and
 writing them, for an app that publishes one), and codecs-text-charsets'
 ISO-8859 and Windows-125x pages with a CharsetReader for encoding/xml.
+
+### 15. Markdown cannot read a paragraph's line endings as line breaks
+
+A chat's messages are typed a line at a time: "Deploy at 5⏎then the
+smoke tests" means two lines, as Slack, Discord and GitHub's comments
+show it (markdown-it's `breaks`, GitHub's "hard line breaks" in
+comments). CommonMark joins the lines of a paragraph, and
+codecs-text-markdown (its HTML, and its layout under terminal-ui-widgets'
+Transcript) has no option to keep them. comms-chat-team marks each line
+ending typed outside a code fence with two spaces before it
+(internal/chatmd, `Breaks`) before every UI reads a message. Found
+against c578da4.
+
+Would fix it: an extension (say `HardBreaks`) reading a SoftBreak as a
+HardBreak, which `Parse`, `HTML` and the layout take, and a Transcript
+entry's Markdown with it.
+
+### 16. desktop-ui-widgets' Transcript gives a link clicked to no one
+
+desktop-ui-widgets' Transcript draws a span with a `Link` as a link
+(underlined, the accent) but a click on it only selects its entry: there
+is no `OnLink` (as desktop-ui-richtext's `OnLink`), nor a way to ask
+which span is at a point. A chat's links are to follow. comms-chat-team's
+GUI keeps its own transcript (internal/gui/transcript.go, which opens a
+link clicked through platform.OpenURI) until it can. Found against
+c578da4.
+
+Would fix it: `Transcript.OnLink func(url string)`, run on a click on a
+span with a Link (the entry not selected then), and a pointer cursor over
+one; the same on terminal-ui-widgets' Transcript for terminals that
+report the mouse but take no hyperlinks.
 
 ## Fixed
 
