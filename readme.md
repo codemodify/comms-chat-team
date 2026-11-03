@@ -6,8 +6,9 @@ other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
-mentions and notifications, reactions, edits and deletes; files and the
-bridges come next. The design is
+mentions and notifications, reactions, edits and deletes, and the bridges'
+core with a fake connector; files and the real platforms' connectors come
+next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -41,11 +42,16 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
   embeds; the built files are kept, so `go build` needs no Node
 - `internal/webui/`: serves the page
 - `internal/gui/`: the desktop UI
+- `bridgeapi/`: the connectors' API, `Account` (a session per bridge
+  account); the stub is generated (`go generate ./bridgeapi`)
+- `internal/bridges/`: runs the bridges in the server; `fake/` is the
+  fake platform's connector
 - `cmd/comms-chat-team-server/`: the server daemon and its admin commands
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
 - `cmd/comms-chat-team-tui/`: the terminal UI
 - `cmd/comms-chat-team/`: the desktop UI
+- `cmd/bridge-fake/`: the fake platform's connector, as a program
 
 # building
 Go 1.27. Until goframework.io's modules are published, comms-chat-team
@@ -109,6 +115,32 @@ as a word's start, accents and case ignored, the newest first, the words
 found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
+
+# bridges
+A channel can be bridged to an account on another platform, through a
+connector: a goframework.io plugin the server starts. Each post there is a
+topic here, its comments the topic's messages; a direct conversation with
+the account is a topic too; the platform's people are contacts (they never
+sign in). A message in a bridged channel is an internal note or a public
+reply, as the channel does by default (`--public` when bridging: public
+unless a note), switched per channel with Ctrl+P in every UI and drawn
+differently while public; a public reply answers the post or the
+conversation, a public message in a new topic is a new post. The platform's
+edits and deletes come in too; its echo of our own sends is matched, not
+taken for new messages.
+
+```sh
+bin/comms-chat-team-server bridge add --channel social --connector bridge-fake --settings folder=/tmp/fake-platform
+bin/comms-chat-team-server bridge list
+```
+
+The connectors are `bridge-*` programs beside the server or in its data
+folder's `connectors` folder, found as they come, and those the settings
+name (`connectors`). The one so far, `bridge-fake`, bridges to a platform
+that is a folder: what happens there is a line appended to its
+`inbox.jsonl`, what it publishes appears in its `outbox.jsonl`. The real
+platforms come next, one at a time ([docs/bridges.md](docs/bridges.md),
+section 10).
 
 # reactions, edits, deletes
 Any member reacts to a message with an emoji, once per emoji (the same one

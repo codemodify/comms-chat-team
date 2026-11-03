@@ -240,3 +240,15 @@ func allUsers(ctx context.Context, q querier) ([]chatapi.User, error) {
 func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
+
+// Owner returns the org's owner as an actor, for the admin's commands run
+// on the server's machine.
+func (thisRef *Core) Owner(ctx context.Context) (Actor, error) {
+	var actor Actor
+	err := thisRef.db.QueryRowContext(ctx, `SELECT id FROM users WHERE role = 'owner' ORDER BY created LIMIT 1`).Scan(&actor.UserID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actor, ErrNoOrg
+	}
+	actor.DeviceID = "admin"
+	return actor, err
+}

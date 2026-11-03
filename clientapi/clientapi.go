@@ -148,6 +148,8 @@ type Outgoing struct {
 	TopicTitle string `json:"topicTitle,omitempty"`
 	ThreadOf   string `json:"threadOf,omitempty"`
 	Text       string `json:"text"`
+	// Public, in a bridged channel: see chatapi.Outgoing.
+	Public *bool `json:"public,omitempty"`
 }
 
 // OutboxItem is a message on its way to the server.

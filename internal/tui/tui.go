@@ -42,6 +42,7 @@ type TUI struct {
 	messages []chatapi.Message
 	more     bool // older messages than those shown
 	marked   map[string]int64
+	public   map[string]bool            // bridged channels' composer: public replies (else internal notes), switched with Ctrl+P
 	seen     map[string]chatapi.Message // messages read so far: a thread's root, shown above its replies
 
 	entries      []entry
@@ -74,7 +75,7 @@ type topicEntry struct {
 
 // New builds the UI over client, in app.
 func New(app *ui.App, client clientapi.Client) *TUI {
-	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
+	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
 
 	thisRef.sidebar = widgets.NewList(0, thisRef.paintEntry)
 	thisRef.sidebar.SetBorder(true, "Channels")
@@ -149,6 +150,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.newDirect", Title: "Direct message", Keys: []string{"ctrl+o"}, Run: thisRef.showNewDirect},
 		{Name: "chat.newTopic", Title: "New topic", Keys: []string{"ctrl+t"}, Run: thisRef.showNewTopic},
 		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
+		{Name: "chat.public", Title: "Public/internal", Keys: []string{"ctrl+p"}, Run: thisRef.togglePublic},
 		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
 		{Name: "outbox.retry", Title: "Retry", Keys: []string{"alt+r"}, Run: func() { thisRef.outbox(true) }},
 		{Name: "outbox.discard", Title: "Discard", Keys: []string{"alt+x"}, Run: func() { thisRef.outbox(false) }},
@@ -399,6 +401,9 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 		mark = "🔒"
 	}
 	label := mark + e.channel.Name
+	if e.channel.Bridge != "" {
+		label += " ⇄"
+	}
 	if e.channel.Direct {
 		label = "@" + thisRef.directName(e.channel)
 	}
@@ -656,6 +661,16 @@ func (thisRef *TUI) showMessages() {
 	case channel.Topics == chatapi.TopicsRequired:
 		placeholder = "Message #" + channel.Name + " (asks for a topic; Ctrl+T starts one)"
 	}
+	if channel.Bridge != "" {
+		platform := strings.TrimPrefix(channel.Bridge, "bridge-")
+		if thisRef.isPublic(channel) {
+			header += "  ⇄ " + platform + ": REPLIES ARE PUBLIC (Ctrl+P: internal notes)"
+			placeholder = "PUBLIC on " + platform + ": " + placeholder
+		} else {
+			header += "  ⇄ " + platform + ": internal notes (Ctrl+P: public replies)"
+			placeholder = "Internal note: " + placeholder
+		}
+	}
 	if channel.Purpose != "" {
 		header += "  —  " + channel.Purpose
 	}
@@ -709,7 +724,9 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 			continue
 		}
 		it := thisRef.messageItem(message)
-		it.tag = tag
+		if tag != "" {
+			it.tag = strings.TrimSpace(tag + " " + it.tag)
+		}
 		var notes []string
 		if reactions := reactionsText(message.Reactions); reactions != "" {
 			notes = append(notes, reactions)
@@ -759,6 +776,9 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 	}
 	if slices.Contains(message.Mentions, thisRef.state.Me.ID) {
 		it.style = func(theme *ui.Theme) ui.Style { return bold(theme.Warning) }
+	}
+	if message.Public {
+		it.tag = "⇄ public"
 	}
 	return it
 }
@@ -918,6 +938,10 @@ func (thisRef *TUI) send(message string) {
 		return
 	}
 	out := clientapi.Outgoing{ChannelID: channel.ID, Text: message}
+	if channel.Bridge != "" {
+		public := thisRef.isPublic(channel)
+		out.Public = &public
+	}
 	switch {
 	case thisRef.topic != "":
 		out.TopicID = thisRef.topic
@@ -1267,6 +1291,24 @@ func message(err error) string {
 		text = text[at+len("chatapi: "):]
 	}
 	return text
+}
+
+// isPublic reports whether the composer of a bridged channel sends to the
+// platform: the channel's default until switched (Ctrl+P), never by itself.
+func (thisRef *TUI) isPublic(channel *clientapi.Channel) bool {
+	if public, switched := thisRef.public[channel.ID]; switched {
+		return public
+	}
+	return channel.BridgePublic
+}
+
+func (thisRef *TUI) togglePublic() {
+	channel := thisRef.current()
+	if channel == nil || channel.Bridge == "" {
+		return
+	}
+	thisRef.public[channel.ID] = !thisRef.isPublic(channel)
+	thisRef.showMessages()
 }
 
 // directName is a direct conversation's name: its other people's handles.

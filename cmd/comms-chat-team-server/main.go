@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/internal/bridges"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/server"
 	app "goframework.io/app-as-service-w-plugins"
@@ -57,6 +59,17 @@ type Config struct {
 	// KeepEvents is how long events are kept for clients that were away;
 	// one that was away longer takes a new snapshot. 7 days by default.
 	KeepEvents time.Duration `json:"keepEvents,omitempty"`
+	// Connectors are the bridges' connectors: goframework.io plugins, by
+	// name. Besides these, every bridge-* program beside this one and in
+	// the data folder's connectors folder is one, named as its file.
+	Connectors []Connector `json:"connectors,omitempty"`
+}
+
+// Connector is a connector's program. (app.Plugin itself cannot be read by
+// goframework.io's config: goframework-gaps.md #11.)
+type Connector struct {
+	Name    string   `json:"name"`
+	Command []string `json:"command"`
 }
 
 type GlobalFlags struct {
@@ -77,6 +90,13 @@ type UserFlags struct {
 	Device string `flagName:"device" flagDefault:"first device" flagDescription:"Names the device the token is for"`
 }
 
+type BridgeFlags struct {
+	Channel   string `flagName:"channel" flagRequired:"true" flagDescription:"The channel to bridge, by name"`
+	Connector string `flagName:"connector" flagRequired:"true" flagDescription:"The connector: a plugin's name, such as bridge-fake"`
+	Settings  string `flagName:"settings" flagDescription:"The account's settings, key=value,key=value"`
+	Public    bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes (else internal unless sent as public)"`
+}
+
 type TokenFlags struct {
 	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
 	Device string `flagName:"device" flagRequired:"true" flagDescription:"Names the device the token is for"`
@@ -95,8 +115,16 @@ func commands() (*cliflags.Command, error) {
 	if err := user.AddCommand(&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token", Flags: &UserFlags{}, Handler: addUser}); err != nil {
 		return nil, err
 	}
+	bridge := &cliflags.Command{Name: "bridge", Description: "Manage the bridges to other platforms"}
+	if err := bridge.AddCommand(
+		&cliflags.Command{Name: "add", Description: "Bridge a channel to an account on a platform", Flags: &BridgeFlags{}, Handler: addBridge},
+		&cliflags.Command{Name: "list", Description: "List the bridges", Handler: listBridges},
+	); err != nil {
+		return nil, err
+	}
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Serve the org to client daemons", Handler: serve},
+		bridge,
 		&cliflags.Command{Name: "init", Description: "Set up the org and its owner, and print the owner's token", Flags: &InitFlags{}, Handler: initOrg},
 		user,
 		&cliflags.Command{Name: "token", Description: "Print a token for another device of a user", Flags: &TokenFlags{}, Handler: issueToken},
@@ -177,6 +205,49 @@ func issueToken(invocation *cliflags.Invocation) error {
 	})
 }
 
+func addBridge(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*BridgeFlags)
+	settings := map[string]string{}
+	for _, pair := range strings.Split(flags.Settings, ",") {
+		if key, value, found := strings.Cut(strings.TrimSpace(pair), "="); found {
+			settings[key] = value
+		}
+	}
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		owner, err := c.Owner(ctx)
+		if err != nil {
+			return err
+		}
+		channel, err := c.ChannelNamed(ctx, strings.TrimPrefix(flags.Channel, "#"))
+		if err != nil {
+			return err
+		}
+		account, err := c.AddBridge(ctx, owner, core.NewBridge{ChannelID: channel.ID, Connector: flags.Connector, Settings: settings, PublicDefault: flags.Public})
+		if err != nil {
+			return err
+		}
+		fmt.Printf("#%s bridged through %s (account %s); a running server starts it within seconds\n", channel.Name, account.Connector, account.ID)
+		return nil
+	})
+}
+
+func listBridges(invocation *cliflags.Invocation) error {
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		accounts, err := c.BridgeAccounts(ctx)
+		if err != nil {
+			return err
+		}
+		for _, account := range accounts {
+			state := "ok"
+			if account.LastError != "" {
+				state = account.LastError
+			}
+			fmt.Printf("%s  channel %s  %s  cursor %q  %s\n", account.ID, account.ChannelID, account.Connector, account.Cursor, state)
+		}
+		return nil
+	})
+}
+
 // withCore runs do on the database. A server running meanwhile sees the
 // change, but its streams hear of the events it appended at its next own
 // commit.
@@ -198,6 +269,8 @@ type daemon struct {
 	bus     *events.Bus
 	core    *core.Core
 	clients *app.Clients
+	plugins *app.Plugins
+	bridges *bridges.Host
 	lock    *disk.Lock
 }
 
@@ -216,6 +289,20 @@ func serve(invocation *cliflags.Invocation) error {
 		return err
 	}
 	d := &daemon{lock: lock, bus: events.New()}
+	// The connectors: plugins named, and bridge-* programs found beside this
+	// one and in the data folder's connectors folder, as they come.
+	folders := []app.PluginFolder{{Path: filepath.Join(places.Data, "connectors"), Pattern: "bridge-*", Poll: app.Duration(30 * time.Second)}}
+	if executable, err := os.Executable(); err == nil {
+		folders = append(folders, app.PluginFolder{Path: filepath.Dir(executable), Pattern: "bridge-*", Poll: app.Duration(30 * time.Second)})
+	}
+	if err := disk.MkdirAll(filepath.Join(places.Data, "connectors"), 0o700); err != nil {
+		return err
+	}
+	var connectors []app.Plugin
+	for _, connector := range settings.Connectors {
+		connectors = append(connectors, app.Plugin{Name: connector.Name, Command: connector.Command})
+	}
+	d.plugins = app.NewPlugins(app.PluginsConfig{Plugins: connectors, Folders: folders, Kinds: app.ExternalOnly})
 	app.Run(app.App[Config]{
 		Name:        Name,
 		Version:     Version,
@@ -225,16 +312,21 @@ func serve(invocation *cliflags.Invocation) error {
 		Start:       d.start,
 		Run:         d.run,
 		Stop:        d.stop,
-	}, nil)
+	}, d.plugins)
 	return nil
 }
 
 func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error {
 	settings := a.Config()
 	var err error
-	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus)}); err != nil {
+	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus), Outbound: func() {
+		if thisRef.bridges != nil {
+			thisRef.bridges.Wake()
+		}
+	}}); err != nil {
 		return err
 	}
+	thisRef.bridges = bridges.New(thisRef.core, bridges.PluginOpener{Named: func(name string) protocol.Opener { return thisRef.plugins.Named(name) }}, a.Log.Warningf)
 	if _, err := thisRef.core.Org(ctx); errors.Is(err, core.ErrNoOrg) {
 		thisRef.core.Close()
 		return fmt.Errorf("no org in %s yet: run %s init first", settings.Database, Name)
@@ -261,8 +353,10 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	return nil
 }
 
-// run prunes the events older than the settings keep, every hour.
+// run runs the bridges, and prunes the events older than the settings
+// keep, every hour.
 func (thisRef *daemon) run(ctx context.Context, a *app.Context[Config]) error {
+	go thisRef.bridges.Run(ctx)
 	keep := a.Config().KeepEvents
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()

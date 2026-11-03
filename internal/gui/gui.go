@@ -41,6 +41,7 @@ type GUI struct {
 	messages []chatapi.Message
 	more     bool
 	marked   map[string]int64
+	public   map[string]bool // bridged channels' composer: public replies, switched with Ctrl+P
 	seen     map[string]chatapi.Message
 	shown    bool // a conversation was read and shown
 	rows     []sideRow
@@ -83,7 +84,7 @@ type sideRow struct {
 func New(client clientapi.Client, post func(func())) *GUI {
 	ctx, stop := context.WithCancel(context.Background())
 	thisRef := &GUI{client: client, post: post, ctx: ctx, stop: stop, handles: map[string]chatapi.User{},
-		marked: map[string]int64{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
+		marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
 
 	thisRef.org = widgets.NewTitle("comms-chat-team")
 	thisRef.channelList = widgets.NewListView(0, func(i int) string { return thisRef.rowText(i) }, func(i int) { thisRef.openRow(i) })
@@ -183,6 +184,8 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("&Edit message…", "Ctrl+Shift+E", func() { thisRef.act("edit", thisRef.transcript.selectedID()) }),
 			item("De&lete message…", "Ctrl+Shift+D", func() { thisRef.act("delete", thisRef.transcript.selectedID()) }),
 			item("Res&olve topic", "", thisRef.toggleResolved),
+			&widgets.MenuItem{Separator: true},
+			item("Send &publicly (bridged channels)", "Ctrl+P", thisRef.togglePublic),
 			&widgets.MenuItem{Separator: true},
 			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
 			item("&Discard unsent", "Alt+X", func() { thisRef.outbox(false) }),
@@ -409,6 +412,9 @@ func (thisRef *GUI) rowText(i int) string {
 		indent = "   "
 	}
 	name := indent + mark + row.channel.Name
+	if row.channel.Bridge != "" {
+		name += "  ⇄"
+	}
 	if !row.channel.Member {
 		name += "  (not joined)"
 	}
@@ -466,8 +472,20 @@ func (thisRef *GUI) drawHeader() {
 	case c.Topics == chatapi.TopicsRequired:
 		placeholder = "Message #" + c.Name + " (asks for a topic)"
 	}
-	thisRef.title.SetText(title)
 	sub := c.Purpose
+	if c.Bridge != "" {
+		platform := strings.TrimPrefix(c.Bridge, "bridge-")
+		if thisRef.isPublic(c) {
+			title += "  ⇄ " + platform
+			sub = "Replies are PUBLIC on " + platform + " (Conversation › Send publicly, Ctrl+P: internal notes)."
+			placeholder = "PUBLIC on " + platform + ": " + placeholder
+		} else {
+			title += "  ⇄ " + platform
+			sub = "Internal notes: the team sees them, " + platform + " does not (Ctrl+P: public replies)."
+			placeholder = "Internal note: " + placeholder
+		}
+	}
+	thisRef.title.SetText(title)
 	if !c.Member && !c.Private {
 		sub = "You are not in this channel: Chat › Join channel (Ctrl+J)."
 	}
@@ -571,6 +589,9 @@ func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 		e.text += "  (edited)"
 	}
 	e.mention = slices.Contains(m.Mentions, thisRef.state.Me.ID)
+	if m.Public {
+		e.meta += " · ⇄ public"
+	}
 	return e
 }
 
@@ -806,6 +827,10 @@ func (thisRef *GUI) send() {
 		return
 	}
 	out := clientapi.Outgoing{ChannelID: c.ID, Text: text}
+	if c.Bridge != "" {
+		public := thisRef.isPublic(c)
+		out.Public = &public
+	}
 	switch {
 	case thisRef.topic != "":
 		out.TopicID = thisRef.topic
@@ -1204,6 +1229,25 @@ func excerptOf(text string) string {
 		return string(runes[:79]) + "…"
 	}
 	return text
+}
+
+// isPublic reports whether the composer of a bridged channel sends to the
+// platform: the channel's default until switched, never by itself.
+func (thisRef *GUI) isPublic(c *clientapi.Channel) bool {
+	if public, switched := thisRef.public[c.ID]; switched {
+		return public
+	}
+	return c.BridgePublic
+}
+
+func (thisRef *GUI) togglePublic() {
+	c := thisRef.current()
+	if c == nil || c.Bridge == "" {
+		thisRef.toast("Only a bridged channel sends to another platform.")
+		return
+	}
+	thisRef.public[c.ID] = !thisRef.isPublic(c)
+	thisRef.drawHeader()
 }
 
 // directName is a direct conversation's name: its other people's names.

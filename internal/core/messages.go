@@ -71,6 +71,16 @@ INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, clien
 		if err := t.recordMentions(ctx, &message); err != nil {
 			return err
 		}
+		// In a bridged channel, a public message goes to the platform.
+		if channel.Bridge != "" && (out.Public == nil && channel.BridgePublic || out.Public != nil && *out.Public) {
+			message.Public = true
+			if _, err := t.ExecContext(ctx, `UPDATE messages SET public = 1 WHERE id = ?`, message.ID); err != nil {
+				return err
+			}
+			if err := t.queueOutbound(ctx, channel, message); err != nil {
+				return err
+			}
+		}
 		// What one writes, one has read.
 		if err := t.moveRead(ctx, actor.UserID, channel.ID, "", message.Seq); err != nil {
 			return err
@@ -514,7 +524,7 @@ func mustSee(ctx context.Context, q querier, actor Actor, channelID string) erro
 	return nil
 }
 
-const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted, mentions`
+const messageColumns = `id, channel_id, COALESCE(topic_id, ''), seq, author_id, client_msg_id, text, created, edited, deleted, mentions, public, external_url`
 
 func scanMessage(row interface{ Scan(...any) error }) (chatapi.Message, error) {
 	var message chatapi.Message
@@ -522,7 +532,7 @@ func scanMessage(row interface{ Scan(...any) error }) (chatapi.Message, error) {
 	var edited sql.NullInt64
 	var mentions string
 	err := row.Scan(&message.ID, &message.ChannelID, &message.TopicID, &message.Seq, &message.AuthorID, &message.ClientMsgID,
-		&message.Text, &created, &edited, &message.Deleted, &mentions)
+		&message.Text, &created, &edited, &message.Deleted, &mentions, &message.Public, &message.ExternalURL)
 	message.Created = fromMillis(created)
 	message.Edited = fromNullMillis(edited)
 	if mentions != "" {

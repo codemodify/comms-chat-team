@@ -340,14 +340,15 @@ func membersOf(ctx context.Context, q querier, channelID string) ([]string, erro
 	return members, rows.Err()
 }
 
-const channelColumns = `id, COALESCE(group_id, ''), name, purpose, private, topics, archived, created_by, created, last_seq, direct`
+const channelColumns = `id, COALESCE(group_id, ''), name, purpose, private, topics, archived, created_by, created, last_seq, direct, bridge,
+	COALESCE((SELECT public_default FROM bridge_accounts b WHERE b.channel_id = channels.id), 0)`
 
 func scanChannel(row interface{ Scan(...any) error }) (chatapi.Channel, error) {
 	var channel chatapi.Channel
 	var topics string
 	var created int64
 	err := row.Scan(&channel.ID, &channel.GroupID, &channel.Name, &channel.Purpose, &channel.Private, &topics,
-		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq, &channel.Direct)
+		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq, &channel.Direct, &channel.Bridge, &channel.BridgePublic)
 	channel.Topics = chatapi.TopicMode(topics)
 	channel.Created = fromMillis(created)
 	return channel, err
@@ -455,4 +456,10 @@ func validTopicMode(mode chatapi.TopicMode) error {
 		return invalid("unknown topic mode %q", mode)
 	}
 	return nil
+}
+
+// ChannelNamed returns the channel of a name (not a direct conversation).
+func (thisRef *Core) ChannelNamed(ctx context.Context, name string) (chatapi.Channel, error) {
+	channel, err := scanChannel(thisRef.db.QueryRowContext(ctx, `SELECT `+channelColumns+` FROM channels WHERE name = ? AND direct = 0`, name))
+	return channel, notFound(err, "channel #"+name)
 }

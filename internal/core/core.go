@@ -33,6 +33,7 @@ type Core struct {
 	// appended is told the newest event's ID after a transaction that
 	// appended events commits.
 	appended func(lastEventID int64)
+	outbound func()
 
 	now func() time.Time
 }
@@ -44,6 +45,9 @@ type Options struct {
 	Appended func(lastEventID int64)
 	// Now is the clock; time.Now by default (tests set their own).
 	Now func() time.Time
+	// Outbound is called after a commit that queued a send to a bridged
+	// platform: the bridges' host sends it.
+	Outbound func()
 }
 
 // Open opens the database at path, creating it, and brings its schema up
@@ -69,7 +73,10 @@ func Open(path string, options Options) (*Core, error) {
 	if path == ":memory:" {
 		db.SetMaxOpenConns(1) // shared cache tables lock across connections
 	}
-	core := &Core{db: db, appended: options.Appended, now: options.Now}
+	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now}
+	if core.outbound == nil {
+		core.outbound = func() {}
+	}
 	if core.appended == nil {
 		core.appended = func(int64) {}
 	}
@@ -97,6 +104,7 @@ type tx struct {
 	*sql.Tx
 	now      time.Time
 	appended int64
+	outbound bool // a send to a bridged platform was queued
 }
 
 // update runs change in a write transaction, commits it, and tells
@@ -118,6 +126,9 @@ func (thisRef *Core) update(ctx context.Context, change func(t *tx) error) error
 	}
 	if t.appended > 0 {
 		thisRef.appended(t.appended)
+	}
+	if t.outbound {
+		thisRef.outbound()
 	}
 	return nil
 }

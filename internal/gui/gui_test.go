@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codemodify/comms-chat-team/bridgeapi"
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
@@ -301,4 +302,31 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the topic opened from the result", func() bool {
 		return strings.Contains(w.gui.title.Text, "# support") && strings.Contains(w.gui.title.Text, "Billing")
 	})
+
+	// A bridged channel: internal notes by default, Ctrl+P for public
+	// replies, which go to the platform's queue.
+	social, _ := s.core.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "social"})
+	account, err := s.core.AddBridge(ctx, s.ana, core.NewBridge{ChannelID: social.ID, Connector: "bridge-fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.core.ApplyInbound(ctx, account.ID, bridgeapi.Batch{Cursor: "2", Events: []bridgeapi.Inbound{
+		{Kind: bridgeapi.KindPost, ID: "p1", Author: bridgeapi.Author{ID: "self", Self: true}, Text: "v2 is out"},
+		{Kind: bridgeapi.KindComment, ID: "c1", Parent: "p1", Author: bridgeapi.Author{ID: "u1", Handle: "alice", Name: "Alice"}, Text: "Does it import from v1?"},
+	}})
+	w.waitFor("#social in the list", func() bool { return channelIn(w.gui.state, social.ID) != nil })
+	w.gui.openChannel(social.ID)
+	w.waitFor("the bridged channel", func() bool { return strings.Contains(w.gui.subtitle.Text, "Internal notes") && len(w.gui.topics) == 1 })
+	w.gui.openTopic(w.gui.topics[0].ID)
+	w.gui.togglePublic()
+	if !strings.Contains(w.gui.subtitle.Text, "PUBLIC") {
+		t.Fatalf("after Ctrl+P: %q", w.gui.subtitle.Text)
+	}
+	w.typeAndSend("Yes, it does.")
+	w.waitFor("the public reply queued", func() bool {
+		job, found, _ := s.core.NextOutbound(ctx, account.ID)
+		return found && job.Parent == "p1" && job.Text == "Yes, it does."
+	})
+	w.waitFor("the reply shown", w.shows("Yes, it does."))
+	w.shot("7-bridged.png")
 }

@@ -103,6 +103,9 @@ const (
 	RoleMember Role = "member"
 	RoleGuest  Role = "guest"
 	RoleBot    Role = "bot"
+	// RoleContact: a person on a bridged platform, who wrote to a bridged
+	// channel; never signs in.
+	RoleContact Role = "contact"
 )
 
 // Admin reports whether the role administers the org.
@@ -154,11 +157,16 @@ type Channel struct {
 	Private bool   `json:"private,omitempty"`
 	// Direct marks a direct conversation: private, of a fixed set of
 	// people (Members), named by them; UIs show the other people's names.
-	Direct    bool      `json:"direct,omitempty"`
-	Topics    TopicMode `json:"topics"`
-	Archived  bool      `json:"archived,omitempty"`
-	CreatedBy string    `json:"createdBy"`
-	Created   time.Time `json:"created"`
+	Direct bool `json:"direct,omitempty"`
+	// Bridge names the connector the channel is bridged through ("" for
+	// none); BridgePublic says its messages go to the platform unless sent
+	// as internal notes (else they stay internal unless sent as public).
+	Bridge       string    `json:"bridge,omitempty"`
+	BridgePublic bool      `json:"bridgePublic,omitempty"`
+	Topics       TopicMode `json:"topics"`
+	Archived     bool      `json:"archived,omitempty"`
+	CreatedBy    string    `json:"createdBy"`
+	Created      time.Time `json:"created"`
 	// LastSeq is the sequence number of the channel's newest message.
 	LastSeq int64 `json:"lastSeq"`
 	// Members are the members' user IDs; set in snapshots and channel
@@ -209,6 +217,10 @@ type Message struct {
 	Mentions []string `json:"mentions,omitempty"`
 	// Reactions are the emoji people reacted with, the first used first.
 	Reactions []Reactions `json:"reactions,omitempty"`
+	// Public: in a bridged channel, a message that is on the platform
+	// (came from it, or went to it); ExternalURL its address there.
+	Public      bool   `json:"public,omitempty"`
+	ExternalURL string `json:"externalUrl,omitempty"`
 }
 
 // Reactions is an emoji on a message and who reacted with it, the first
@@ -332,6 +344,10 @@ type Outgoing struct {
 	ThreadOf    string `json:"threadOf,omitempty"`
 	Text        string `json:"text"`
 	ClientMsgID string `json:"clientMsgId"`
+	// Public, in a bridged channel: true sends the message to the
+	// platform, false keeps it an internal note, nil does as the channel
+	// does by default (Channel.BridgePublic).
+	Public *bool `json:"public,omitempty"`
 }
 
 // MessageEdit is a message's new text.

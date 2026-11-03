@@ -224,6 +224,21 @@ Would fix it: the text area declining Up on its first line and Down on
 its last (its key going on to the commands, as a command's `Handle`
 returning false does), or an option for it.
 
+### 11. config cannot read app-spec's plugin settings
+
+`app.Plugin` (app-spec's `spec.Plugin`, which `app.PluginsConfig` holds)
+is made to be configured (its fields carry `json` tags), yet
+goframework.io's config refuses it: `Config.Connectors.InProcess.Parts:
+protocol.Part cannot hold settings; tag it config:"-" to leave it out`.
+`InProcess` is tagged `json:"-"`, which config-spec does not take as
+leaving the field out. comms-chat-team's server settings (its bridges'
+connectors) hold a type of their own and copy it into `app.Plugin`
+(cmd/comms-chat-team-server, `Connector`). Found against 44aadd3.
+
+Would fix it: `InProcess` tagged `config:"-"` as well (and
+`PluginFolder.Plugin`'s, if it holds one), or config-spec taking
+`json:"-"` as leaving a field out, as encoding/json does.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

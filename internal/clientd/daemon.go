@@ -280,7 +280,7 @@ func (thisRef *Daemon) sendNext(ctx context.Context) bool {
 	out := item.Message
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	message, err := server.Send(sendCtx, chatapi.Outgoing{ChannelID: out.ChannelID, TopicID: out.TopicID, TopicTitle: out.TopicTitle,
-		ThreadOf: out.ThreadOf, Text: out.Text, ClientMsgID: item.ClientMsgID})
+		ThreadOf: out.ThreadOf, Text: out.Text, ClientMsgID: item.ClientMsgID, Public: out.Public})
 	cancel()
 	switch {
 	case err == nil:

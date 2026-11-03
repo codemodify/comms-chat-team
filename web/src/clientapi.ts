@@ -9,6 +9,8 @@ export interface Channel {
 	purpose?: string;
 	private?: boolean;
 	direct?: boolean;
+	bridge?: string;
+	bridgePublic?: boolean;
 	topics: string;
 	archived?: boolean;
 	createdBy: string;
@@ -33,6 +35,8 @@ export interface ClientapiChannel {
 	purpose?: string;
 	private?: boolean;
 	direct?: boolean;
+	bridge?: string;
+	bridgePublic?: boolean;
 	topics: string;
 	archived?: boolean;
 	createdBy: string;
@@ -115,6 +119,8 @@ export interface Message {
 	clientMsgId?: string;
 	mentions?: string[] | null;
 	reactions?: Reactions[] | null;
+	public?: boolean;
+	externalUrl?: string;
 }
 
 export interface MessageEdit {
@@ -163,6 +169,7 @@ export interface Outgoing {
 	topicTitle?: string;
 	threadOf?: string;
 	text: string;
+	public?: boolean | null;
 }
 
 export interface Reaction {

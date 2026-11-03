@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codemodify/comms-chat-team/bridgeapi"
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
@@ -237,6 +238,31 @@ func TestTUI(t *testing.T) {
 	t.Logf("search:\n%s", driver.Screen())
 	driver.Press("down", "enter")
 	driver.Wait(shows(driver, "#support › Billing"))
+	// A bridged channel: marked, internal notes by default, Ctrl+P for
+	// public replies, which go to the platform's queue.
+	social, _ := s.core.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "social"})
+	account, err := s.core.AddBridge(ctx, s.ana, core.NewBridge{ChannelID: social.ID, Connector: "bridge-fake"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.core.ApplyInbound(ctx, account.ID, bridgeapi.Batch{Cursor: "2", Events: []bridgeapi.Inbound{
+		{Kind: bridgeapi.KindPost, ID: "p1", Author: bridgeapi.Author{ID: "self", Self: true}, Text: "v2 is out"},
+		{Kind: bridgeapi.KindComment, ID: "c1", Parent: "p1", Author: bridgeapi.Author{ID: "u1", Handle: "alice", Name: "Alice"}, Text: "Does it import from v1?"},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	driver.Wait(shows(driver, "#social ⇄"))
+	view.openChannel(social.ID)
+	driver.Wait(shows(driver, "internal notes (Ctrl+P: public replies)", "Does it import from"))
+	view.openTopic(view.topics[0].ID)
+	driver.Press("ctrl+p")
+	driver.Wait(shows(driver, "REPLIES ARE PUBLIC"))
+	driver.Type("Yes, it does.")
+	driver.Press("enter")
+	driver.Wait(func() bool { job, found, _ := s.core.NextOutbound(ctx, account.ID); return found && job.Parent == "p1" && job.Text == "Yes, it does." })
+	driver.Wait(shows(driver, "‹⇄ public› Yes, it does."))
+	t.Logf("a bridged channel:\n%s", driver.Screen())
+
 	if texts := s.texts(t, s.general.ID); len(texts) != 5 {
 		t.Fatalf("#general on the server: %q", texts)
 	}

@@ -308,6 +308,19 @@ before Tier 4 platforms (research report, decision 1).
 
 ## 10. Order of work
 
+*Status 2026-11-03:* the first part is built: the model (schema migration
+6: bridge accounts, external refs, contacts, the outbound queue),
+`bridgeapi` (Account in sessions; Next, Publish, Reply, Describe), the
+bridges' host in the server daemon (a session per account through
+goframework.io's plugin host, reading into the org with the cursor kept,
+sending with backoff), echo matching, the platform's edits and deletes,
+the composer's internal/public mode in the three UIs, and `bridge-fake`
+(a platform that is a folder), tested compiled in, as its program, and
+through the real binaries. Not yet: room mode, publish groups (post once,
+publish everywhere), the composer's preflight from Capabilities, approval
+of agents' public replies, the undo window, webhook intake, credentials'
+encryption, retention and deletion callbacks.
+
 Now: the model (section 3), `bridgeapi` (section 4), the bridge host in
 the server, intake (stream, poll, webhook), the outbound queue, the
 composer modes and preflight, publish groups, and a **fake connector**

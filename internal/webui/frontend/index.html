@@ -84,6 +84,12 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .newline span { background: var(--bg); padding: 0 8px; }
 .composer { margin: 0 18px 16px; border: 1px solid var(--line); border-radius: 8px; }
 .composer:focus-within { border-color: var(--focus); }
+.composer[data-mode]:not([data-mode=""])::before { content: attr(data-mode); display: block; font-size: 12px; color: var(--muted); padding: 6px 12px 0; }
+.composer.public { border-color: #e8912d; box-shadow: 0 0 0 1px #e8912d; }
+.composer.public::before { color: #c46a0c; font-weight: 600; }
+.header .mode { border-color: var(--line); }
+.header .mode.public { background: #e8912d; border-color: #e8912d; color: #fff; }
+.public-badge { margin-left: 6px; font-size: 11px; color: #c46a0c; border: 1px solid #e8912d; border-radius: 8px; padding: 0 6px; text-decoration: none; }
 .composer textarea { width: 100%; border: 0; resize: none; background: transparent; color: inherit; font: inherit; padding: 10px 12px; outline: none; max-height: 40vh; }
 .composer .hint { font-size: 12px; color: var(--muted); padding: 0 12px 6px; }
 

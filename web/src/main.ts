@@ -23,9 +23,10 @@ interface Model {
 	firstUnread: number; // the seq the "new" line goes above, in the channel opened
 	marked: Map<string, number>;
 	seen: Map<string, Message>; // messages read so far, by ID: a thread's root, shown above its replies
+	public: Map<string, boolean>; // bridged channels' composer: public replies, switched with Ctrl+P
 }
 
-const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map() };
+const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map() };
 let client: Client;
 
 // --- small helpers
@@ -66,7 +67,22 @@ function directName(channel: ClientapiChannel): string {
 }
 
 function title(channel: ClientapiChannel): string {
-	return channel.direct ? "@ " + directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name;
+	return channel.direct ? "@ " + directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name + (channel.bridge ? " ⇄" : "");
+}
+
+// isPublic: the composer of a bridged channel sends to the platform; the
+// channel's default until switched (Ctrl+P), never by itself.
+function isPublic(channel: ClientapiChannel): boolean {
+	return model.public.get(channel.id) ?? !!channel.bridgePublic;
+}
+
+function platformOf(channel: ClientapiChannel): string { return (channel.bridge ?? "").replace(/^bridge-/, ""); }
+
+function togglePublic(): void {
+	const channel = current();
+	if (!channel?.bridge) return;
+	model.public.set(channel.id, !isPublic(channel));
+	drawHeader();
 }
 
 function whole(): boolean { return model.topic === "" && model.threadOf === "" && model.newTopic === ""; }
@@ -260,6 +276,7 @@ async function send(text: string): Promise<void> {
 	if (!channel || !text.trim()) return;
 	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
 	const out: Outgoing = { channelId: channel.id, text };
+	if (channel.bridge) out.public = isPublic(channel);
 	if (model.topic) out.topicId = model.topic;
 	else if (model.threadOf) out.threadOf = model.threadOf;
 	else if (model.newTopic) out.topicTitle = model.newTopic;
@@ -355,12 +372,17 @@ function drawHeader(): void {
 	if (topic) heading += " › " + topic.title + (topic.resolved ? " ✔" : "");
 	else if (model.threadOf) heading += " › new thread";
 	else if (model.newTopic) heading += " › " + model.newTopic + " (new)";
+	const bridged = !!channel.bridge, publicMode = bridged && isPublic(channel);
 	header.replaceChildren(h("h1", {}, heading), h("span", { class: "purpose" }, channel.purpose ?? ""),
 		h("span", { class: "actions" },
+			bridged ? h("button", { class: "mode" + (publicMode ? " public" : ""), onclick: togglePublic, title: "Ctrl+P" },
+				publicMode ? `⇄ Public replies on ${platformOf(channel)}` : "Internal notes") : null,
 			!channel.member && !channel.private ? h("button", { onclick: () => void join() }, "Join") : null,
 			topic ? h("button", { onclick: () => void client.UpdateTopic({ id: topic.id, resolved: !topic.resolved }) }, topic.resolved ? "Reopen" : "Resolve") : null,
 			!whole() ? h("button", { onclick: () => open(model.channel) }, "Back to #" + channel.name) : null));
 	const composer = $("composer") as HTMLTextAreaElement;
+	composer.closest(".composer")?.classList.toggle("public", publicMode);
+	composer.closest(".composer")?.setAttribute("data-mode", bridged ? (publicMode ? `Public on ${platformOf(channel)}: everyone there sees this` : "Internal note: the team only") : "");
 	composer.placeholder = topic ? `Reply in ${topic.rootId ? "the thread" : "the topic"} ${topic.title}`
 		: model.threadOf ? "Reply in a new thread" : model.newTopic ? `First message of ${model.newTopic}`
 			: channel.direct ? `Message ${directName(channel)}`
@@ -417,7 +439,10 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 		gutter,
 		h("div", {},
 			grouped ? null : h("div", {}, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
-				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null),
+				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null,
+				message.public ? (message.externalUrl
+					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
+					: h("span", { class: "public-badge" }, "⇄ public")) : null),
 			h("div", { class: "text" }, text),
 			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
 				const users = r.users ?? [];
@@ -693,6 +718,7 @@ document.addEventListener("keydown", (event) => {
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") { event.preventDefault(); newDirect(); }
+	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); togglePublic(); }
 	else if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); step(1, false); }
 	else if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); step(-1, false); }
 	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }

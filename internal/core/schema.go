@@ -196,6 +196,58 @@ CREATE TABLE reactions (
 	PRIMARY KEY (message_id, emoji, user_id)
 ) WITHOUT ROWID;
 `,
+	// 6: bridges: a channel bound to an account on a platform, through a
+	// connector; the platform's IDs mapped to messages and topics; its
+	// people as contacts; what goes out, queued.
+	`
+ALTER TABLE channels ADD COLUMN bridge TEXT NOT NULL DEFAULT '';
+ALTER TABLE messages ADD COLUMN public INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN external_url TEXT NOT NULL DEFAULT '';
+CREATE TABLE bridge_accounts (
+	id              TEXT PRIMARY KEY,
+	channel_id      TEXT NOT NULL UNIQUE REFERENCES channels(id),
+	connector       TEXT NOT NULL,
+	settings        TEXT NOT NULL DEFAULT '{}',
+	credentials     TEXT NOT NULL DEFAULT '{}',
+	cursor          TEXT NOT NULL DEFAULT '',
+	public_default  INTEGER NOT NULL DEFAULT 0,
+	created         INTEGER NOT NULL,
+	last_error      TEXT NOT NULL DEFAULT ''
+);
+-- The platform's IDs: a post or a conversation (its topic, and its first
+-- message, if any), a comment or a message (its message).
+CREATE TABLE external_refs (
+	account_id   TEXT NOT NULL REFERENCES bridge_accounts(id),
+	external_id  TEXT NOT NULL,
+	topic_id     TEXT NOT NULL DEFAULT '',
+	message_id   TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (account_id, external_id)
+) WITHOUT ROWID;
+CREATE INDEX external_refs_message ON external_refs(message_id) WHERE message_id != '';
+CREATE INDEX external_refs_topic ON external_refs(topic_id) WHERE topic_id != '';
+CREATE TABLE external_identities (
+	account_id        TEXT NOT NULL REFERENCES bridge_accounts(id),
+	external_user_id  TEXT NOT NULL,
+	user_id           TEXT NOT NULL REFERENCES users(id),
+	PRIMARY KEY (account_id, external_user_id)
+) WITHOUT ROWID;
+-- A send to the platform: a post (a topic's first public message) or a
+-- reply (to the post or the conversation its topic is).
+CREATE TABLE outbound (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	account_id  TEXT NOT NULL REFERENCES bridge_accounts(id),
+	message_id  TEXT NOT NULL UNIQUE REFERENCES messages(id),
+	txn         TEXT NOT NULL UNIQUE,
+	kind        TEXT NOT NULL,
+	parent      TEXT NOT NULL DEFAULT '',
+	state       TEXT NOT NULL DEFAULT 'pending',
+	attempts    INTEGER NOT NULL DEFAULT 0,
+	not_before  INTEGER NOT NULL DEFAULT 0,
+	last_error  TEXT NOT NULL DEFAULT '',
+	created     INTEGER NOT NULL
+);
+CREATE INDEX outbound_pending ON outbound(account_id, state, id);
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own
