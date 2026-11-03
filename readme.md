@@ -7,7 +7,7 @@ other chat networks.
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
 mentions and notifications, read receipts, reactions, edits and deletes, files,
-importers of Slack and Mattermost exports, the bridges with connectors to Bluesky and Mastodon, and
+importers of Slack, Mattermost and Zulip exports, the bridges with connectors to Bluesky and Mastodon, and
 agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
@@ -117,7 +117,7 @@ found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
 
-# importing from Slack and Mattermost
+# importing from Slack, Mattermost and Zulip
 A Slack export (Slack's admin settings › Import/Export), the zip or its
 folder unpacked: users (matched by handle, or added), channels, messages at
 their times, threads, reactions, mentions; joins and the like left out. It
@@ -137,6 +137,19 @@ conversations. Files are not imported yet.
 
 ```sh
 bin/comms-chat-team-server import mattermost --from ~/Downloads/export.zip
+```
+
+A Zulip export (the organization's settings › Data exports, or
+`manage.py export`), the `.tar.gz` or its folder unpacked: streams become
+channels whose messages are in topics, as Zulip's are (an archived
+stream archived), users (matched by their e-mail's name; owners and
+admins as admins, guests as guests, bots as bots), messages at their
+times with Zulip's mentions and links as ours, reactions, direct and group
+messages as direct conversations. Zulip's own bots' messages (welcome-bot)
+and notes to self are left out; files too, their links kept.
+
+```sh
+bin/comms-chat-team-server import zulip --from ~/Downloads/zulip-export-q1.tar.gz
 ```
 
 # bridges

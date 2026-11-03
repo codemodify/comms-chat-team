@@ -44,6 +44,7 @@ import (
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
+	vfstar "goframework.io/vfs-source-archive-tar"
 	vfszip "goframework.io/vfs-source-archive-zip"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -118,7 +119,7 @@ type BridgeFlags struct {
 }
 
 type ImportFlags struct {
-	From string `flagName:"from" flagRequired:"true" flagDescription:"Slack's export: the zip, or its folder unpacked"`
+	From string `flagName:"from" flagRequired:"true" flagDescription:"The export: its file (a zip, a .tar.gz, a .jsonl), or its folder unpacked"`
 }
 
 type ReceiptsFlags struct {
@@ -154,6 +155,7 @@ func commands() (*cliflags.Command, error) {
 	if err := imports.AddCommand(
 		&cliflags.Command{Name: "slack", Description: "Import a Slack export: users, channels, messages, threads, reactions", Flags: &ImportFlags{}, Handler: importSlack},
 		&cliflags.Command{Name: "mattermost", Description: "Import a Mattermost bulk export (its .jsonl, or the zip mmctl makes): teams, channels, users, posts, threads, reactions, direct messages", Flags: &ImportFlags{}, Handler: importMattermost},
+		&cliflags.Command{Name: "zulip", Description: "Import a Zulip export (its .tar.gz, or its folder unpacked): streams as channels of topics, users, messages, reactions, direct messages", Flags: &ImportFlags{}, Handler: importZulip},
 	); err != nil {
 		return nil, err
 	}
@@ -340,6 +342,46 @@ func importMattermost(invocation *cliflags.Invocation) error {
 		defer export.Close()
 		report, err := c.ImportMattermost(ctx, owner, export)
 		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d posts in channels the export does not list left out\n",
+			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
+		if err == nil && report.Users > 0 {
+			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+		}
+		return err
+	})
+}
+
+func importZulip(invocation *cliflags.Invocation) error {
+	from := invocation.Flags.(*ImportFlags).From
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		owner, err := c.Owner(ctx)
+		if err != nil {
+			return err
+		}
+		var export vfs.FS
+		if info, err := os.Stat(from); err != nil {
+			return err
+		} else if info.IsDir() {
+			folder, err := disk.Open(from)
+			if err != nil {
+				return err
+			}
+			defer folder.Close()
+			export = folder
+		} else {
+			folder, err := disk.Open(filepath.Dir(from))
+			if err != nil {
+				return err
+			}
+			defer folder.Close()
+			archive, err := vfstar.Open(ctx, folder, filepath.Base(from)) // its compression told from its bytes
+			if err != nil {
+				return err
+			}
+			defer archive.Close()
+			export = archive
+		}
+		report, err := c.ImportZulip(ctx, owner, export)
+		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d messages left out (Zulip's own bots', notes to self)\n",
 			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
 		if err == nil && report.Users > 0 {
 			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")

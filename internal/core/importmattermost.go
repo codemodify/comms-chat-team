@@ -178,9 +178,14 @@ func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export i
 			return report, err
 		}
 	}
-	// An archive is not news: its members have read it all.
-	err = thisRef.update(ctx, func(t *tx) error {
-		for channelID := range im.touched {
+	return report, thisRef.readToTheEnd(ctx, im.touched)
+}
+
+// readToTheEnd moves the read pointers of the channels' members to the
+// channels' ends: an archive imported is not news.
+func (thisRef *Core) readToTheEnd(ctx context.Context, channels map[string]bool) error {
+	return thisRef.update(ctx, func(t *tx) error {
+		for channelID := range channels {
 			channel, err := channelByID(ctx, t, channelID)
 			if err != nil {
 				return err
@@ -197,7 +202,6 @@ func (thisRef *Core) ImportMattermost(ctx context.Context, actor Actor, export i
 		}
 		return nil
 	})
-	return report, err
 }
 
 // mmImport is an import of a Mattermost export as it goes: its names
