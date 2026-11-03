@@ -19,8 +19,8 @@ import (
 	"goframework.io/vfs"
 )
 
-// SlackImport is what an import of a Slack export did.
-type SlackImport struct {
+// Imported is what an import did.
+type Imported struct {
 	Users, Channels, Messages, Reactions int
 	Skipped                              int // messages of kinds kept out: joins, leaves, renames
 }
@@ -74,8 +74,8 @@ var slackKept = map[string]bool{"": true, "bot_message": true, "thread_broadcast
 // added (without devices: an admin gives them tokens); channels by name,
 // or made. Messages keep their times and threads; reactions come too. It
 // can be run again: what was imported is not imported twice.
-func (thisRef *Core) ImportSlack(ctx context.Context, actor Actor, export vfs.FS) (SlackImport, error) {
-	var report SlackImport
+func (thisRef *Core) ImportSlack(ctx context.Context, actor Actor, export vfs.FS) (Imported, error) {
+	var report Imported
 	if err := mustBeAdmin(ctx, thisRef.db, actor); err != nil {
 		return report, err
 	}
@@ -187,8 +187,8 @@ func slackText(text string, handles map[string]string) string {
 	return strings.NewReplacer("&amp;", "&", "&lt;", "<", "&gt;", ">").Replace(text)
 }
 
-func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export vfs.FS, sc slackChannel, userIDs map[string]string) (SlackImport, error) {
-	var report SlackImport
+func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export vfs.FS, sc slackChannel, userIDs map[string]string) (Imported, error) {
+	var report Imported
 	// The channel's days, in order.
 	entries, err := vfs.ReadDir(ctx, export, sc.Name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -298,7 +298,7 @@ func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export
 			if strings.TrimSpace(text) == "" {
 				text = "(an attachment, not imported)"
 			}
-			message, err := t.postImported(ctx, channel, topic, author, clientID, text, slackTime(m.TS))
+			message, err := t.postImported(ctx, channel, topic, author, "import:slack", clientID, text, slackTime(m.TS))
 			if err != nil {
 				return err
 			}
@@ -339,15 +339,17 @@ func (thisRef *Core) importSlackChannel(ctx context.Context, actor Actor, export
 }
 
 // postImported posts an imported message at its time.
-func (thisRef *tx) postImported(ctx context.Context, channel chatapi.Channel, topic chatapi.Topic, authorID, clientID, text string, at time.Time) (chatapi.Message, error) {
+// device names the import ("import:slack"): the same message is not
+// imported twice.
+func (thisRef *tx) postImported(ctx context.Context, channel chatapi.Channel, topic chatapi.Topic, authorID, device, clientID, text string, at time.Time) (chatapi.Message, error) {
 	message := chatapi.Message{ID: newID(), ChannelID: channel.ID, TopicID: topic.ID, Seq: channel.LastSeq + 1, AuthorID: authorID,
 		Text: text, Created: at, ClientMsgID: clientID}
 	if _, err := thisRef.ExecContext(ctx, `UPDATE channels SET last_seq = ? WHERE id = ?`, message.Seq, channel.ID); err != nil {
 		return message, err
 	}
 	if _, err := thisRef.ExecContext(ctx, `
-INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, client_msg_id, text, created) VALUES (?, ?, ?, ?, ?, 'import:slack', ?, ?, ?)`,
-		message.ID, message.ChannelID, nullString(message.TopicID), message.Seq, authorID, clientID, text, millis(at)); err != nil {
+INSERT INTO messages (id, channel_id, topic_id, seq, author_id, device_id, client_msg_id, text, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		message.ID, message.ChannelID, nullString(message.TopicID), message.Seq, authorID, device, clientID, text, millis(at)); err != nil {
 		return message, err
 	}
 	if topic.ID != "" {

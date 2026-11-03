@@ -21,6 +21,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -150,7 +151,10 @@ func commands() (*cliflags.Command, error) {
 		return nil, err
 	}
 	imports := &cliflags.Command{Name: "import", Description: "Import from another chat"}
-	if err := imports.AddCommand(&cliflags.Command{Name: "slack", Description: "Import a Slack export: users, channels, messages, threads, reactions", Flags: &ImportFlags{}, Handler: importSlack}); err != nil {
+	if err := imports.AddCommand(
+		&cliflags.Command{Name: "slack", Description: "Import a Slack export: users, channels, messages, threads, reactions", Flags: &ImportFlags{}, Handler: importSlack},
+		&cliflags.Command{Name: "mattermost", Description: "Import a Mattermost bulk export (its .jsonl, or the zip mmctl makes): teams, channels, users, posts, threads, reactions, direct messages", Flags: &ImportFlags{}, Handler: importMattermost},
+	); err != nil {
 		return nil, err
 	}
 	err := root.AddCommand(
@@ -292,6 +296,55 @@ func addBridge(invocation *cliflags.Invocation) error {
 		}
 		fmt.Printf("#%s bridged through %s (account %s); a running server starts it within seconds\n", channel.Name, account.Connector, account.ID)
 		return nil
+	})
+}
+
+func importMattermost(invocation *cliflags.Invocation) error {
+	from := invocation.Flags.(*ImportFlags).From
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		owner, err := c.Owner(ctx)
+		if err != nil {
+			return err
+		}
+		folder, err := disk.Open(filepath.Dir(from))
+		if err != nil {
+			return err
+		}
+		defer folder.Close()
+		var export io.ReadCloser
+		if strings.EqualFold(filepath.Ext(from), ".zip") {
+			// mmctl's zip: the export's .jsonl at its top, its files beside.
+			archive, err := vfszip.Open(ctx, folder, filepath.Base(from))
+			if err != nil {
+				return err
+			}
+			defer archive.Close()
+			entries, err := vfs.ReadDir(ctx, archive, ".")
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				if !entry.IsDir() && strings.HasSuffix(entry.Name, ".jsonl") {
+					if export, err = archive.Open(ctx, entry.Name); err != nil {
+						return err
+					}
+					break
+				}
+			}
+			if export == nil {
+				return fmt.Errorf("%s holds no .jsonl", from)
+			}
+		} else if export, err = folder.Open(ctx, filepath.Base(from)); err != nil {
+			return err
+		}
+		defer export.Close()
+		report, err := c.ImportMattermost(ctx, owner, export)
+		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d posts in channels the export does not list left out\n",
+			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
+		if err == nil && report.Users > 0 {
+			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+		}
+		return err
 	})
 }
 

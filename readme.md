@@ -6,8 +6,8 @@ other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
-mentions and notifications, read receipts, reactions, edits and deletes, files, an
-importer of Slack exports, the bridges with connectors to Bluesky and Mastodon, and
+mentions and notifications, read receipts, reactions, edits and deletes, files,
+importers of Slack and Mattermost exports, the bridges with connectors to Bluesky and Mastodon, and
 agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
@@ -117,7 +117,7 @@ found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
 
-# importing from Slack
+# importing from Slack and Mattermost
 A Slack export (Slack's admin settings › Import/Export), the zip or its
 folder unpacked: users (matched by handle, or added), channels, messages at
 their times, threads, reactions, mentions; joins and the like left out. It
@@ -126,6 +126,17 @@ an admin gives them a token.
 
 ```sh
 bin/comms-chat-team-server import slack --from ~/Downloads/acme-slack-export.zip
+```
+
+A Mattermost bulk export (`mmctl export create`, then `mmctl export
+download`), the zip or its `.jsonl`: teams become groups, their channels
+the groups' (named `team-channel` when there are several teams, as each
+has a town-square), users (an admin's role kept), posts at their times,
+replies as threads, reactions, direct and group messages as direct
+conversations. Files are not imported yet.
+
+```sh
+bin/comms-chat-team-server import mattermost --from ~/Downloads/export.zip
 ```
 
 # bridges

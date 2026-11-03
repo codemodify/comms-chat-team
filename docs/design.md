@@ -259,5 +259,6 @@ Each milestone builds, passes its tests and runs before the next starts.
    search, direct messages, mentions and notifications, reactions, edits
    and deletes in the UIs, the bridges' core with the fake connector,
    files, the Slack importer, agents over MCP with their public replies
-   approved by people, read receipts, the Bluesky and Mastodon connectors. Next:
-   the other connectors, the other importers.
+   approved by people, read receipts, the Bluesky and Mastodon connectors, the Mattermost
+   importer. Next: the other connectors, the Zulip, Discord and Teams
+   importers.

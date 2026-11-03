@@ -27,7 +27,6 @@ func (thisRef *Core) OpenDirect(ctx context.Context, actor Actor, userIDs []stri
 		return chatapi.Channel{}, invalid("a direct conversation is of 2 to %d people", maxDirect)
 	}
 	slices.Sort(people)
-	name := "dm:" + strings.Join(people, ",")
 	var channel chatapi.Channel
 	err := thisRef.update(ctx, func(t *tx) error {
 		me, err := userByID(ctx, t, actor.UserID)
@@ -55,28 +54,37 @@ WHERE a.user_id = ? AND b.user_id = ? AND c.direct = 0`, me.ID, id).Scan(&shared
 				}
 			}
 		}
-		existing, err := scanChannel(t.QueryRowContext(ctx, `SELECT `+channelColumns+` FROM channels WHERE name = ? AND direct = 1`, name))
-		if err == nil {
-			channel = existing
-			channel.Members, err = membersOf(ctx, t, channel.ID)
-			return err
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		channel = chatapi.Channel{ID: newID(), Name: name, Private: true, Direct: true, Topics: chatapi.TopicsOptional,
-			CreatedBy: actor.UserID, Created: t.now, Members: people}
-		if _, err := t.ExecContext(ctx, `
-INSERT INTO channels (id, name, private, direct, topics, created_by, created) VALUES (?, ?, 1, 1, ?, ?, ?)`,
-			channel.ID, channel.Name, string(channel.Topics), channel.CreatedBy, millis(t.now)); err != nil {
-			return err
-		}
-		for _, id := range people {
-			if _, err := t.ExecContext(ctx, `INSERT INTO members (channel_id, user_id, joined) VALUES (?, ?, ?)`, channel.ID, id, millis(t.now)); err != nil {
-				return err
-			}
-		}
-		return t.emit(ctx, audience{channelID: channel.ID}, chatapi.Event{Kind: chatapi.ChannelCreated, Channel: &channel})
+		channel, err = t.directChannel(ctx, actor.UserID, people)
+		return err
 	})
 	return channel, err
+}
+
+// directChannel returns the direct conversation of people (sorted, the
+// creator among them), making it the first time.
+func (thisRef *tx) directChannel(ctx context.Context, creator string, people []string) (chatapi.Channel, error) {
+	t := thisRef
+	name := "dm:" + strings.Join(people, ",")
+	var channel chatapi.Channel
+	existing, err := scanChannel(t.QueryRowContext(ctx, `SELECT `+channelColumns+` FROM channels WHERE name = ? AND direct = 1`, name))
+	if err == nil {
+		existing.Members, err = membersOf(ctx, t, existing.ID)
+		return existing, err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return channel, err
+	}
+	channel = chatapi.Channel{ID: newID(), Name: name, Private: true, Direct: true, Topics: chatapi.TopicsOptional,
+		CreatedBy: creator, Created: t.now, Members: people}
+	if _, err := t.ExecContext(ctx, `
+INSERT INTO channels (id, name, private, direct, topics, created_by, created) VALUES (?, ?, 1, 1, ?, ?, ?)`,
+		channel.ID, channel.Name, string(channel.Topics), channel.CreatedBy, millis(t.now)); err != nil {
+		return channel, err
+	}
+	for _, id := range people {
+		if _, err := t.ExecContext(ctx, `INSERT INTO members (channel_id, user_id, joined) VALUES (?, ?, ?)`, channel.ID, id, millis(t.now)); err != nil {
+			return channel, err
+		}
+	}
+	return channel, t.emit(ctx, audience{channelID: channel.ID}, chatapi.Event{Kind: chatapi.ChannelCreated, Channel: &channel})
 }
