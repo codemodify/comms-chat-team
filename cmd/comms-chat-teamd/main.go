@@ -11,7 +11,8 @@
 //
 //	comms-chat-teamd status
 //	comms-chat-teamd send --channel general --text "hello"
-//	comms-chat-teamd history --channel general
+//	comms-chat-teamd history --channel general [--read]
+//	comms-chat-teamd receipts [--off] [--channel general]
 //	comms-chat-teamd watch
 //
 // Settings: comms-chat-teamd.json in the user's config folder for
@@ -98,6 +99,12 @@ type JoinFlags struct {
 type HistoryFlags struct {
 	Channel string `flagName:"channel" flagRequired:"true" flagDescription:"The channel's name"`
 	Limit   int    `flagName:"limit" flagDefault:"20" flagDescription:"How many messages"`
+	Read    bool   `flagName:"read" flagDescription:"Mark the messages printed read"`
+}
+
+type ReceiptsFlags struct {
+	Off     bool   `flagName:"off" flagDescription:"Switch them off (else on)"`
+	Channel string `flagName:"channel" flagDescription:"A channel's, for everyone in it (admins); else the user's own"`
 }
 
 func main() {
@@ -120,6 +127,7 @@ func commands() (*cliflags.Command, error) {
 		&cliflags.Command{Name: "send", Description: "Send a message", Flags: &SendFlags{}, Handler: send},
 		&cliflags.Command{Name: "history", Description: "Print a channel's latest messages", Flags: &HistoryFlags{}, Handler: history},
 		&cliflags.Command{Name: "watch", Description: "Print the updates as they come", Handler: watch},
+		&cliflags.Command{Name: "receipts", Description: "Switch read receipts on or off: the user's, or a channel's", Flags: &ReceiptsFlags{}, Handler: receipts},
 	)
 	return root, err
 }
@@ -523,7 +531,33 @@ func history(invocation *cliflags.Invocation) error {
 		}
 		fmt.Printf("%5d %s @%s: %s\n", message.Seq, message.Created.Local().Format("Jan 2 15:04"), handles[message.AuthorID], text)
 	}
+	if flags.Read && len(page.Messages) > 0 {
+		return c.MarkRead(ctx, chatapi.ReadMark{ChannelID: channel.ID, Seq: page.Messages[len(page.Messages)-1].Seq})
+	}
 	return nil
+}
+
+func receipts(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*ReceiptsFlags)
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx := context.Background()
+	if flags.Channel == "" {
+		return c.SendReceipts(ctx, !flags.Off)
+	}
+	state, err := c.State(ctx)
+	if err != nil {
+		return err
+	}
+	channel, err := channelNamed(state, flags.Channel)
+	if err != nil {
+		return err
+	}
+	_, err = c.UpdateChannel(ctx, chatapi.ChannelUpdate{ID: channel.ID, NoReceipts: &flags.Off})
+	return err
 }
 
 func watch(invocation *cliflags.Invocation) error {

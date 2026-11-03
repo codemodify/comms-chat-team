@@ -109,13 +109,20 @@ func TestSearchMigratesOldDatabases(t *testing.T) {
 		migrations = all
 		t.Fatal(err)
 	}
-	_, token, _ := old.Init(ctx, "Acme", NewUser{Handle: "ana"}, "")
-	ana, _ := old.Authenticate(ctx, token)
-	general, _ := old.CreateChannel(ctx, ana, chatapi.NewChannel{Name: "general"})
-	// A message as schema 1 holds it (today's Send writes later columns).
-	if _, err := old.db.Exec(`INSERT INTO messages (id, channel_id, seq, author_id, device_id, client_msg_id, text, created) VALUES ('m1', ?, 1, ?, ?, '1', 'written before search existed', 0)`,
-		general.ID, ana.UserID, ana.DeviceID); err != nil {
-		t.Fatal(err)
+	// The org as schema 1 holds it (today's code reads later columns).
+	ana := Actor{UserID: "u1", DeviceID: "d1"}
+	for _, statement := range []string{
+		`INSERT INTO org (id, name, created) VALUES (1, 'Acme', 0)`,
+		`INSERT INTO users (id, handle, name, role, created) VALUES ('u1', 'ana', 'Ana', 'owner', 0)`,
+		`INSERT INTO devices (id, user_id, name, token_hash, created) VALUES ('d1', 'u1', 'laptop', x'00', 0)`,
+		`INSERT INTO channels (id, name, private, topics, created_by, created, last_seq) VALUES ('c1', 'general', 0, 'optional', 'u1', 0, 1)`,
+		`INSERT INTO members (channel_id, user_id, joined) VALUES ('c1', 'u1', 0)`,
+		`INSERT INTO messages (id, channel_id, seq, author_id, device_id, client_msg_id, text, created) VALUES ('m1', 'c1', 1, 'u1', 'd1', '1', 'written before search existed', 0)`,
+	} {
+		if _, err := old.db.Exec(statement); err != nil {
+			migrations = all
+			t.Fatal(err)
+		}
 	}
 	old.Close()
 	migrations = all

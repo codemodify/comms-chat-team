@@ -187,8 +187,14 @@ func (thisRef *Core) UpdateChannel(ctx context.Context, actor Actor, update chat
 		if update.Archived != nil {
 			channel.Archived = *update.Archived
 		}
-		if _, err := t.ExecContext(ctx, `UPDATE channels SET name = ?, purpose = ?, group_id = ?, topics = ?, archived = ? WHERE id = ?`,
-			channel.Name, channel.Purpose, nullString(channel.GroupID), string(channel.Topics), channel.Archived, channel.ID); err != nil {
+		if update.NoReceipts != nil {
+			if !user.Role.Admin() {
+				return forbidden("only an admin may switch a channel's read receipts")
+			}
+			channel.NoReceipts = *update.NoReceipts
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE channels SET name = ?, purpose = ?, group_id = ?, topics = ?, archived = ?, no_receipts = ? WHERE id = ?`,
+			channel.Name, channel.Purpose, nullString(channel.GroupID), string(channel.Topics), channel.Archived, channel.NoReceipts, channel.ID); err != nil {
 			if isUnique(err) {
 				return invalid("a channel named %q exists", channel.Name)
 			}
@@ -341,14 +347,14 @@ func membersOf(ctx context.Context, q querier, channelID string) ([]string, erro
 }
 
 const channelColumns = `id, COALESCE(group_id, ''), name, purpose, private, topics, archived, created_by, created, last_seq, direct, bridge,
-	COALESCE((SELECT public_default FROM bridge_accounts b WHERE b.channel_id = channels.id), 0)`
+	COALESCE((SELECT public_default FROM bridge_accounts b WHERE b.channel_id = channels.id), 0), no_receipts`
 
 func scanChannel(row interface{ Scan(...any) error }) (chatapi.Channel, error) {
 	var channel chatapi.Channel
 	var topics string
 	var created int64
 	err := row.Scan(&channel.ID, &channel.GroupID, &channel.Name, &channel.Purpose, &channel.Private, &topics,
-		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq, &channel.Direct, &channel.Bridge, &channel.BridgePublic)
+		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq, &channel.Direct, &channel.Bridge, &channel.BridgePublic, &channel.NoReceipts)
 	channel.Topics = chatapi.TopicMode(topics)
 	channel.Created = fromMillis(created)
 	return channel, err

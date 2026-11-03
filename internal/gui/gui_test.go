@@ -207,6 +207,12 @@ func TestGUI(t *testing.T) {
 		t.Fatalf("the composer kept %q", w.gui.composer.Text)
 	}
 
+	// bob reads it: a read receipt under it.
+	s.core.MarkRead(ctx, s.bob, chatapi.ReadMark{ChannelID: s.general.ID, Seq: 3})
+	w.waitFor("seen by bob", func() bool {
+		return slices.ContainsFunc(w.gui.transcript.entries, func(e entry) bool { return strings.Contains(e.note, "✓ Seen by Bob Smith") })
+	})
+
 	// A message from bob comes in live.
 	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "Lunch at noon?", ClientMsgID: "b9"})
 	w.waitFor("bob's live message", w.shows("Lunch at noon?"))

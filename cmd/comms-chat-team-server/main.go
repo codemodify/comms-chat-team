@@ -117,6 +117,10 @@ type ImportFlags struct {
 	From string `flagName:"from" flagRequired:"true" flagDescription:"Slack's export: the zip, or its folder unpacked"`
 }
 
+type ReceiptsFlags struct {
+	Off bool `flagName:"off" flagDescription:"Switch them off in every channel (else on)"`
+}
+
 type TokenFlags struct {
 	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
 	Device string `flagName:"device" flagRequired:"true" flagDescription:"Names the device the token is for"`
@@ -153,6 +157,7 @@ func commands() (*cliflags.Command, error) {
 		&cliflags.Command{Name: "init", Description: "Set up the org and its owner, and print the owner's token", Flags: &InitFlags{}, Handler: initOrg},
 		user,
 		&cliflags.Command{Name: "token", Description: "Print a token for another device of a user", Flags: &TokenFlags{}, Handler: issueToken},
+		&cliflags.Command{Name: "receipts", Description: "Switch read receipts on or off for the whole org", Flags: &ReceiptsFlags{}, Handler: orgReceipts},
 	)
 	return root, err
 }
@@ -220,6 +225,17 @@ func addUser(invocation *cliflags.Invocation) error {
 			return err
 		}
 		fmt.Printf("user @%s added (%s)\ntoken for %q (shown once): %s\n", user.Handle, user.Role, flags.Device, token)
+		return nil
+	})
+}
+
+func orgReceipts(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*ReceiptsFlags)
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		if err := c.SetOrgReceipts(ctx, !flags.Off); err != nil {
+			return err
+		}
+		fmt.Printf("read receipts %s; client daemons connected now see it once they read the org again\n", map[bool]string{true: "off", false: "on"}[flags.Off])
 		return nil
 	})
 }

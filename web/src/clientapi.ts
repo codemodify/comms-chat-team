@@ -13,6 +13,7 @@ export interface Channel {
 	bridgePublic?: boolean;
 	topics: string;
 	archived?: boolean;
+	noReceipts?: boolean;
 	createdBy: string;
 	created: string;
 	lastSeq: number;
@@ -26,6 +27,7 @@ export interface ChannelUpdate {
 	groupId?: string | null;
 	topics?: string | null;
 	archived?: boolean | null;
+	noReceipts?: boolean | null;
 }
 
 export interface ClientapiChannel {
@@ -39,6 +41,7 @@ export interface ClientapiChannel {
 	bridgePublic?: boolean;
 	topics: string;
 	archived?: boolean;
+	noReceipts?: boolean;
 	createdBy: string;
 	created: string;
 	lastSeq: number;
@@ -72,6 +75,7 @@ export interface Event {
 	topic?: Topic | null;
 	message?: Message | null;
 	read?: ReadState | null;
+	receipt?: Receipt | null;
 	member?: string;
 }
 
@@ -169,6 +173,7 @@ export interface Org {
 	name: string;
 	editLimit: number;
 	deleteLimit: number;
+	noReceipts?: boolean;
 }
 
 export interface OutboxItem {
@@ -212,6 +217,13 @@ export interface ReadState {
 	channelId: string;
 	topicId?: string;
 	lastReadSeq: number;
+}
+
+export interface Receipt {
+	userId: string;
+	channelId: string;
+	topicId?: string;
+	seq: number;
 }
 
 export interface Revision {
@@ -289,6 +301,7 @@ export interface User {
 	name: string;
 	role: string;
 	deactivated?: boolean;
+	noReceipts?: boolean;
 }
 
 export const ClientAPI = "github.com/codemodify/comms-chat-team/clientapi.Client";
@@ -310,9 +323,11 @@ export interface Client {
 	MarkRead(input: ReadMark, options?: CallOptions): Promise<void>;
 	OpenDirect(input: string[] | null, options?: CallOptions): Promise<Channel>;
 	React(input: Reaction, options?: CallOptions): Promise<Message>;
+	Receipts(input: string, options?: CallOptions): Promise<Receipt[] | null>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
 	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
+	SendReceipts(input: boolean, options?: CallOptions): Promise<void>;
 	SetDraft(input: Draft, options?: CallOptions): Promise<void>;
 	State(options?: CallOptions): Promise<State>;
 	Topics(input: TopicQuery, options?: CallOptions): Promise<Topic[] | null>;
@@ -342,9 +357,11 @@ export function newClient(caller: Caller): Client {
 		MarkRead: (input: ReadMark, options?: CallOptions) => caller.call(ClientAPI + ".MarkRead", { value: input }, "none", options) as Promise<void>,
 		OpenDirect: (input: string[] | null, options?: CallOptions) => caller.call(ClientAPI + ".OpenDirect", { value: input }, "value", options) as Promise<Channel>,
 		React: (input: Reaction, options?: CallOptions) => caller.call(ClientAPI + ".React", { value: input }, "value", options) as Promise<Message>,
+		Receipts: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Receipts", { value: input }, "value", options) as Promise<Receipt[] | null>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
 		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
+		SendReceipts: (input: boolean, options?: CallOptions) => caller.call(ClientAPI + ".SendReceipts", { value: input }, "none", options) as Promise<void>,
 		SetDraft: (input: Draft, options?: CallOptions) => caller.call(ClientAPI + ".SetDraft", { value: input }, "none", options) as Promise<void>,
 		State: (options?: CallOptions) => caller.call(ClientAPI + ".State", {}, "value", options) as Promise<State>,
 		Topics: (input: TopicQuery, options?: CallOptions) => caller.call(ClientAPI + ".Topics", { value: input }, "value", options) as Promise<Topic[] | null>,
@@ -373,9 +390,11 @@ export interface ClientImplementation {
 	MarkRead(input: ReadMark, context: HandlerContext): Promise<void> | void;
 	OpenDirect(input: string[] | null, context: HandlerContext): Promise<Channel> | Channel;
 	React(input: Reaction, context: HandlerContext): Promise<Message> | Message;
+	Receipts(input: string, context: HandlerContext): Promise<Receipt[] | null> | Receipt[] | null;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
 	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
+	SendReceipts(input: boolean, context: HandlerContext): Promise<void> | void;
 	SetDraft(input: Draft, context: HandlerContext): Promise<void> | void;
 	State(context: HandlerContext): Promise<State> | State;
 	Topics(input: TopicQuery, context: HandlerContext): Promise<Topic[] | null> | Topic[] | null;
@@ -407,9 +426,11 @@ export function implementClient(implementation: ClientImplementation): Implement
 			MarkRead: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MarkRead(input as ReadMark, context) },
 			OpenDirect: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.OpenDirect(input as string[] | null, context) },
 			React: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.React(input as Reaction, context) },
+			Receipts: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Receipts(input as string, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
 			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },
+			SendReceipts: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SendReceipts(input as boolean, context) },
 			SetDraft: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetDraft(input as Draft, context) },
 			State: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.State(context) },
 			Topics: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Topics(input as TopicQuery, context) },

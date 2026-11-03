@@ -65,6 +65,11 @@ type Client interface {
 	Edit(ctx context.Context, edit chatapi.MessageEdit) (chatapi.Message, error)
 	Delete(ctx context.Context, messageID string) error
 	MarkRead(ctx context.Context, mark chatapi.ReadMark) error
+	// Receipts returns how far a channel's other members read it
+	// (chatapi.Server.Receipts); ReceiptMoved events tell what changes.
+	Receipts(ctx context.Context, channelID string) ([]chatapi.Receipt, error)
+	// SendReceipts switches the user's read receipts on or off.
+	SendReceipts(ctx context.Context, send bool) error
 	CreateGroup(ctx context.Context, group chatapi.NewGroup) (chatapi.Group, error)
 	UpdateGroup(ctx context.Context, update chatapi.GroupUpdate) (chatapi.Group, error)
 	CreateChannel(ctx context.Context, channel chatapi.NewChannel) (chatapi.Channel, error)

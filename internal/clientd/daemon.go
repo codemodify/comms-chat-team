@@ -478,6 +478,14 @@ func (thisRef *Daemon) Delete(ctx context.Context, messageID string) error {
 	return callErr(thisRef, func(s chatapi.Server) error { return s.Delete(ctx, messageID) })
 }
 
+func (thisRef *Daemon) Receipts(ctx context.Context, channelID string) ([]chatapi.Receipt, error) {
+	return call(thisRef, func(s chatapi.Server) ([]chatapi.Receipt, error) { return s.Receipts(ctx, channelID) })
+}
+
+func (thisRef *Daemon) SendReceipts(ctx context.Context, send bool) error {
+	return callErr(thisRef, func(s chatapi.Server) error { return s.SendReceipts(ctx, send) })
+}
+
 func (thisRef *Daemon) MarkRead(ctx context.Context, mark chatapi.ReadMark) error {
 	return callErr(thisRef, func(s chatapi.Server) error { return s.MarkRead(ctx, mark) })
 }

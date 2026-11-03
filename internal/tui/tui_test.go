@@ -131,6 +131,12 @@ func TestTUI(t *testing.T) {
 	driver.Wait(func() bool { texts := s.texts(t, s.general.ID); return len(texts) == 2 && texts[1] == "hi team" })
 	driver.Wait(shows(driver, "@ana", "hi team"))
 
+	// bob reads it: a read receipt.
+	if err := s.core.MarkRead(ctx, s.bob, chatapi.ReadMark{ChannelID: s.general.ID, Seq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	driver.Wait(shows(driver, "✓ seen by @bob"))
+
 	// bob's next message comes in live.
 	if _, err := s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "live from bob", ClientMsgID: "b2"}); err != nil {
 		t.Fatal(err)

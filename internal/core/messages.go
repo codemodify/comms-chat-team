@@ -535,8 +535,11 @@ func (thisRef *Core) MarkRead(ctx context.Context, actor Actor, mark chatapi.Rea
 		if err := t.moveRead(ctx, actor.UserID, mark.ChannelID, mark.TopicID, seq); err != nil {
 			return err
 		}
-		return t.emit(ctx, audience{userID: actor.UserID}, chatapi.Event{Kind: chatapi.ReadMoved,
-			Read: &chatapi.ReadState{ChannelID: mark.ChannelID, TopicID: mark.TopicID, LastReadSeq: seq}})
+		if err := t.emit(ctx, audience{userID: actor.UserID}, chatapi.Event{Kind: chatapi.ReadMoved,
+			Read: &chatapi.ReadState{ChannelID: mark.ChannelID, TopicID: mark.TopicID, LastReadSeq: seq}}); err != nil {
+			return err
+		}
+		return t.tellReceipt(ctx, chatapi.Receipt{UserID: actor.UserID, ChannelID: mark.ChannelID, TopicID: mark.TopicID, Seq: seq})
 	})
 }
 

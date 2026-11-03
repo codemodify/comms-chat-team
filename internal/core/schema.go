@@ -274,6 +274,14 @@ CREATE INDEX message_files_file ON message_files(file_id);
 	// 8: an agent's public message in a bridged channel waits, internal,
 	// for a person to approve it.
 	`ALTER TABLE messages ADD COLUMN awaiting_approval INTEGER NOT NULL DEFAULT 0;`,
+
+	// 9: read receipts, on unless the org, the channel or the reader
+	// switches them off.
+	`
+ALTER TABLE org ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE channels ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN no_receipts INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

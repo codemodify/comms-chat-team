@@ -229,6 +229,14 @@ func (thisRef *Server) Search(ctx context.Context, query chatapi.SearchQuery) (c
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.SearchResults, error) { return thisRef.core.Search(ctx, a, query) })
 }
 
+func (thisRef *Server) Receipts(ctx context.Context, channelID string) ([]chatapi.Receipt, error) {
+	return as(thisRef, ctx, func(a core.Actor) ([]chatapi.Receipt, error) { return thisRef.core.Receipts(ctx, a, channelID) })
+}
+
+func (thisRef *Server) SendReceipts(ctx context.Context, send bool) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.SendReceipts(ctx, a, send) })
+}
+
 func (thisRef *Server) MarkRead(ctx context.Context, mark chatapi.ReadMark) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.MarkRead(ctx, a, mark) })
 }

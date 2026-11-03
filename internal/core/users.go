@@ -63,7 +63,8 @@ func (thisRef *Core) Org(ctx context.Context) (chatapi.Org, error) {
 func orgOf(ctx context.Context, q querier) (chatapi.Org, error) {
 	var org chatapi.Org
 	var editLimit, deleteLimit int64
-	err := q.QueryRowContext(ctx, `SELECT name, edit_limit_ms, delete_limit_ms FROM org WHERE id = 1`).Scan(&org.Name, &editLimit, &deleteLimit)
+	err := q.QueryRowContext(ctx, `SELECT name, edit_limit_ms, delete_limit_ms, no_receipts FROM org WHERE id = 1`).
+		Scan(&org.Name, &editLimit, &deleteLimit, &org.NoReceipts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return org, ErrNoOrg
 	}
@@ -199,12 +200,12 @@ func validHandle(handle string) error {
 	return nil
 }
 
-const userColumns = `id, handle, name, role, deactivated`
+const userColumns = `id, handle, name, role, deactivated, no_receipts`
 
 func scanUser(row interface{ Scan(...any) error }) (chatapi.User, error) {
 	var user chatapi.User
 	var role string
-	err := row.Scan(&user.ID, &user.Handle, &user.Name, &role, &user.Deactivated)
+	err := row.Scan(&user.ID, &user.Handle, &user.Name, &role, &user.Deactivated, &user.NoReceipts)
 	user.Role = chatapi.Role(role)
 	return user, err
 }

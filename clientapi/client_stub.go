@@ -78,6 +78,16 @@ func (thisRef clientStub) MarkRead(ctx context.Context, in chatapi.ReadMark) err
 	return thisRef.caller.Invoke(ctx, clientAPI+".MarkRead", in, nil)
 }
 
+func (thisRef clientStub) Receipts(ctx context.Context, in string) ([]chatapi.Receipt, error) {
+	var out []chatapi.Receipt
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Receipts", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) SendReceipts(ctx context.Context, in bool) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SendReceipts", in, nil)
+}
+
 func (thisRef clientStub) CreateGroup(ctx context.Context, in chatapi.NewGroup) (chatapi.Group, error) {
 	var out chatapi.Group
 	err := thisRef.caller.Invoke(ctx, clientAPI+".CreateGroup", in, &out)

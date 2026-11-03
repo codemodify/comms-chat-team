@@ -103,6 +103,13 @@ type Server interface {
 	// MarkRead moves the user's read pointer in a channel, or a topic,
 	// forward to a message's sequence number. It never moves back.
 	MarkRead(ctx context.Context, mark ReadMark) error
+	// Receipts returns how far the channel's other members read it, and
+	// its topics: none while the org, the channel or the caller has
+	// receipts off, or for a member who has. ReceiptMoved events tell
+	// what changes.
+	Receipts(ctx context.Context, channelID string) ([]Receipt, error)
+	// SendReceipts switches the caller's read receipts on or off.
+	SendReceipts(ctx context.Context, send bool) error
 }
 
 // Role is what a user may do in the org.
@@ -140,6 +147,8 @@ type Org struct {
 	// author may edit or delete it; 0 means no limit.
 	EditLimit   time.Duration `json:"editLimit"`
 	DeleteLimit time.Duration `json:"deleteLimit"`
+	// NoReceipts switches read receipts off in every channel.
+	NoReceipts bool `json:"noReceipts,omitempty"`
 }
 
 // User is a person, or a bot or agent, in the org.
@@ -149,6 +158,8 @@ type User struct {
 	Name        string `json:"name"`
 	Role        Role   `json:"role"`
 	Deactivated bool   `json:"deactivated,omitempty"`
+	// NoReceipts: the user sends no read receipts (and is shown none).
+	NoReceipts bool `json:"noReceipts,omitempty"`
 }
 
 // Group holds channels. Channels need none.
@@ -176,8 +187,10 @@ type Channel struct {
 	BridgePublic bool      `json:"bridgePublic,omitempty"`
 	Topics       TopicMode `json:"topics"`
 	Archived     bool      `json:"archived,omitempty"`
-	CreatedBy    string    `json:"createdBy"`
-	Created      time.Time `json:"created"`
+	// NoReceipts switches read receipts off in the channel.
+	NoReceipts bool      `json:"noReceipts,omitempty"`
+	CreatedBy  string    `json:"createdBy"`
+	Created    time.Time `json:"created"`
 	// LastSeq is the sequence number of the channel's newest message.
 	LastSeq int64 `json:"lastSeq"`
 	// Members are the members' user IDs; set in snapshots and channel
@@ -341,6 +354,8 @@ type ChannelUpdate struct {
 	GroupID  *string    `json:"groupId,omitempty"`
 	Topics   *TopicMode `json:"topics,omitempty"`
 	Archived *bool      `json:"archived,omitempty"`
+	// NoReceipts switches read receipts off or on; admins only.
+	NoReceipts *bool `json:"noReceipts,omitempty"`
 }
 
 // Members are users to add to a channel.
@@ -434,6 +449,22 @@ type SearchHit struct {
 	Snippet string  `json:"snippet"`
 }
 
+// Receipt is how far a member read in a channel, or in one of its topics:
+// what read receipts are made of.
+type Receipt struct {
+	UserID    string `json:"userId"`
+	ChannelID string `json:"channelId"`
+	TopicID   string `json:"topicId,omitempty"`
+	Seq       int64  `json:"seq"`
+}
+
+// Seen reports whether a receipt covers a message: read in its channel,
+// or in its topic, as far as it.
+func (thisRef Receipt) Seen(message Message) bool {
+	return thisRef.ChannelID == message.ChannelID && thisRef.Seq >= message.Seq &&
+		(thisRef.TopicID == "" || thisRef.TopicID == message.TopicID)
+}
+
 // ReadMark moves a read pointer.
 type ReadMark struct {
 	ChannelID string `json:"channelId"`
@@ -454,6 +485,7 @@ type Event struct {
 	Topic   *Topic     `json:"topic,omitempty"`
 	Message *Message   `json:"message,omitempty"`
 	Read    *ReadState `json:"read,omitempty"`
+	Receipt *Receipt   `json:"receipt,omitempty"`
 	// Member is the user who joined or left, with Channel set.
 	Member string `json:"member,omitempty"`
 }
@@ -477,6 +509,8 @@ const (
 	MessageDeleted EventKind = "message.deleted"
 	MessageReacted EventKind = "message.reacted"
 	ReadMoved      EventKind = "read.moved"
+	// ReceiptMoved: another member read further (Receipt).
+	ReceiptMoved EventKind = "receipt.moved"
 )
 
 // The errors the server answers, matched with errors.Is on either side.

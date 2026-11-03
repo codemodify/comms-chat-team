@@ -148,3 +148,13 @@ func (thisRef serverStub) Search(ctx context.Context, in SearchQuery) (SearchRes
 func (thisRef serverStub) MarkRead(ctx context.Context, in ReadMark) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".MarkRead", in, nil)
 }
+
+func (thisRef serverStub) Receipts(ctx context.Context, in string) ([]Receipt, error) {
+	var out []Receipt
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Receipts", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) SendReceipts(ctx context.Context, in bool) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SendReceipts", in, nil)
+}

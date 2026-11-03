@@ -6,7 +6,7 @@ other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
-mentions and notifications, reactions, edits and deletes, files, an
+mentions and notifications, read receipts, reactions, edits and deletes, files, an
 importer of Slack exports, the bridges' core with a fake connector, and
 agents over MCP; the real platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
@@ -207,6 +207,23 @@ tells the UIs of a new one: a toast in the terminal, a desktop
 notification (a click opens the conversation), a browser notification
 once allowed, `@2` beside the channel and the message marked.
 
+# read receipts
+Under a conversation's newest message, who else read it: "✓ seen by @bob"
+in the terminal, "✓ Seen by Bob Smith" in the desktop and the web. They
+are the read pointers the server keeps anyway, so no write per message;
+another member reading further tells the channel at once. They are on
+unless switched off: by the org, by an admin for a channel, or by each
+user for themselves (who sends none sees none). Alt+E in the terminal,
+Conversation › Read receipts in the desktop, the switch under one's name in
+the web, or:
+
+```sh
+bin/comms-chat-teamd receipts --off                       # mine
+bin/comms-chat-teamd receipts --off --channel general     # a channel's, an admin
+bin/comms-chat-team-server receipts --off                 # the org's
+bin/comms-chat-teamd history --channel general --read     # print, and mark read
+```
+
 # the terminal UI
 With the client daemon serving:
 
@@ -242,6 +259,8 @@ bin/comms-chat-team-tui
 | Escape | from a topic or a thread back to the whole channel |
 | Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J | a direct message, a new channel, a new topic, join the channel open |
 | Alt+R, Alt+X | retry, discard the messages the server refused |
+| Alt+U, Alt+E | attach a file; read receipts on or off |
+| +, r, e, Delete, s, a (on a message) | 👍, react, edit, delete, save its files, approve an agent's |
 | Ctrl+Q | quit |
 
 A channel whose every message is in a topic asks for one when a message

@@ -40,6 +40,7 @@ type GUI struct {
 	newTopic string
 	topics   []chatapi.Topic
 	messages []chatapi.Message
+	receipts []chatapi.Receipt // how far the channel's other members read
 	more     bool
 	marked   map[string]int64
 	public   map[string]bool // bridged channels' composer: public replies, switched with Ctrl+P
@@ -190,6 +191,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("Send &publicly (bridged channels)", "Ctrl+P", thisRef.togglePublic),
 			item("Appro&ve an agent's message…", "Ctrl+Shift+A", func() { thisRef.act("approve", thisRef.transcript.selectedID()) }),
 			item("Attach a &file…", "Ctrl+U", thisRef.attachFile),
+			item("Read &receipts on or off", "", thisRef.toggleReceipts),
 			item("&Save the message's files", "Ctrl+Shift+S", func() { thisRef.act("save", thisRef.transcript.selectedID()) }),
 			&widgets.MenuItem{Separator: true},
 			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
@@ -298,14 +300,16 @@ func (thisRef *GUI) reload() {
 	}
 	var topics []chatapi.Topic
 	var page chatapi.HistoryPage
+	var receipts []chatapi.Receipt
 	if c := channelIn(state, channel); c != nil && (c.Member || !c.Private) {
 		topics, _ = thisRef.client.Topics(ctx, chatapi.TopicQuery{ChannelID: channel})
 		page, _ = thisRef.client.History(ctx, chatapi.HistoryQuery{ChannelID: channel, TopicID: topic, Limit: historyLimit})
+		receipts, _ = thisRef.client.Receipts(ctx, channel)
 	}
-	thisRef.post(func() { thisRef.apply(state, channel, topic, topics, page) })
+	thisRef.post(func() { thisRef.apply(state, channel, topic, topics, page, receipts) })
 }
 
-func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics []chatapi.Topic, page chatapi.HistoryPage) {
+func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics []chatapi.Topic, page chatapi.HistoryPage, receipts []chatapi.Receipt) {
 	thisRef.state = state
 	clear(thisRef.handles)
 	for _, user := range state.Users {
@@ -316,7 +320,7 @@ func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics [
 		thisRef.loadDraft()
 	}
 	if channel == thisRef.channel && topic == thisRef.topic {
-		thisRef.topics, thisRef.messages, thisRef.more = topics, page.Messages, page.More
+		thisRef.topics, thisRef.messages, thisRef.more, thisRef.receipts = topics, page.Messages, page.More, receipts
 		thisRef.shown = state.Known
 	}
 	for _, message := range page.Messages {
@@ -570,6 +574,15 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		if t, ok := threads[m.ID]; ok && thisRef.whole() {
 			notes = append(notes, fmt.Sprintf("↳ %d %s", t.Replies, plural(t.Replies, "reply", "replies")))
 		}
+		if i == len(thisRef.messages)-1 {
+			var who []string
+			for _, id := range seenBy(thisRef.receipts, m, thisRef.state.Me.ID) {
+				who = append(who, nameOf(thisRef.handles[id]))
+			}
+			if len(who) > 0 {
+				notes = append(notes, "✓ Seen by "+strings.Join(who, ", "))
+			}
+		}
 		e.note = strings.Join(notes, "    ")
 		out = append(out, e)
 		previous = &thisRef.messages[i]
@@ -604,6 +617,18 @@ func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 		e.meta += " · ⧗ awaiting approval"
 	}
 	return e
+}
+
+// seenBy returns who, besides its author and me, read as far as a
+// message, as the receipts tell.
+func seenBy(receipts []chatapi.Receipt, message chatapi.Message, me string) []string {
+	var who []string
+	for _, receipt := range receipts {
+		if receipt.Seen(message) && receipt.UserID != message.AuthorID && receipt.UserID != me && !slices.Contains(who, receipt.UserID) {
+			who = append(who, receipt.UserID)
+		}
+	}
+	return who
 }
 
 func nameOf(user chatapi.User) string {
@@ -1263,6 +1288,25 @@ func (thisRef *GUI) act(action, id string) {
 		}
 		thisRef.dialog("Delete the message?", label, nil, widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Delete", remove))
 	}
+}
+
+// toggleReceipts switches the user's read receipts: off, they send none
+// and are shown none.
+func (thisRef *GUI) toggleReceipts() {
+	send := thisRef.state.Me.NoReceipts
+	go func() {
+		err := thisRef.client.SendReceipts(thisRef.ctx, send)
+		thisRef.post(func() {
+			switch {
+			case err != nil:
+				thisRef.toast("Not switched: " + reason(err))
+			case send:
+				thisRef.toast("Read receipts on: people see what you read, you see what they read.")
+			default:
+				thisRef.toast("Read receipts off: you send none, and see none.")
+			}
+		})
+	}()
 }
 
 // attachFile asks for a file with desktop-ui's file dialog, uploads it,

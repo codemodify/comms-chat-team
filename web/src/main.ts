@@ -4,7 +4,7 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	newClient, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type State, type Topic,
+	newClient, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Receipt, type State, type Topic,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
@@ -19,6 +19,7 @@ interface Model {
 	newTopic: string; // a topic being started
 	topics: Topic[];
 	messages: Message[];
+	receipts: Receipt[]; // how far the channel's other members read
 	more: boolean;
 	firstUnread: number; // the seq the "new" line goes above, in the channel opened
 	marked: Map<string, number>;
@@ -28,7 +29,7 @@ interface Model {
 	blobs: Map<string, string>; // files read, as object URLs
 }
 
-const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map() };
+const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map() };
 let client: Client;
 
 // --- small helpers
@@ -127,17 +128,18 @@ async function reload(): Promise<void> {
 			model.state = state;
 			if (!model.channel) model.channel = firstChannel(state);
 			const channel = model.channel, topic = model.topic;
-			let topics: Topic[] = [], messages: Message[] = [], more = false;
+			let topics: Topic[] = [], messages: Message[] = [], receipts: Receipt[] = [], more = false;
 			const open = current();
 			if (open && (open.member || !open.private)) {
 				topics = (await client.Topics({ channelId: channel })) ?? [];
 				const page = await client.History({ channelId: channel, topicId: topic || undefined, limit: historyLimit });
 				messages = page.messages ?? [];
 				more = page.more;
+				receipts = (await client.Receipts(channel).catch(() => [])) ?? [];
 				for (const m of messages) model.seen.set(m.id, m);
 			}
 			if (channel === model.channel && topic === model.topic) {
-				model.topics = topics; model.messages = messages; model.more = more;
+				model.topics = topics; model.messages = messages; model.more = more; model.receipts = receipts;
 			}
 			// A thread or a topic being started: open it once it exists.
 			for (const t of model.topics) {
@@ -358,7 +360,9 @@ function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement 
 function drawSidebar(): void {
 	const state = model.state!;
 	$("org").replaceChildren(state.known ? state.org.name : "comms-chat-team",
-		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state));
+		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state,
+			state.known ? h("button", { class: "receipts", title: "Read receipts: who saw what. Click to switch.", onclick: () => void toggleReceipts() },
+				state.me.noReceipts ? "receipts off" : "receipts on") : null));
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
 	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -428,12 +432,38 @@ function drawMessages(): void {
 		rows.push(messageRow(message, !!grouped, tag, whole() ? threads.get(message.id) : undefined));
 		previous = message;
 	}
+	// Who saw the newest message.
+	const last = model.messages[model.messages.length - 1];
+	if (last && previous === last) {
+		const who = seenBy(last);
+		if (who.length) rows.push(h("div", { class: "seen" }, "✓ Seen by " + who.map(nameOf).join(", ")));
+	}
 	for (const out of model.state?.outbox ?? []) {
 		if (out.message.channelId === channel.id && inView(out)) rows.push(outboxRow(out));
 	}
 	if (!rows.length) rows.push(h("div", { class: "empty" }, channel.member ? "No messages yet." : `You are not in #${channel.name}: Join to post.`));
 	list.replaceChildren(...rows);
 	if (follow) scrollToBottom();
+}
+
+// seenBy returns who, besides its author and the user, read as far as a
+// message, as the receipts tell.
+function seenBy(message: Message): string[] {
+	const who: string[] = [];
+	for (const r of model.receipts) {
+		const seen = r.channelId === message.channelId && r.seq >= message.seq && (!r.topicId || r.topicId === message.topicId);
+		if (seen && r.userId !== message.authorId && r.userId !== model.state?.me.id && !who.includes(r.userId)) who.push(r.userId);
+	}
+	return who;
+}
+
+// toggleReceipts switches the user's read receipts: off, they send none and are shown none.
+async function toggleReceipts(): Promise<void> {
+	const send = !!model.state?.me.noReceipts;
+	try {
+		await client.SendReceipts(send);
+		toast(send ? "Read receipts on: people see what you read, you see what they read." : "Read receipts off: you send none, and see none.");
+	} catch (error) { toast("Not switched: " + reason(error)); }
 }
 
 function messageRow(message: Message, grouped: boolean, tag: string, thread: Topic | undefined, root = false): HTMLElement {

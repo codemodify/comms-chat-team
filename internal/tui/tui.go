@@ -41,7 +41,8 @@ type TUI struct {
 	newTopic string // a topic being started, before it exists
 	topics   []chatapi.Topic
 	messages []chatapi.Message
-	more     bool // older messages than those shown
+	receipts []chatapi.Receipt // how far the channel's other members read
+	more     bool              // older messages than those shown
 	marked   map[string]int64
 	public   map[string]bool            // bridged channels' composer: public replies (else internal notes), switched with Ctrl+P
 	pending  []chatapi.File             // files uploaded for the next message
@@ -154,6 +155,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
 		{Name: "chat.public", Title: "Public/internal", Keys: []string{"ctrl+p"}, Run: thisRef.togglePublic},
 		{Name: "chat.attach", Title: "Attach", Keys: []string{"alt+u"}, Run: thisRef.attachFile},
+		{Name: "chat.receipts", Title: "Read receipts", Keys: []string{"alt+e"}, Run: thisRef.toggleReceipts},
 		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
 		{Name: "outbox.retry", Title: "Retry", Keys: []string{"alt+r"}, Run: func() { thisRef.outbox(true) }},
 		{Name: "outbox.discard", Title: "Discard", Keys: []string{"alt+x"}, Run: func() { thisRef.outbox(false) }},
@@ -247,6 +249,7 @@ type view struct {
 	topics         []chatapi.Topic
 	messages       []chatapi.Message
 	more           bool
+	receipts       []chatapi.Receipt
 }
 
 // reload reads the state and the conversation open, and shows them.
@@ -287,6 +290,7 @@ func (thisRef *TUI) read(ctx context.Context, state clientapi.State, channel, to
 	if err == nil {
 		v.messages, v.more = page.Messages, page.More
 	}
+	v.receipts, _ = thisRef.client.Receipts(ctx, channel)
 	return v
 }
 
@@ -302,7 +306,7 @@ func (thisRef *TUI) apply(state clientapi.State, v view) {
 		thisRef.loadDraft()
 	}
 	if v.channel == thisRef.channel && v.topic == thisRef.topic {
-		thisRef.topics, thisRef.messages, thisRef.more = v.topics, v.messages, v.more
+		thisRef.topics, thisRef.messages, thisRef.more, thisRef.receipts = v.topics, v.messages, v.more, v.receipts
 	}
 	for _, message := range v.messages {
 		thisRef.seen[message.ID] = message
@@ -743,6 +747,17 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		it.note = strings.Join(notes, "   ")
 		items = append(items, it)
 	}
+	// Who saw the newest message.
+	if n := len(items); n > 0 && len(thisRef.messages) > 0 && items[n-1].id == thisRef.messages[len(thisRef.messages)-1].ID {
+		last := thisRef.messages[len(thisRef.messages)-1]
+		var who []string
+		for _, id := range seenBy(thisRef.receipts, last, thisRef.state.Me.ID) {
+			who = append(who, "@"+thisRef.handles[id])
+		}
+		if len(who) > 0 {
+			items[n-1].note = strings.TrimSpace(items[n-1].note + "   ✓ seen by " + strings.Join(who, ", "))
+		}
+	}
 	for _, out := range thisRef.state.Outbox {
 		if out.Message.ChannelID != channel.ID || !thisRef.inView(out.Message) {
 			continue
@@ -790,6 +805,18 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 		it.tag = "⧗ awaiting approval (a)"
 	}
 	return it
+}
+
+// seenBy returns who, besides its author and me, read as far as a
+// message, as the receipts tell.
+func seenBy(receipts []chatapi.Receipt, message chatapi.Message, me string) []string {
+	var who []string
+	for _, receipt := range receipts {
+		if receipt.Seen(message) && receipt.UserID != message.AuthorID && receipt.UserID != me && !slices.Contains(who, receipt.UserID) {
+			who = append(who, receipt.UserID)
+		}
+	}
+	return who
 }
 
 // reactionsText is a message's reactions: "👍 2  🎉 1".
@@ -892,6 +919,25 @@ func (thisRef *TUI) act(action, id string) {
 			})
 		})
 	}
+}
+
+// toggleReceipts switches the user's read receipts: off, they send none
+// and are shown none.
+func (thisRef *TUI) toggleReceipts() {
+	send := thisRef.state.Me.NoReceipts
+	thisRef.app.Go(func(ctx context.Context) {
+		err := thisRef.client.SendReceipts(ctx, send)
+		thisRef.app.Do(func() {
+			switch {
+			case err != nil:
+				widgets.Notify(thisRef.app, "Not switched: "+message(err), widgets.Failure)
+			case send:
+				widgets.Notify(thisRef.app, "Read receipts on: people see what you read, you see what they read.", widgets.Success)
+			default:
+				widgets.Notify(thisRef.app, "Read receipts off: you send none, and see none.", widgets.Success)
+			}
+		})
+	})
 }
 
 // attachFile asks for a file's path, uploads it, and keeps it for the
