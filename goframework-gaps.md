@@ -277,6 +277,22 @@ caller gives, which terminal-ui-widgets' view and any custom-painted
 list could share; and a desktop-ui painter of those lines (with an
 oblique face) for views that are not editors.
 
+### 14. No web feed codec; no ISO-8859 or Windows code pages
+
+Following a blog or a release page means reading RSS 2.0, RSS 1.0 (RDF)
+and Atom: three shapes of one thing, with their dates in RFC 822 or RFC
+3339 (and the variants feeds write), their text as escaped HTML, CDATA
+or XHTML, and their IDs (guid, rdf:about, id) to tell entries apart.
+Nothing in goframework.io reads them; comms-chat-team's bridge-feed
+reads them with encoding/xml (internal/bridges/feed). Many feeds are
+still in ISO-8859-1 or Windows-1252, and codecs-text-charsets has CP437
+and CS0 only: bridge-feed decodes Latin-1 itself and refuses the rest.
+Found against 3d9d868.
+
+Would fix it: a codecs-text-feed reading the three into one model (and
+writing them, for an app that publishes one), and codecs-text-charsets'
+ISO-8859 and Windows-125x pages with a CharsetReader for encoding/xml.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

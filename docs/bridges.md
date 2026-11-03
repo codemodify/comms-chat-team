@@ -339,6 +339,12 @@ mentions elsewhere, private threads) and its own posts, paged with
 sent once each through `Idempotency-Key`; HTML read as text. Tested
 against a fake server. Not yet: edits and deletes read back, streaming.
 
+Then `bridge-feed` (internal/bridges/feed), the room-less, read-only
+end: an RSS 2.0, RSS 1.0 or Atom feed, an entry a topic, polled with
+the ETag and Last-Modified the cursor keeps (and the entries read, as
+feeds keep no order). Tested against a fake server, alone and through
+the bridge host.
+
 Now: the model (section 3), `bridgeapi` (section 4), the bridge host in
 the server, intake (stream, poll, webhook), the outbound queue, the
 composer modes and preflight, publish groups, and a **fake connector**

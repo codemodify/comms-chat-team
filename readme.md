@@ -7,7 +7,7 @@ other chat networks.
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
 mentions and notifications, read receipts, reactions, edits and deletes, files,
-importers of Slack, Mattermost and Zulip exports, the bridges with connectors to Bluesky and Mastodon, and
+importers of Slack, Mattermost and Zulip exports, the bridges with connectors to Bluesky, Mastodon and web feeds, and
 agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
@@ -198,6 +198,15 @@ name (`connectors`). The real platforms come one at a time
   however often it is retried (Idempotency-Key). Settings `instance`
   (https://mastodon.social) and `poll`; credentials `token=`, an access
   token with the read and write scopes (Preferences › Development).
+- `bridge-feed`: a web feed (RSS 2.0, RSS 1.0, Atom), read-only: each
+  entry a topic, its summary and link the first message. It asks every
+  15 minutes (`poll`, in seconds) with the validators it was last given,
+  so an unchanged feed costs a 304; the first read takes the newest 10
+  (`first`). Nothing is sent to a feed: a public message is refused.
+
+  ```sh
+  bin/comms-chat-team-server bridge add --channel releases --connector bridge-feed --settings url=https://go.dev/blog/feed.atom
+  ```
 - `bridge-fake`: a platform that is a folder, for trying the bridges:
   what happens there is a line appended to its `inbox.jsonl`, what it
   publishes appears in its `outbox.jsonl`.
