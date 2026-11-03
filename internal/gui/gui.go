@@ -57,6 +57,7 @@ type GUI struct {
 	topicList   *widgets.ListView
 	composer    *widgets.TextField
 	status      *widgets.StatusBar
+	searchList  *widgets.ListView // the search's results, while it shows
 
 	dirty   chan struct{}
 	loading sync.Mutex
@@ -150,6 +151,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 	return widgets.NewMenuBar(
 		widgets.NewMenu("&Chat",
 			item("&Switch to…", "Ctrl+K", thisRef.switcher),
+			item("Searc&h…", "Ctrl+F", thisRef.search),
 			item("&Next channel", "Alt+Down", func() { thisRef.step(1, false) }),
 			item("&Previous channel", "Alt+Up", func() { thisRef.step(-1, false) }),
 			item("Next &unread", "Alt+A", func() { thisRef.step(1, true) }),
@@ -309,7 +311,9 @@ func (thisRef *GUI) drawSidebar() {
 		thisRef.org.SetText(thisRef.state.Org.Name)
 	}
 	thisRef.rows = thisRef.rows[:0]
-	byName := func(a, b *clientapi.Channel) int { return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) }
+	byName := func(a, b *clientapi.Channel) int {
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	}
 	grouped := map[string][]*clientapi.Channel{}
 	for i := range thisRef.state.Channels {
 		c := &thisRef.state.Channels[i]
@@ -429,7 +433,9 @@ func (thisRef *GUI) drawMessages() {
 	}
 }
 
-func (thisRef *GUI) whole() bool { return thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == "" }
+func (thisRef *GUI) whole() bool {
+	return thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == ""
+}
 
 // entries are the messages of the conversation open, and the outbox's for
 // it, as the transcript shows them.
@@ -815,27 +821,36 @@ func (thisRef *GUI) toast(text string) {
 	widgets.ShowToast(thisRef.root, text, widgets.ToastWarning, 4*time.Second)
 }
 
+// dialog shows a modal card: its body (fields, a list) above its buttons,
+// as desktop-ui lays a dialog out, focus on first.
+func (thisRef *GUI) dialog(title string, body widget.Component, first widget.Component, actions ...widget.Component) {
+	card := widgets.NewPanel(title, widgets.DialogContent(body, actions...))
+	card.Window, card.Raised = true, true
+	card.OnClose = func() { widget.DismissOverlay(thisRef.root) }
+	overlay := widgets.NewOverlay(card)
+	overlay.Modal = true
+	overlay.InitialFocus = first
+	widget.ShowOverlay(thisRef.root, overlay)
+}
+
+func (thisRef *GUI) close() { widget.DismissOverlay(thisRef.root) }
+
 // ask asks for a line of text in a dialog, and gives it to then.
 func (thisRef *GUI) ask(title, question, action string, then func(string)) {
 	field := widgets.NewTextField("", "", nil)
 	field.SetAccessibleName(title)
-	var overlay *widgets.Overlay
 	done := func() {
 		text := strings.TrimSpace(field.Text)
-		widget.DismissOverlay(thisRef.root)
+		thisRef.close()
 		if text != "" {
 			then(text)
 		}
 	}
 	field.OnSubmit = func(string) { done() }
-	card := widgets.DialogCard(title, question,
-		widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }),
-		widgets.NewButton(action, done))
-	card.Content().Add(field)
-	overlay = widgets.NewOverlay(card)
-	overlay.Modal = true
-	overlay.InitialFocus = field
-	widget.ShowOverlay(thisRef.root, overlay)
+	label := widgets.NewLabel(question)
+	label.Wrap = true
+	thisRef.dialog(title, widgets.NewColumn(label, field).WithGap(10), field,
+		widgets.NewButton("Cancel", thisRef.close), widgets.NewButton(action, done))
 }
 
 func (thisRef *GUI) newTopicDialog() {
@@ -870,7 +885,7 @@ func (thisRef *GUI) newChannel() {
 		if c := thisRef.current(); c != nil {
 			channel.GroupID = c.GroupID
 		}
-		widget.DismissOverlay(thisRef.root)
+		thisRef.close()
 		if channel.Name == "" {
 			return
 		}
@@ -887,16 +902,8 @@ func (thisRef *GUI) newChannel() {
 		}()
 	}
 	name.OnSubmit = func(string) { create() }
-	card := widgets.DialogCard("New channel", "Its name, and who may read it.",
-		widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }),
-		widgets.NewButton("Create", create))
-	card.Content().Add(name)
-	card.Content().Add(private)
-	card.Content().Add(required)
-	overlay := widgets.NewOverlay(card)
-	overlay.Modal = true
-	overlay.InitialFocus = name
-	widget.ShowOverlay(thisRef.root, overlay)
+	thisRef.dialog("New channel", widgets.NewColumn(widgets.NewLabel("Its name, and who may read it."), name, private, required).WithGap(10), name,
+		widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Create", create))
 }
 
 func (thisRef *GUI) switcher() {
@@ -936,13 +943,80 @@ func (thisRef *GUI) switcher() {
 	field.OnSubmit = func(string) { go_(list.Selected) }
 	list.OnActivate = go_
 	fill("")
-	card := widgets.DialogCard("Switch to", "", widgets.NewButton("Cancel", func() { widget.DismissOverlay(thisRef.root) }))
-	card.Content().Add(field)
-	card.Content().Add(widgets.NewHeightBox(240, list))
-	overlay := widgets.NewOverlay(card)
-	overlay.Modal = true
-	overlay.InitialFocus = field
-	widget.ShowOverlay(thisRef.root, overlay)
+	thisRef.dialog("Switch to", widgets.NewColumn(field, widgets.NewHeightBox(240, list)).WithGap(10), field,
+		widgets.NewButton("Cancel", thisRef.close))
+}
+
+// search finds messages (on Return), and opens the conversation of the
+// one chosen.
+func (thisRef *GUI) search() {
+	field := widgets.NewTextField("", "words, from:@handle, in:#channel, before:2026-11-03", nil)
+	field.SetAccessibleName("Search")
+	note := widgets.NewLabel("Return searches.")
+	var hits []chatapi.SearchHit
+	list := widgets.NewListView(0, func(i int) string {
+		if i >= len(hits) {
+			return ""
+		}
+		hit := hits[i]
+		snippet := strings.NewReplacer("\x02", "", "\x03", "", "\n", " ").Replace(hit.Snippet)
+		where := "#" + channelName(thisRef.state, hit.Message.ChannelID)
+		return where + "  " + nameOf(thisRef.handles[hit.Message.AuthorID]) + ":  " + snippet
+	}, nil)
+	list.ItemDetail = func(i int) string {
+		if i < len(hits) {
+			return hits[i].Message.Created.Local().Format("Jan 2 15:04")
+		}
+		return ""
+	}
+	list.SetAccessibleName("Messages found")
+	open := func(i int) {
+		if i < 0 || i >= len(hits) {
+			return
+		}
+		m := hits[i].Message
+		widget.DismissOverlay(thisRef.root)
+		thisRef.openChannel(m.ChannelID)
+		if m.TopicID != "" {
+			thisRef.openTopic(m.TopicID)
+		}
+		thisRef.composer.RequestFocus()
+	}
+	list.OnActivate = open
+	field.OnSubmit = func(text string) {
+		note.SetText("Searching…")
+		go func() {
+			results, err := thisRef.client.Search(thisRef.ctx, chatapi.SearchQuery{Query: text, Limit: 100})
+			thisRef.post(func() {
+				if err != nil {
+					note.SetText(reason(err))
+					return
+				}
+				hits = results.Hits
+				list.Count, list.Selected = len(hits), 0
+				list.RequestLayout()
+				list.Invalidate()
+				switch {
+				case len(hits) == 0:
+					note.SetText("Nothing found.")
+				case results.More:
+					note.SetText(fmt.Sprintf("The newest %d found; more with other words.", len(hits)))
+				default:
+					note.SetText(fmt.Sprintf("%d found. Down to the results, Return opens one.", len(hits)))
+				}
+			})
+		}()
+	}
+	thisRef.dialog("Search", widgets.NewColumn(field, note, widgets.NewWidthBox(720, widgets.NewHeightBox(320, list))).WithGap(8), field,
+		widgets.NewButton("Close", thisRef.close))
+	thisRef.searchList = list
+}
+
+func channelName(state clientapi.State, id string) string {
+	if c := channelIn(state, id); c != nil {
+		return c.Name
+	}
+	return ""
 }
 
 func (thisRef *GUI) join() {

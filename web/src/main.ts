@@ -267,14 +267,18 @@ function draw(): void {
 	if (!state) return;
 	if (!root.querySelector(".app")) {
 		root.replaceChildren(h("div", { class: "app" },
-			h("nav", { class: "side" }, h("div", { class: "org", id: "org" }), h("div", { class: "channels", id: "channels" }),
+			h("nav", { class: "side" }, h("div", { class: "org", id: "org" }),
+				h("input", { class: "find", type: "search", placeholder: "Search (Ctrl+F)", onkeydown: (e: KeyboardEvent) => {
+					if (e.key === "Enter") { const field = e.target as HTMLInputElement; search(field.value); field.value = ""; }
+				} }),
+				h("div", { class: "channels", id: "channels" }),
 				h("button", { class: "add", onclick: () => void newChannel() }, "+ New channel"),
 				h("div", { class: "status", id: "status" })),
 			h("main", { class: "main" }, h("div", { class: "header", id: "header" }),
 				h("div", { class: "messages", id: "messages", onscroll: onScroll }),
 				h("div", { class: "composer" },
 					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => fitComposer(e.target as HTMLTextAreaElement) }),
-					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Alt+↑↓ channels · Esc leaves a thread"))),
+					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Esc leaves a thread"))),
 			h("aside", { class: "panel", id: "panel" })));
 		loadDraft();
 	}
@@ -542,6 +546,40 @@ function switcher(): void {
 	filter.focus();
 }
 
+// snippetNodes draws a search hit's snippet, its words found marked.
+function snippetNodes(snippet: string): Node[] {
+	const nodes: Node[] = [];
+	snippet.replace(/\n/g, " ").split("\x02").forEach((part, i) => {
+		const end = part.indexOf("\x03");
+		if (i === 0 || end < 0) { nodes.push(document.createTextNode(part)); return; }
+		nodes.push(h("mark", {}, part.slice(0, end)), document.createTextNode(part.slice(end + 1)));
+	});
+	return nodes;
+}
+
+function search(initial = ""): void {
+	const query = h("input", { type: "text", placeholder: "words, from:@handle, in:#channel, before:2026-11-03", value: initial });
+	const note = h("div", { class: "search-note" }, "Enter searches.");
+	const list = h("div", { class: "search-list" });
+	const run = async () => {
+		note.textContent = "Searching…";
+		try {
+			const results = await client.Search({ query: query.value, limit: 100 });
+			const hits = results.hits ?? [];
+			note.textContent = hits.length === 0 ? "Nothing found." : results.more ? `The newest ${hits.length} found; more with other words.` : `${hits.length} found.`;
+			list.replaceChildren(...hits.map((hit) => h("button", {
+				onclick: () => { box.close(); open(hit.message.channelId, hit.message.topicId ?? ""); },
+			}, h("span", { class: "where" }, "#" + (channels().find((c) => c.id === hit.message.channelId)?.name ?? "") + " · " + nameOf(hit.message.authorId) + " · " + clockTime(hit.message.created)),
+				h("span", { class: "snippet" }, ...snippetNodes(hit.snippet)))));
+		} catch (error) { note.textContent = reason(error); }
+	};
+	query.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } });
+	const box = dialog("Search", [query, note, list], []);
+	box.classList.add("search");
+	query.focus();
+	if (initial) void run();
+}
+
 async function join(): Promise<void> {
 	const channel = current();
 	if (!channel) return;
@@ -551,6 +589,7 @@ async function join(): Promise<void> {
 document.addEventListener("keydown", (event) => {
 	if (document.querySelector("dialog[open]")) return;
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
+	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
 	else if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); step(1, false); }
 	else if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); step(-1, false); }
 	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }

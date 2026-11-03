@@ -148,7 +148,9 @@ func (thisRef *window) texts() []string {
 }
 
 func (thisRef *window) shows(text string) func() bool {
-	return func() bool { return slices.ContainsFunc(thisRef.texts(), func(t string) bool { return strings.Contains(t, text) }) }
+	return func() bool {
+		return slices.ContainsFunc(thisRef.texts(), func(t string) bool { return strings.Contains(t, text) })
+	}
 }
 
 // shot paints the window to a PNG in the test's output folder, when
@@ -232,4 +234,20 @@ func TestGUI(t *testing.T) {
 	})
 	w.waitFor("the message in the topic", w.shows("The invoice total is wrong"))
 	w.shot("3-topic.png")
+
+	// Search: the dialog, Return, the results; Return on one opens it.
+	w.gui.step(-1, false) // back to #general
+	w.waitFor("#general again", func() bool { return w.gui.title.Text == "# general" })
+	w.gui.search()
+	w.session.Type("invoice")
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("a result", func() bool { return w.gui.searchList != nil && w.gui.searchList.Count == 1 })
+	if got := w.gui.searchList.ItemText(0); !strings.Contains(got, "#support") || !strings.Contains(got, "The invoice total is wrong") {
+		t.Fatalf("the result: %q", got)
+	}
+	w.shot("4-search.png")
+	w.gui.searchList.OnActivate(0)
+	w.waitFor("the topic opened from the result", func() bool {
+		return strings.Contains(w.gui.title.Text, "# support") && strings.Contains(w.gui.title.Text, "Billing")
+	})
 }

@@ -171,6 +171,21 @@ export interface Revision {
 	replaced: string;
 }
 
+export interface SearchHit {
+	message: Message;
+	snippet: string;
+}
+
+export interface SearchQuery {
+	query: string;
+	limit?: number;
+}
+
+export interface SearchResults {
+	hits: SearchHit[] | null;
+	more: boolean;
+}
+
 export interface State {
 	connection: Connection;
 	known: boolean;
@@ -243,6 +258,7 @@ export interface Client {
 	LeaveChannel(input: string, options?: CallOptions): Promise<void>;
 	MarkRead(input: ReadMark, options?: CallOptions): Promise<void>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
+	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
 	SetDraft(input: Draft, options?: CallOptions): Promise<void>;
 	State(options?: CallOptions): Promise<State>;
@@ -269,6 +285,7 @@ export function newClient(caller: Caller): Client {
 		LeaveChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".LeaveChannel", { value: input }, "none", options) as Promise<void>,
 		MarkRead: (input: ReadMark, options?: CallOptions) => caller.call(ClientAPI + ".MarkRead", { value: input }, "none", options) as Promise<void>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
+		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
 		SetDraft: (input: Draft, options?: CallOptions) => caller.call(ClientAPI + ".SetDraft", { value: input }, "none", options) as Promise<void>,
 		State: (options?: CallOptions) => caller.call(ClientAPI + ".State", {}, "value", options) as Promise<State>,
@@ -294,6 +311,7 @@ export interface ClientImplementation {
 	LeaveChannel(input: string, context: HandlerContext): Promise<void> | void;
 	MarkRead(input: ReadMark, context: HandlerContext): Promise<void> | void;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
+	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
 	SetDraft(input: Draft, context: HandlerContext): Promise<void> | void;
 	State(context: HandlerContext): Promise<State> | State;
@@ -322,6 +340,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 			LeaveChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LeaveChannel(input as string, context) },
 			MarkRead: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MarkRead(input as ReadMark, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
+			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },
 			SetDraft: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetDraft(input as Draft, context) },
 			State: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.State(context) },

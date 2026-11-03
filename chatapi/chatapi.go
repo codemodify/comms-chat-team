@@ -76,6 +76,12 @@ type Server interface {
 	// EditHistory returns a message's earlier texts, the oldest first.
 	EditHistory(ctx context.Context, messageID string) ([]Revision, error)
 
+	// Search finds the messages the user may read whose text has the
+	// words asked, the newest first. The query is words (each matched as a
+	// word's start, accents and case ignored) and operators: from:@handle,
+	// in:#channel, topic:"title", before:2026-11-03, after:2026-11-01.
+	Search(ctx context.Context, query SearchQuery) (SearchResults, error)
+
 	// MarkRead moves the user's read pointer in a channel, or a topic,
 	// forward to a message's sequence number. It never moves back.
 	MarkRead(ctx context.Context, mark ReadMark) error
@@ -314,6 +320,27 @@ type HistoryPage struct {
 	// More says there are messages beyond the page, in the direction
 	// asked.
 	More bool `json:"more"`
+}
+
+// SearchQuery is a search: its text, as Server.Search reads it.
+type SearchQuery struct {
+	Query string `json:"query"`
+	// Limit bounds how many come back: 50 by default, 200 at most.
+	Limit int `json:"limit,omitempty"`
+}
+
+// SearchResults are the messages found, the newest first.
+type SearchResults struct {
+	Hits []SearchHit `json:"hits"`
+	// More says there are more than the limit.
+	More bool `json:"more"`
+}
+
+// SearchHit is a message found, with its words found marked in Snippet
+// between "\x02" and "\x03" (a UI draws them highlighted).
+type SearchHit struct {
+	Message Message `json:"message"`
+	Snippet string  `json:"snippet"`
 }
 
 // ReadMark moves a read pointer.

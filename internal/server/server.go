@@ -201,6 +201,10 @@ func (thisRef *Server) EditHistory(ctx context.Context, messageID string) ([]cha
 	return as(thisRef, ctx, func(a core.Actor) ([]chatapi.Revision, error) { return thisRef.core.EditHistory(ctx, a, messageID) })
 }
 
+func (thisRef *Server) Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.SearchResults, error) { return thisRef.core.Search(ctx, a, query) })
+}
+
 func (thisRef *Server) MarkRead(ctx context.Context, mark chatapi.ReadMark) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.MarkRead(ctx, a, mark) })
 }

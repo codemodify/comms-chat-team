@@ -146,6 +146,27 @@ CREATE TABLE event_log (
 );
 INSERT INTO event_log (id, pruned_through) VALUES (1, 0);
 `,
+	// 2: full-text search over the messages' text, kept by triggers: an
+	// edit replaces a message's words, a delete (its text emptied) takes
+	// them out.
+	`
+CREATE VIRTUAL TABLE messages_fts USING fts5(
+	text,
+	content='messages', content_rowid='rowid',
+	tokenize='unicode61 remove_diacritics 2'
+);
+INSERT INTO messages_fts(rowid, text) SELECT rowid, text FROM messages WHERE deleted = 0;
+CREATE TRIGGER messages_fts_insert AFTER INSERT ON messages BEGIN
+	INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER messages_fts_update AFTER UPDATE OF text ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+	INSERT INTO messages_fts(rowid, text) VALUES (new.rowid, new.text);
+END;
+CREATE TRIGGER messages_fts_delete AFTER DELETE ON messages BEGIN
+	INSERT INTO messages_fts(messages_fts, rowid, text) VALUES ('delete', old.rowid, old.text);
+END;
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

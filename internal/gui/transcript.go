@@ -3,11 +3,11 @@ package gui
 import (
 	"strings"
 
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
-	widgets "goframework.io/desktop-ui-widgets"
 	paint2d "goframework.io/graphics-paint2d"
 )
 
@@ -39,7 +39,7 @@ type transcript struct {
 	empty    string
 	activate func(id string)
 
-	scroll  *widgets.ScrollView // the view it is in
+	scroll *widgets.ScrollView // the view it is in
 
 	rows    []transcriptRow
 	laidFor float32

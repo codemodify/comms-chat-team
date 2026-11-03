@@ -101,6 +101,15 @@ dialog .buttons button.primary { background: var(--accent); color: #fff; border-
 .switch-list { max-height: 300px; overflow-y: auto; margin-top: 8px; }
 .switch-list button { display: block; width: 100%; text-align: left; padding: 5px 8px; border-radius: 4px; }
 .switch-list button.chosen { background: var(--accent); color: #fff; }
+.side .find { margin: 10px 12px 0; padding: 6px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,.18); background: rgba(255,255,255,.08); color: var(--side-text); font: inherit; font-size: 14px; }
+.side .find::placeholder { color: var(--side-muted); }
+dialog.search { width: min(760px, 90vw); }
+.search-note { color: var(--muted); font-size: 13px; margin: 8px 0; }
+.search-list { max-height: 55vh; overflow-y: auto; }
+.search-list button { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 6px; }
+.search-list button:hover { background: var(--hover); }
+.search-list .where { display: block; font-size: 12px; color: var(--muted); }
+.search-list mark { background: #f2c744; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
 .gate { display: grid; place-items: center; height: 100vh; text-align: center; color: var(--muted); padding: 20px; }
 .gate code { background: var(--hover); padding: 2px 6px; border-radius: 4px; color: var(--text); }
 </style>

@@ -161,6 +161,16 @@ func TestTUI(t *testing.T) {
 	driver.Press("escape")
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
+
+	// Search: Ctrl+F, words, Enter; Down and Enter open the conversation.
+	driver.Press("ctrl+f")
+	driver.Wait(shows(driver, "Search"))
+	driver.Type("invoice")
+	driver.Press("enter")
+	driver.Wait(shows(driver, "1 found.", "#support @ana the invoice is wrong"))
+	t.Logf("search:\n%s", driver.Screen())
+	driver.Press("down", "enter")
+	driver.Wait(shows(driver, "#support › Billing"))
 	if texts := s.texts(t, s.general.ID); len(texts) != 4 {
 		t.Fatalf("#general on the server: %q", texts)
 	}

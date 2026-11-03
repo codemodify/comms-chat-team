@@ -516,3 +516,7 @@ func (thisRef *Daemon) UpdateTopic(ctx context.Context, update chatapi.TopicUpda
 func (thisRef *Daemon) EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error) {
 	return call(thisRef, func(s chatapi.Server) ([]chatapi.Revision, error) { return s.EditHistory(ctx, messageID) })
 }
+
+func (thisRef *Daemon) Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.SearchResults, error) { return s.Search(ctx, query) })
+}

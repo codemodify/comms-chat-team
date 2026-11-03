@@ -73,6 +73,7 @@ type Client interface {
 	AddMembers(ctx context.Context, members chatapi.Members) error
 	UpdateTopic(ctx context.Context, update chatapi.TopicUpdate) (chatapi.Topic, error)
 	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
+	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
 }
 
 // Connection is the client daemon's link to the server.

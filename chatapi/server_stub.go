@@ -108,6 +108,12 @@ func (thisRef serverStub) EditHistory(ctx context.Context, in string) ([]Revisio
 	return out, err
 }
 
+func (thisRef serverStub) Search(ctx context.Context, in SearchQuery) (SearchResults, error) {
+	var out SearchResults
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Search", in, &out)
+	return out, err
+}
+
 func (thisRef serverStub) MarkRead(ctx context.Context, in ReadMark) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".MarkRead", in, nil)
 }

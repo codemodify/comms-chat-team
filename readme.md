@@ -5,8 +5,8 @@ hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
-(terminal, web, desktop) are built; search, files, notifications and the
-bridges come next. The design is
+(terminal, web, desktop) are built, with search; mentions and
+notifications, reactions, files and the bridges come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -102,6 +102,13 @@ bin/comms-chat-teamd history --channel general
 bin/comms-chat-teamd watch
 ```
 
+# search
+Every UI searches the messages its user may read (Ctrl+F): words, matched
+as a word's start, accents and case ignored, the newest first, the words
+found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
+fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
+messages with SQLite's FTS5 as they are posted, edited and deleted.
+
 # the terminal UI
 With the client daemon serving:
 
@@ -130,6 +137,7 @@ bin/comms-chat-team-tui
 | --- | --- |
 | Enter, Alt+Enter | send; a new line |
 | Ctrl+K | switch to a channel, filtered as typed |
+| Ctrl+F | search the messages: words, `from:@handle`, `in:#channel`, `topic:"title"`, `before:2026-11-03`, `after:` |
 | Alt+Up, Alt+Down, Alt+A | the channel before, after, the next with messages unread |
 | Tab | between the channels, the messages, the topics and the composer |
 | Up, Down, then Enter (in the messages) | select a message, open its thread |
@@ -155,7 +163,7 @@ The page's WebSocket (`ws://127.0.0.1:7481/clients`) admits that token
 only, and only from the page's origin: other users of the machine, and
 other sites in the browser, are refused. `"web": "off"` in the settings
 serves no page. Enter sends, Shift+Enter starts a line, Ctrl+K switches
-channel, Alt+Up and Alt+Down go through the channels, Alt+A to the next
+channel, Ctrl+F (or the box above the channels) searches, Alt+Up and Alt+Down go through the channels, Alt+A to the next
 unread one, Escape leaves a thread or a topic; a message's "Reply in
 thread" starts a thread.
 
@@ -171,7 +179,7 @@ bin/comms-chat-team --headless shot.png   # paints offscreen once the org is rea
 
 It needs cgo on Linux (Wayland and X11), as desktop-ui does. The commands
 are in its menus, their shortcuts working anywhere in the window: Ctrl+K
-switches channel, Alt+Up, Alt+Down and Alt+A go through the channels,
+switches channel, Ctrl+F searches, Alt+Up, Alt+Down and Alt+A go through the channels,
 Ctrl+N and Ctrl+T make a channel and a topic, Ctrl+J joins, Ctrl+R (or
 Return on a message selected with Up and Down) replies in its thread,
 Escape goes back to the channel, Alt+R and Alt+X retry and discard what was

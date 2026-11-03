@@ -109,7 +109,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	body := ui.Row(thisRef.sidebar, center, thisRef.topicList)
 	body.SetHeight(ui.Fill(1))
 	hints := widgets.NewKeyHints()
-	hints.SetCommands("textarea.submit", "chat.switch", "chat.nextUnread", "chat.next", "chat.newChannel", "chat.newTopic",
+	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newChannel", "chat.newTopic",
 		"messages.thread", "chat.back", "chat.join", "outbox.retry", "chat.quit")
 	thisRef.root = ui.Column(body, thisRef.status, hints)
 
@@ -122,6 +122,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.next", Title: "Next", Keys: []string{"alt+down"}, Run: func() { thisRef.step(1, false) }},
 		{Name: "chat.previous", Title: "Previous", Keys: []string{"alt+up"}, Run: func() { thisRef.step(-1, false) }},
 		{Name: "chat.nextUnread", Title: "Unread", Keys: []string{"alt+a"}, Run: func() { thisRef.step(1, true) }},
+		{Name: "chat.search", Title: "Search", Keys: []string{"ctrl+f"}, Run: thisRef.showSearch},
 		{Name: "chat.newChannel", Title: "New channel", Keys: []string{"ctrl+n"}, Run: thisRef.showNewChannel},
 		{Name: "chat.newTopic", Title: "New topic", Keys: []string{"ctrl+t"}, Run: thisRef.showNewTopic},
 		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
@@ -917,6 +918,74 @@ func (thisRef *TUI) showSwitcher() {
 	list.OnActivate(func(int) { open() })
 	dialog = widgets.ShowDialog(thisRef.app, "Switch to", ui.Column(filter, list))
 	filter.Focus()
+}
+
+// showSearch searches the messages as typed (on Enter), and opens the
+// conversation of the message chosen.
+func (thisRef *TUI) showSearch() {
+	var hits []chatapi.SearchHit
+	query := widgets.NewInput("words, from:@handle, in:#channel, before:2026-11-03")
+	note := widgets.NewLabel("Enter searches; Down to the results, Enter opens one.")
+	list := widgets.NewList(0, func(painter *ui.Painter, index int, style ui.Style) {
+		if index >= len(hits) {
+			return
+		}
+		hit := hits[index]
+		theme := painter.Theme()
+		where := "#" + nameOf(thisRef.state, hit.Message.ChannelID) + " @" + thisRef.handles[hit.Message.AuthorID] + " "
+		x := painter.Text(1, 0, where, mergeBackground(theme.Muted, style)) + 1
+		for i, part := range strings.Split(strings.ReplaceAll(hit.Snippet, "\n", " "), "\x02") {
+			found, rest, marked := strings.Cut(part, "\x03")
+			if i == 0 || !marked {
+				x += painter.Text(x, 0, part, style)
+				continue
+			}
+			x += painter.Text(x, 0, found, bold(mergeBackground(theme.Accent, style)))
+			x += painter.Text(x, 0, rest, style)
+		}
+	})
+	list.SetHeight(ui.Cells(14))
+	list.SetWidth(ui.Cells(90))
+	var dialog *widgets.Dialog
+	open := func(index int) {
+		if index < 0 || index >= len(hits) {
+			return
+		}
+		hit := hits[index].Message
+		dialog.Close()
+		thisRef.openChannel(hit.ChannelID)
+		if hit.TopicID != "" {
+			thisRef.openTopic(hit.TopicID)
+		}
+		thisRef.composer.Focus()
+	}
+	query.OnSubmit(func(text string) {
+		note.SetText("Searching…")
+		thisRef.app.Go(func(ctx context.Context) {
+			results, err := thisRef.client.Search(ctx, chatapi.SearchQuery{Query: text, Limit: 100})
+			thisRef.app.Do(func() {
+				if err != nil {
+					note.SetText(message(err))
+					return
+				}
+				hits = results.Hits
+				list.SetCount(len(hits))
+				list.SetSelected(0)
+				switch {
+				case len(hits) == 0:
+					note.SetText("Nothing found.")
+				case results.More:
+					note.SetText(fmt.Sprintf("The newest %d found; more with other words.", len(hits)))
+				default:
+					note.SetText(fmt.Sprintf("%d found.", len(hits)))
+				}
+			})
+		})
+	})
+	query.AddCommand(ui.Command{Name: "search.results", Keys: []string{"down"}, Run: func() { list.Focus() }})
+	list.OnActivate(open)
+	dialog = widgets.ShowDialog(thisRef.app, "Search", ui.Column(query, note, list))
+	query.Focus()
 }
 
 // showNewChannel asks for a channel's name and kind, and makes it, in the

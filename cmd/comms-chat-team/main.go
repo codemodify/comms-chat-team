@@ -21,10 +21,10 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/gui"
 	client "goframework.io/app-plugin/client"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
-	_ "goframework.io/desktop-ui-platform-all"               // Wayland and X11, Win32 or AppKit
-	_ "goframework.io/desktop-ui-text-complex"               // shaping, right-to-left text, colour emoji, font fallback
-	_ "goframework.io/desktop-ui-themes-all"                 // every look the person may have chosen
 	ui "goframework.io/desktop-ui"
+	_ "goframework.io/desktop-ui-platform-all" // Wayland and X11, Win32 or AppKit
+	_ "goframework.io/desktop-ui-text-complex" // shaping, right-to-left text, colour emoji, font fallback
+	_ "goframework.io/desktop-ui-themes-all"   // every look the person may have chosen
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )

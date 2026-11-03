@@ -78,6 +78,16 @@ already has, so permission filters are SQL joins), a query parser for
 `field:value` operators, quoting of user input (FTS5 syntax injection),
 highlighting, and a note on CJK (trigram).
 
+Built in the application meanwhile (internal/core/search.go, schema
+migration 2): an FTS5 table over the messages with external content, kept
+by three triggers (an edit's old words out, a delete's tombstone out), and
+filled from the messages a database already had; a query parser for
+`from:`, `in:`, `topic:` (quoted values), `before:`, `after:`, each a SQL
+filter; every other word quoted and matched as a prefix, so FTS5's syntax
+typed (`OR`, `NEAR(…)`, `"`, `*`, `-`, `col:`) is only text; the reader's
+permissions as a join; snippets with marks. That is what a search module
+would hold, beside the dialect.
+
 ### 4. No authentication building blocks
 
 No module does password hashing, TOTP, WebAuthn/passkeys, or OAuth 2.0 /

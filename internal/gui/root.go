@@ -23,7 +23,9 @@ func newRoot(child widget.Component, onKey func(widget.KeyEvent) bool) *root {
 	return r
 }
 
-func (thisRef *root) Measure(c layout.Constraints) paint2d.Point { return thisRef.Children()[0].Measure(c) }
+func (thisRef *root) Measure(c layout.Constraints) paint2d.Point {
+	return thisRef.Children()[0].Measure(c)
+}
 
 func (thisRef *root) Arrange(r paint2d.Rect) {
 	thisRef.SetBounds(r)
@@ -34,7 +36,9 @@ func (thisRef *root) Paint(ctx *paint2d.Context) {
 	ctx.DrawRect(thisRef.LocalBounds(), paint2d.Fill(thisRef.Look().Palette().Background))
 }
 
-func (thisRef *root) KeyPress(e widget.KeyEvent) bool { return thisRef.onKey != nil && thisRef.onKey(e) }
+func (thisRef *root) KeyPress(e widget.KeyEvent) bool {
+	return thisRef.onKey != nil && thisRef.onKey(e)
+}
 
 // handleKey is the window's own keys.
 func (thisRef *GUI) handleKey(e widget.KeyEvent) bool {
