@@ -20,6 +20,7 @@ import (
 	"goframework.io/app-spec/protocol"
 	"goframework.io/desktop-ui-widgets/uitest"
 	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/widget"
 	"goframework.io/events"
 	paint2d "goframework.io/graphics-paint2d"
 	disk "goframework.io/vfs-source-disk"
@@ -191,6 +192,23 @@ func TestGUI(t *testing.T) {
 	w.waitFor("#general and bob's messages", func() bool {
 		return w.gui.title.Text == "# general" && w.shows("switch in the cupboard")()
 	})
+	// A click on a link opens it; one beside it selects the message.
+	var opened []string
+	w.gui.opener = func(url string) { opened = append(opened, url) }
+	w.session.Layout()
+	found := false
+	bounds := w.gui.transcript.LocalBounds()
+	for y := bounds.Min.Y; y < bounds.Max.Y && !found; y += 2 {
+		for x := bounds.Min.X; x < bounds.Max.X && !found; x += 4 {
+			if w.gui.transcript.linkAt(paint2d.Pt(x, y)) == "https://acme.example/notes" {
+				w.gui.transcript.MousePress(widget.MouseEvent{Pos: paint2d.Pt(x, y)})
+				found = true
+			}
+		}
+	}
+	if !found || !slices.Equal(opened, []string{"https://acme.example/notes"}) {
+		t.Fatalf("the link: found %v, opened %v", found, opened)
+	}
 	if got := w.gui.rowText(0); got != "# general" {
 		t.Fatalf("the first channel: %q", got)
 	}

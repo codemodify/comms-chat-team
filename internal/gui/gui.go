@@ -18,6 +18,7 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/attach"
 	widgets "goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
 )
 
@@ -43,8 +44,9 @@ type GUI struct {
 	receipts []chatapi.Receipt // how far the channel's other members read
 	more     bool
 	marked   map[string]int64
-	public   map[string]bool // bridged channels' composer: public replies, switched with Ctrl+P
-	pending  []chatapi.File  // files uploaded for the next message
+	public   map[string]bool  // bridged channels' composer: public replies, switched with Ctrl+P
+	pending  []chatapi.File   // files uploaded for the next message
+	opener   func(url string) // opens links, when set (tests); else the desktop's opener
 	seen     map[string]chatapi.Message
 	shown    bool // a conversation was read and shown
 	rows     []sideRow
@@ -104,6 +106,7 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	thisRef.subtitle = widgets.NewLabel("")
 	thisRef.transcript = newTranscript()
 	thisRef.transcript.activate = func(id string) { thisRef.openThread(id) }
+	thisRef.transcript.openLink = func(url string) { thisRef.openLink(url) }
 	thisRef.scroll = widgets.NewScrollView(thisRef.transcript)
 	thisRef.transcript.scroll = thisRef.scroll
 	thisRef.composer = widgets.NewTextField("", "Message", nil)
@@ -958,6 +961,24 @@ func (thisRef *GUI) loadDraft() {
 }
 
 // --- dialogs
+
+// openLink opens a link of a message with the desktop's application for
+// it (the OpenURI portal, or xdg-open), never something a command line
+// reads as an option.
+func (thisRef *GUI) openLink(url string) {
+	if !platform.ValidOpenURI(url) {
+		return
+	}
+	if thisRef.opener != nil {
+		thisRef.opener(url)
+		return
+	}
+	go func() {
+		if err := platform.OpenURI(url, platform.OpenURIOptions{}); err != nil {
+			thisRef.post(func() { thisRef.toast("Not opened: " + err.Error()) })
+		}
+	}()
+}
 
 func (thisRef *GUI) toast(text string) {
 	widgets.ShowToast(thisRef.root, text, widgets.ToastWarning, 4*time.Second)

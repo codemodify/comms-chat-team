@@ -44,6 +44,8 @@ type transcript struct {
 	selected int
 	empty    string
 	activate func(id string)
+	// openLink follows a link clicked in a message.
+	openLink func(url string)
 
 	scroll *widgets.ScrollView // the view it is in
 
@@ -377,6 +379,10 @@ func (thisRef *transcript) reveal(i int) {
 // its thread.
 func (thisRef *transcript) MousePress(e widget.MouseEvent) bool {
 	thisRef.RequestFocus()
+	if link := thisRef.linkAt(e.Pos); link != "" && thisRef.openLink != nil {
+		thisRef.openLink(link)
+		return true
+	}
 	for i, row := range thisRef.rows {
 		if e.Pos.Y >= row.top && e.Pos.Y < row.top+row.h && thisRef.entries[i].id != "" {
 			thisRef.selected = i
@@ -388,6 +394,33 @@ func (thisRef *transcript) MousePress(e widget.MouseEvent) bool {
 }
 
 // selectedID is the message selected, or "".
+// linkAt is the link under a point of the transcript, as Paint lays the
+// text out; "" for none.
+func (thisRef *transcript) linkAt(at paint2d.Point) string {
+	lk := thisRef.Look()
+	b := thisRef.LocalBounds()
+	body := lk.Font()
+	x0 := b.Min.X + style.Dip(lk, gutter) + style.Dip(lk, avatarSize) + style.Dip(lk, avatarGap)
+	for i, row := range thisRef.rows {
+		y := b.Min.Y + row.top + thisRef.before(thisRef.entries[i], i == 0)
+		for _, line := range row.lines {
+			if at.Y >= y && at.Y < y+body.Height() {
+				x := x0
+				for _, run := range line {
+					w := thisRef.fontOf(run).Advance(run.Text)
+					if at.X >= x && at.X < x+w && run.Link != "" {
+						return run.Link
+					}
+					x += w
+				}
+				return ""
+			}
+			y += body.Height()
+		}
+	}
+	return ""
+}
+
 func (thisRef *transcript) selectedID() string {
 	if thisRef.selected < 0 || thisRef.selected >= len(thisRef.entries) {
 		return ""
