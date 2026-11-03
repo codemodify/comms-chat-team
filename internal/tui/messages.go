@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 
+	"github.com/codemodify/comms-chat-team/internal/mdlines"
+
 	colors "goframework.io/terminal-colors"
 	ui "goframework.io/terminal-ui"
 	"goframework.io/terminal/cells"
@@ -19,6 +21,10 @@ type item struct {
 	// tag is shown before the text: a topic's title.
 	tag  string
 	text string
+	// markdown: the text is read as Markdown; else drawn as it is.
+	markdown bool
+	// suffix is drawn muted after the text: " (edited)".
+	suffix string
 	// style is the text's: muted for a pending message, the error's for a
 	// failed one.
 	style   func(*ui.Theme) ui.Style
@@ -165,16 +171,37 @@ func (thisRef *messagePane) wrap(width int, theme *ui.Theme) {
 			used += thisRef.model.Width(span.Text)
 		}
 		indent = min(indent, width/2)
-		rows := wrapText(thisRef.model, it.text, width-used, width-indent)
-		for i, row := range rows {
-			spans := []ui.Span{}
-			if i == 0 {
-				spans = append(spans, head...)
-			} else {
-				spans = append(spans, ui.Span{Text: strings.Repeat(" ", indent)})
+		logical := mdlines.Plain(it.text)
+		if it.markdown {
+			logical = mdlines.Lines(it.text)
+		}
+		if it.suffix != "" {
+			last := &logical[len(logical)-1]
+			last.Runs = append(last.Runs, mdlines.Run{Text: it.suffix, Muted: true})
+		}
+		measure := cellWidth(thisRef.model)
+		for number, ml := range logical {
+			firstWidth := width - indent - int(mdlines.Measure(ml.First, measure))
+			if number == 0 {
+				firstWidth = width - used - int(mdlines.Measure(ml.First, measure))
 			}
-			spans = append(spans, ui.Span{Text: row, Style: style})
-			thisRef.lines = append(thisRef.lines, line{item: index, spans: spans})
+			restWidth := width - indent - int(mdlines.Measure(ml.Rest, measure))
+			rows := mdlines.Wrap(ml.Runs, measure, float32(max(firstWidth, 1)), float32(max(restWidth, 1)))
+			for i, row := range rows {
+				spans := []ui.Span{}
+				if number == 0 && i == 0 {
+					spans = append(spans, head...)
+				} else {
+					spans = append(spans, ui.Span{Text: strings.Repeat(" ", indent)})
+				}
+				if i == 0 {
+					spans = append(spans, spansOf(ml.First, style, theme)...)
+				} else {
+					spans = append(spans, spansOf(ml.Rest, style, theme)...)
+				}
+				spans = append(spans, spansOf(row, style, theme)...)
+				thisRef.lines = append(thisRef.lines, line{item: index, spans: spans})
+			}
 		}
 		if it.note != "" {
 			noteStyle := theme.Muted

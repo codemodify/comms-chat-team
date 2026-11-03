@@ -766,7 +766,7 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		if out.Message.ChannelID != channel.ID || !thisRef.inView(out.Message) {
 			continue
 		}
-		it := item{time: "     ", author: "@" + thisRef.state.Me.Handle, text: out.Message.Text,
+		it := item{time: "     ", author: "@" + thisRef.state.Me.Handle, text: out.Message.Text, markdown: true,
 			style: func(theme *ui.Theme) ui.Style { return theme.Muted }, note: "… sending"}
 		if out.State == clientapi.Failed {
 			it.note, it.noteBad = "✗ not sent: "+out.Error+" (Alt+R retries, Alt+X discards)", true
@@ -791,13 +791,14 @@ func (thisRef *TUI) inView(out clientapi.Outgoing) bool {
 }
 
 func (thisRef *TUI) messageItem(message chatapi.Message) item {
-	it := item{id: message.ID, time: message.Created.Local().Format("15:04"), author: "@" + thisRef.handles[message.AuthorID], text: message.Text}
+	it := item{id: message.ID, time: message.Created.Local().Format("15:04"), author: "@" + thisRef.handles[message.AuthorID], text: message.Text,
+		markdown: true}
 	if message.Deleted {
-		it.text = "(deleted)"
+		it.text, it.markdown = "(deleted)", false
 		it.style = func(theme *ui.Theme) ui.Style { return theme.Muted }
 	}
 	if message.Edited != nil && !message.Deleted {
-		it.text += " (edited)"
+		it.suffix = " (edited)"
 	}
 	if slices.Contains(message.Mentions, thisRef.state.Me.ID) {
 		it.style = func(theme *ui.Theme) ui.Style { return bold(theme.Warning) }

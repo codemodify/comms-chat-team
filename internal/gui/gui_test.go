@@ -59,7 +59,7 @@ func newStack(t *testing.T) *stack {
 	c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "acme-onboarding", GroupID: group.ID})
 	c.JoinChannel(ctx, s.bob, s.general.ID)
 	c.JoinChannel(ctx, s.bob, s.help.ID)
-	for i, text := range []string{"Morning all. The build machine is back up.", "It was the switch in the cupboard, again."} {
+	for i, text := range []string{"Morning all. The build machine is back up.", "It was the switch in the cupboard, again.\n**Fixed** with `make power`, _for now_ ~~forever~~: [the notes](https://acme.example/notes)\n> hold the door\n\n- one\n- two"} {
 		c.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: text, ClientMsgID: "b" + string(rune('0'+i))})
 	}
 
@@ -153,7 +153,7 @@ func (thisRef *window) waitFor(what string, done func() bool) {
 func (thisRef *window) texts() []string {
 	var texts []string
 	for _, e := range thisRef.gui.transcript.entries {
-		texts = append(texts, e.text)
+		texts = append(texts, e.text+e.suffix)
 	}
 	return texts
 }

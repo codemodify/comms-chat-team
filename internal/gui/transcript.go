@@ -3,6 +3,7 @@ package gui
 import (
 	"strings"
 
+	"github.com/codemodify/comms-chat-team/internal/mdlines"
 	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
@@ -14,18 +15,22 @@ import (
 // entry is one row of the transcript: a message, a message on its way,
 // or a line of the transcript's own.
 type entry struct {
-	id      string // the message's, to select it; "" for a row that cannot be
-	author  string
-	color   string // the avatar's, "#rrggbb"
-	meta    string // after the name: "@handle · 15:04"
-	tag     string // a topic's title, before the text
-	text    string
-	muted   bool   // a pending or deleted message
-	note    string // under the text: "↳ 2 replies", "Not sent: …"
-	noteBad bool
-	grouped bool // the author's previous message is just above: no header
-	root    bool // a thread's first message, drawn with a rule under it
-	mention bool // it mentions the user: marked at its side
+	id     string // the message's, to select it; "" for a row that cannot be
+	author string
+	color  string // the avatar's, "#rrggbb"
+	meta   string // after the name: "@handle · 15:04"
+	tag    string // a topic's title, before the text
+	text   string
+	// markdown: the text is read as Markdown (bold, code, links, quotes,
+	// lists); else drawn as it is.
+	markdown bool
+	suffix   string // drawn muted after the text: "  (edited)"
+	muted    bool   // a pending or deleted message
+	note     string // under the text: "↳ 2 replies", "Not sent: …"
+	noteBad  bool
+	grouped  bool // the author's previous message is just above: no header
+	root     bool // a thread's first message, drawn with a rule under it
+	mention  bool // it mentions the user: marked at its side
 }
 
 // transcript shows a conversation's messages, wrapped, as chat apps do:
@@ -51,7 +56,7 @@ type transcript struct {
 }
 
 type transcriptRow struct {
-	lines []string
+	lines [][]mdlines.Run // the text's rows, their marks (bullets, bars) in them
 	note  []string
 	top   float32
 	h     float32
@@ -114,16 +119,9 @@ func (thisRef *transcript) relayout(w float32) {
 	thisRef.rows = thisRef.rows[:0]
 	y := style.Dip(lk, 8)
 	for _, e := range thisRef.entries {
-		text := e.text
-		if e.tag != "" {
-			text = "‹" + e.tag + "›  " + text
-		}
-		var lines []string
-		if strings.TrimSpace(text) != "" {
-			lines = body.Wrap(text, textW)
-		}
+		lines := thisRef.wrapText(e, textW)
 		if len(lines) == 0 && e.note == "" {
-			lines = []string{""}
+			lines = [][]mdlines.Run{nil}
 		}
 		var note []string
 		if e.note != "" {
@@ -138,6 +136,110 @@ func (thisRef *transcript) relayout(w float32) {
 	}
 	thisRef.total = y + style.Dip(lk, 8)
 	thisRef.laidFor = w
+}
+
+// wrapText lays an entry's text (its tag before it, its suffix after)
+// out in rows w wide.
+func (thisRef *transcript) wrapText(e entry, w float32) [][]mdlines.Run {
+	if strings.TrimSpace(e.text) == "" && e.tag == "" {
+		return nil
+	}
+	logical := mdlines.Plain(e.text)
+	if e.markdown {
+		logical = mdlines.Lines(e.text)
+	}
+	if e.tag != "" {
+		logical[0].First = append([]mdlines.Run{{Text: "‹" + e.tag + "›  ", Muted: true}}, logical[0].First...)
+	}
+	if e.suffix != "" {
+		last := &logical[len(logical)-1]
+		last.Runs = append(last.Runs, mdlines.Run{Text: e.suffix, Muted: true})
+	}
+	measure := func(run mdlines.Run, text string) float32 { return thisRef.fontOf(run).Advance(text) }
+	var rows [][]mdlines.Run
+	for _, line := range logical {
+		wrapped := mdlines.Wrap(line.Runs, measure, max(w-mdlines.Measure(line.First, measure), 1), max(w-mdlines.Measure(line.Rest, measure), 1))
+		for i, row := range wrapped {
+			prefix := line.Rest
+			if i == 0 {
+				prefix = line.First
+			}
+			rows = append(rows, append(append([]mdlines.Run{}, prefix...), row...))
+		}
+	}
+	return rows
+}
+
+// fontOf is the face a run is drawn in: code monospaced, strong text
+// bold, the rest the body's.
+func (thisRef *transcript) fontOf(run mdlines.Run) *style.Font {
+	lk := thisRef.Look()
+	switch {
+	case run.Code:
+		if mono := lk.MonoFont(); mono != nil {
+			return mono
+		}
+	case run.Bold:
+		return lk.BoldFont()
+	case run.Muted:
+		return lk.MutedFont()
+	}
+	return lk.Font()
+}
+
+// drawRuns draws a row of runs from origin (its top left): emphasis
+// slanted (no italic face is bundled; slanted about the baseline, as
+// desktop-ui-richtext does), links in the accent and underlined, struck
+// text struck, code on a faint ground.
+func (thisRef *transcript) drawRuns(ctx *paint2d.Context, runs []mdlines.Run, origin paint2d.Point, color paint2d.Color) {
+	lk := thisRef.Look()
+	palette := lk.Palette()
+	body := lk.Font()
+	x := origin.X
+	for _, run := range runs {
+		font := thisRef.fontOf(run)
+		w := font.Advance(run.Text)
+		tint := color
+		switch {
+		case run.Muted:
+			tint = palette.TextMuted
+		case run.Link != "":
+			// The accent, made readable on the transcript's ground.
+			tint = style.ReadableOn(palette.Field, 4.5, palette.Accent, paint2d.RGB(0.1, 0.2, 0.55), paint2d.RGB(0.55, 0.75, 1))
+		}
+		if run.Bar {
+			// A line, which every face can draw.
+			middle := x + font.Advance(strings.TrimRight(run.Text, " "))/2
+			if strings.HasPrefix(run.Text, " ") {
+				middle = x + w/2
+			}
+			ctx.DrawRect(paint2d.XYWH(middle-1, origin.Y, max(2, body.Size/8), body.Height()), paint2d.Fill(palette.TextMuted.WithAlpha(0.6)))
+			x += w
+			continue
+		}
+		// Faces of other heights sit on the body's baseline.
+		top := origin.Y + body.Ascent - font.Ascent
+		if run.Code {
+			ctx.DrawRoundRect(paint2d.XYWH(x-1, origin.Y, w+2, body.Height()), 3, 3, paint2d.Fill(palette.Border.WithAlpha(0.35)))
+		}
+		if run.Italic {
+			ctx.Save()
+			k := float32(0.2)
+			ctx.Transform(paint2d.Matrix{A: 1, C: -k, D: 1, E: k * (origin.Y + body.Ascent)})
+			font.Draw(ctx, run.Text, paint2d.Pt(x, top), tint)
+			ctx.Restore()
+		} else {
+			font.Draw(ctx, run.Text, paint2d.Pt(x, top), tint)
+		}
+		line := max(1, body.Size/14)
+		if run.Link != "" && !run.Muted {
+			ctx.DrawRect(paint2d.XYWH(x, origin.Y+body.Ascent+line, w, line), paint2d.Fill(tint))
+		}
+		if run.Strike {
+			ctx.DrawRect(paint2d.XYWH(x, origin.Y+body.Ascent*0.62, w, line), paint2d.Fill(tint))
+		}
+		x += w
+	}
 }
 
 // before is the room above an entry: a gap and its header, or a small gap
@@ -197,7 +299,7 @@ func (thisRef *transcript) Paint(ctx *paint2d.Context) {
 			color = palette.TextMuted
 		}
 		for _, line := range row.lines {
-			body.Draw(ctx, line, paint2d.Pt(x, y), color)
+			thisRef.drawRuns(ctx, line, paint2d.Pt(x, y), color)
 			y += body.Height()
 		}
 		// Muted, which every look makes readable on its ground (an accent

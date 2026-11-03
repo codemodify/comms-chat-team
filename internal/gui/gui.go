@@ -592,7 +592,7 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		if item.Message.ChannelID != c.ID || !thisRef.inView(item.Message) {
 			continue
 		}
-		e := entry{author: nameOf(me), color: avatarColor(me.ID), meta: "@" + me.Handle, text: item.Message.Text, muted: true, note: "sending…"}
+		e := entry{author: nameOf(me), color: avatarColor(me.ID), meta: "@" + me.Handle, text: item.Message.Text, markdown: true, muted: true, note: "sending…"}
 		if item.State == clientapi.Failed {
 			e.note, e.noteBad = "Not sent: "+item.Error+" (Conversation › Retry or Discard)", true
 		}
@@ -603,11 +603,12 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 
 func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 	user := thisRef.handles[m.AuthorID]
-	e := entry{id: m.ID, author: nameOf(user), color: avatarColor(m.AuthorID), meta: "@" + user.Handle + " · " + m.Created.Local().Format("15:04"), text: m.Text}
+	e := entry{id: m.ID, author: nameOf(user), color: avatarColor(m.AuthorID), meta: "@" + user.Handle + " · " + m.Created.Local().Format("15:04"), text: m.Text,
+		markdown: true}
 	if m.Deleted {
-		e.text, e.muted = "(deleted)", true
+		e.text, e.muted, e.markdown = "(deleted)", true, false
 	} else if m.Edited != nil {
-		e.text += "  (edited)"
+		e.suffix = "  (edited)"
 	}
 	e.mention = slices.Contains(m.Mentions, thisRef.state.Me.ID)
 	if m.Public {

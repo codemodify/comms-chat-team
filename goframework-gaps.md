@@ -256,6 +256,27 @@ from the argument types, over Streamable HTTP and stdio, admitting by
 the same `Admit` as clienthost; a plugin could then be offered to agents
 as it is to clients.
 
+### 13. Markdown is laid out only inside widgets' own Markdown view
+
+A chat's message pane draws many short Markdown documents, each under
+its author and time, wrapped to the pane, inside the pane's own scrolling
+and selection. terminal-ui-widgets lays Markdown out well (bullets,
+quotes, code, links as hyperlinks), but only inside its `Markdown`
+widget, a scrolling view of one document: its renderer (`mdRenderer`,
+`mdLine`) is not exported. desktop-ui has no Markdown at all: its
+richtext reads HTML into an editor, again a widget of its own, and the
+desktop's looks bundle no italic face (richtext slants the upright one).
+comms-chat-team lays Markdown out itself (internal/mdlines: the
+codecs-text-markdown tree into lines of styled runs, wrapped by a width
+the UI measures), drawn by the TUI as spans and by the GUI with its
+fonts. Found against 6a3acec.
+
+Would fix it: codecs-text-markdown (or a small module beside it) laying a
+document out in styled lines at a width, measured by a function the
+caller gives, which terminal-ui-widgets' view and any custom-painted
+list could share; and a desktop-ui painter of those lines (with an
+oblique face) for views that are not editors.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |
