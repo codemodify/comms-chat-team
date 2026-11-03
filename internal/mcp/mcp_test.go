@@ -51,7 +51,7 @@ func TestTools(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	endpoint := httptest.NewServer(Handler(c, "test"))
+	endpoint := httptest.NewServer(Handler(c, "test", []string{"https://chat.example"}))
 	defer endpoint.Close()
 	id := 0
 	call := func(token, method string, params any) (map[string]any, int) {
@@ -82,6 +82,19 @@ func TestTools(t *testing.T) {
 
 	if _, status := call("cct_wrong", "initialize", map[string]any{}); status != http.StatusUnauthorized {
 		t.Fatalf("a wrong token: %d", status)
+	}
+	for origin, want := range map[string]int{"http://evil.example": http.StatusForbidden, "https://chat.example": http.StatusOK} {
+		request, _ := http.NewRequest(http.MethodPost, endpoint.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`))
+		request.Header.Set("Authorization", "Bearer "+botToken)
+		request.Header.Set("Origin", origin)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != want {
+			t.Fatalf("from %s: %d", origin, response.StatusCode)
+		}
 	}
 	answer, _ := call(botToken, "initialize", map[string]any{"protocolVersion": ProtocolVersion})
 	if answer["result"].(map[string]any)["protocolVersion"] != ProtocolVersion {

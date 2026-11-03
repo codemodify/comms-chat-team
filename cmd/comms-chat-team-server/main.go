@@ -523,7 +523,7 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 			return fmt.Errorf("serving agents (MCP) at %s: %w", settings.MCP, err)
 		}
 		mux := httpserver.NewMux(httpserver.Recover(nil))
-		mux.Handle("/mcp", mcp.Handler(thisRef.core, Version))
+		mux.Handle("/mcp", mcp.Handler(thisRef.core, Version, settings.Origins))
 		thisRef.mcp = &httpserver.Server{HTTP: &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}}
 		go thisRef.mcp.Serve(listener)
 		a.Log.Infof("serving agents (MCP) at http://%s/mcp", listener.Addr())

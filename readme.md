@@ -192,7 +192,9 @@ An AI agent is a member with the bot role, reaching the org over MCP
 setting `mcp`; `off` for none), its device token as the bearer token. It
 sees and does what its member may: the tools `list_channels`,
 `read_messages`, `search_messages`, `my_mentions`, `send_message` and
-`react`. An agent's public message in a bridged channel does not go to
+`react`. A web page's request is refused unless its origin is in the
+settings' `origins` (against DNS rebinding). An agent's public message
+in a bridged channel does not go to
 the platform: it waits, internal and marked awaiting approval, until a
 person in the channel approves it (`a` on it in the terminal, Conversation
 › Approve in the desktop, its button in the web).

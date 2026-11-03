@@ -27,14 +27,17 @@ import (
 // ProtocolVersion is the MCP revision this speaks.
 const ProtocolVersion = "2025-06-18"
 
-// Handler serves MCP for the org; version is the server's.
-func Handler(c *core.Core, version string) http.Handler {
-	return &server{core: c, version: version}
+// Handler serves MCP for the org; version is the server's. A request from
+// a web page (an Origin header) is refused unless its origin is one of
+// those given, as MCP asks against DNS rebinding.
+func Handler(c *core.Core, version string, origins []string) http.Handler {
+	return &server{core: c, version: version, origins: origins}
 }
 
 type server struct {
 	core    *core.Core
 	version string
+	origins []string
 }
 
 type request struct {
@@ -60,6 +63,10 @@ func (thisRef *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", "POST")
 		http.Error(w, "MCP takes JSON-RPC posted", http.StatusMethodNotAllowed)
+		return
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && !slicesContains(thisRef.origins, origin) {
+		http.Error(w, "this origin may not call MCP here", http.StatusForbidden)
 		return
 	}
 	token, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
