@@ -419,8 +419,52 @@ function messageRow(message: Message, grouped: boolean, tag: string, thread: Top
 			grouped ? null : h("div", {}, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
 				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null),
 			h("div", { class: "text" }, text),
+			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
+				const users = r.users ?? [];
+				const mine = users.includes(model.state?.me.id ?? "");
+				return h("button", { class: "chip" + (mine ? " mine" : ""), title: users.map(nameOf).join(", "), onclick: () => void react(message, r.emoji) }, `${r.emoji} ${users.length}`);
+			})) : null,
 			thread ? h("div", { class: "note" }, h("button", { onclick: () => open(model.channel, thread.id) }, `↳ ${thread.replies} ${thread.replies === 1 ? "reply" : "replies"}`)) : null),
-		whole() && !message.deleted ? h("div", { class: "tools" }, h("button", { onclick: () => openThread(message), title: "Reply in thread" }, "↳ Reply in thread")) : null);
+		!message.deleted ? h("div", { class: "tools" },
+			h("button", { onclick: () => void react(message, "👍"), title: "React with 👍" }, "👍"),
+			h("button", { onclick: () => void reactWith(message), title: "React" }, "☺+"),
+			whole() ? h("button", { onclick: () => openThread(message), title: "Reply in thread" }, "↳ Reply") : null,
+			message.authorId === model.state?.me.id ? h("button", { onclick: () => void edit(message), title: "Edit" }, "Edit") : null,
+			message.authorId === model.state?.me.id || model.state?.me.role === "owner" || model.state?.me.role === "admin"
+				? h("button", { onclick: () => void remove(message), title: "Delete" }, "Delete") : null) : null);
+}
+
+// react adds an emoji to a message, or takes the user's away.
+async function react(message: Message, emoji: string): Promise<void> {
+	const mine = (message.reactions ?? []).some((r) => r.emoji === emoji && (r.users ?? []).includes(model.state?.me.id ?? ""));
+	try { await client.React({ messageId: message.id, emoji, remove: mine }); } catch (error) { toast("No reaction: " + reason(error)); }
+}
+
+async function reactWith(message: Message): Promise<void> {
+	const emoji = await ask("React", "an emoji: 👍 🎉 ✅ 👀 ❤️ or :name:");
+	if (emoji) await react(message, emoji);
+}
+
+async function edit(message: Message): Promise<void> {
+	const text = await ask("Edit message", "the message", message.text);
+	if (!text || text === message.text) return;
+	try { await client.Edit({ id: message.id, text }); } catch (error) { toast("Not edited: " + reason(error)); }
+}
+
+async function remove(message: Message): Promise<void> {
+	if (!confirm(`Delete the message for everyone?\n\n${message.text.slice(0, 200)}`)) return;
+	try { await client.Delete(message.id); } catch (error) { toast("Not deleted: " + reason(error)); }
+}
+
+// editLast edits the user's last message on the screen.
+function editLast(): boolean {
+	const me = model.state?.me.id;
+	for (let i = model.messages.length - 1; i >= 0; i--) {
+		const m = model.messages[i];
+		if (whole() && m.topicId && topicById(m.topicId)?.rootId) continue;
+		if (m.authorId === me && !m.deleted) { void edit(m); return true; }
+	}
+	return false;
 }
 
 function outboxRow(out: OutboxItem): HTMLElement {
@@ -499,6 +543,8 @@ function fitComposer(composer: HTMLTextAreaElement): void {
 function focusComposer(): void { (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus(); }
 
 function onComposerKey(event: KeyboardEvent): void {
+	const composer = event.target as HTMLTextAreaElement;
+	if (event.key === "ArrowUp" && composer.value === "" && editLast()) { event.preventDefault(); return; }
 	if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
 		event.preventDefault();
 		void send((event.target as HTMLTextAreaElement).value);
@@ -516,9 +562,9 @@ function dialog(title: string, body: Node[], buttons: { label: string; primary?:
 	return element;
 }
 
-function ask(title: string, placeholder: string): Promise<string> {
+function ask(title: string, placeholder: string, value = ""): Promise<string> {
 	return new Promise((resolve) => {
-		const input = h("input", { type: "text", placeholder });
+		const input = h("input", { type: "text", placeholder, value });
 		let answered = false;
 		const done = (value: string) => { if (!answered) { answered = true; resolve(value.trim()); } box.close(); };
 		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
@@ -681,6 +727,9 @@ async function start(): Promise<void> {
 		return;
 	}
 	client = newClient(connection);
+	// For diagnosing a page: ?debug puts the model and the client in reach
+	// of the browser's console.
+	if (new URLSearchParams(location.search).has("debug")) Object.assign(window, { chat: { model, client } });
 	void follow();
 }
 

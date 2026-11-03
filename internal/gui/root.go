@@ -55,6 +55,9 @@ func (thisRef *GUI) handleKey(e widget.KeyEvent) bool {
 			return true
 		}
 	}
+	if e.Key == platform.KeyUp && e.Mods == 0 && thisRef.composer.Focused() && thisRef.composer.Text == "" {
+		return thisRef.editLast()
+	}
 	if e.Key == platform.KeyEscape && !thisRef.whole() {
 		thisRef.openTopic("")
 		return true

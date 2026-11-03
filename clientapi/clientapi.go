@@ -74,6 +74,7 @@ type Client interface {
 	OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error)
 	UpdateTopic(ctx context.Context, update chatapi.TopicUpdate) (chatapi.Topic, error)
 	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
+	React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error)
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
 }
 

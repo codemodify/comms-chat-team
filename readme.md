@@ -6,7 +6,8 @@ other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
-mentions and notifications; reactions, files and the bridges come next. The design is
+mentions and notifications, reactions, edits and deletes; files and the
+bridges come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -108,6 +109,17 @@ as a word's start, accents and case ignored, the newest first, the words
 found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
+
+# reactions, edits, deletes
+Any member reacts to a message with an emoji, once per emoji (the same one
+again takes it back); authors edit their messages (the text before is
+kept, "(edited)" shown) and delete them (a tombstone stays, its text, its
+edits and its reactions gone), within the limits an admin sets. In the
+terminal, on a message selected with Up and Down in the messages: `+` 👍,
+`r` another emoji, `e` edit, `Delete`; Ctrl+Up in the empty composer edits
+the last message. In the desktop UI the same are in the Conversation menu,
+and Up in the empty composer. In the web UI they are on a message's
+hover, the reactions a chip each, and Up in the empty composer.
 
 # direct messages
 A direct conversation is of two to nine people, private, and keeps its

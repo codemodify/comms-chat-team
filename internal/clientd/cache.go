@@ -356,6 +356,8 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 			return err
 		}
 		return thisRef.readOwn(me, *event.Message)
+	case chatapi.MessageReacted:
+		return thisRef.replaceMessage(*event.Message)
 	case chatapi.MessageEdited, chatapi.MessageDeleted:
 		if err := thisRef.keepMention(me, *event.Message); err != nil {
 			return err

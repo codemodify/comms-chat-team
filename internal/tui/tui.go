@@ -91,6 +91,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.pane.SetHeight(ui.Fill(1))
 	thisRef.pane.atTop = func() { thisRef.loadOlder() }
 	thisRef.pane.activate = func(id string) { thisRef.openThread(id) }
+	thisRef.pane.act = func(action, id string) { thisRef.act(action, id) }
 
 	thisRef.topicList = widgets.NewList(0, thisRef.paintTopic)
 	thisRef.topicList.SetBorder(true, "Topics")
@@ -101,6 +102,27 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.composer.SetRows(1, 6)
 	thisRef.composer.SetBorder(true, "")
 	thisRef.composer.OnSubmit(func(text string) { thisRef.send(text) })
+	// Ctrl+Up in an empty composer edits the user's last message (Up, as
+	// in other chats, the text area keeps: goframework-gaps.md #10).
+	thisRef.composer.AddCommand(ui.Command{Name: "composer.editLast", Title: "Edit last", Keys: []string{"ctrl+up"}, Handle: func() bool {
+		if thisRef.composer.Text() != "" {
+			return false
+		}
+		// The last on the screen: in the whole channel a thread's replies
+		// are under their root, not shown.
+		whole := thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == ""
+		for i := len(thisRef.messages) - 1; i >= 0; i-- {
+			m := thisRef.messages[i]
+			if t := thisRef.topicByID(m.TopicID); whole && t != nil && t.RootID != "" {
+				continue
+			}
+			if m.AuthorID == thisRef.state.Me.ID && !m.Deleted {
+				thisRef.act("edit", m.ID)
+				return true
+			}
+		}
+		return false
+	}})
 
 	thisRef.status = widgets.NewStatusBar()
 
@@ -688,9 +710,14 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		}
 		it := thisRef.messageItem(message)
 		it.tag = tag
-		if thread, ok := threads[message.ID]; ok && whole {
-			it.note = fmt.Sprintf("↳ %d %s", thread.Replies, plural(thread.Replies, "reply", "replies"))
+		var notes []string
+		if reactions := reactionsText(message.Reactions); reactions != "" {
+			notes = append(notes, reactions)
 		}
+		if thread, ok := threads[message.ID]; ok && whole {
+			notes = append(notes, fmt.Sprintf("↳ %d %s", thread.Replies, plural(thread.Replies, "reply", "replies")))
+		}
+		it.note = strings.Join(notes, "   ")
 		items = append(items, it)
 	}
 	for _, out := range thisRef.state.Outbox {
@@ -734,6 +761,103 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 		it.style = func(theme *ui.Theme) ui.Style { return bold(theme.Warning) }
 	}
 	return it
+}
+
+// reactionsText is a message's reactions: "👍 2  🎉 1".
+func reactionsText(reactions []chatapi.Reactions) string {
+	var parts []string
+	for _, r := range reactions {
+		parts = append(parts, fmt.Sprintf("%s %d", r.Emoji, len(r.Users)))
+	}
+	return strings.Join(parts, "  ")
+}
+
+// act runs an action on a message: a reaction, an edit, a delete.
+func (thisRef *TUI) act(action, id string) {
+	var target *chatapi.Message
+	for i := range thisRef.messages {
+		if thisRef.messages[i].ID == id {
+			target = &thisRef.messages[i]
+		}
+	}
+	if target == nil {
+		return
+	}
+	mine := target.AuthorID == thisRef.state.Me.ID
+	react := func(emoji string) {
+		remove := false
+		for _, r := range target.Reactions {
+			if r.Emoji == emoji && slices.Contains(r.Users, thisRef.state.Me.ID) {
+				remove = true // the same emoji again takes it back
+			}
+		}
+		thisRef.app.Go(func(ctx context.Context) {
+			if _, err := thisRef.client.React(ctx, chatapi.Reaction{MessageID: id, Emoji: emoji, Remove: remove}); err != nil {
+				thisRef.app.Do(func() { widgets.Notify(thisRef.app, "No reaction: "+message(err), widgets.Failure) })
+			}
+		})
+	}
+	switch action {
+	case "thumbsup":
+		react("👍")
+	case "react":
+		thisRef.askLine("React", "an emoji: 👍 🎉 ✅ 👀 ❤️ or :name:", "", react)
+	case "edit":
+		if !mine {
+			widgets.Notify(thisRef.app, "Only your own messages can be edited.", widgets.Warning)
+			return
+		}
+		thisRef.askLine("Edit", "the message", target.Text, func(text string) {
+			thisRef.app.Go(func(ctx context.Context) {
+				if _, err := thisRef.client.Edit(ctx, chatapi.MessageEdit{ID: id, Text: text}); err != nil {
+					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not edited: "+message(err), widgets.Failure) })
+				}
+			})
+		})
+	case "delete":
+		if !mine && !thisRef.state.Me.Role.Admin() {
+			widgets.Notify(thisRef.app, "Only your own messages can be deleted.", widgets.Warning)
+			return
+		}
+		widgets.Confirm(thisRef.app, "Delete the message?", excerptOf(target.Text), []string{"Cancel", "Delete"}, func(choice int) {
+			if choice != 1 {
+				return
+			}
+			thisRef.app.Go(func(ctx context.Context) {
+				if err := thisRef.client.Delete(ctx, id); err != nil {
+					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not deleted: "+message(err), widgets.Failure) })
+				}
+			})
+		})
+	}
+}
+
+// askLine asks for a line in a dialog, filled with text, and gives what
+// was typed to then.
+func (thisRef *TUI) askLine(title, placeholder, text string, then func(string)) {
+	field := widgets.NewInput(placeholder)
+	field.SetWidth(ui.Cells(64))
+	field.SetText(text)
+	var dialog *widgets.Dialog
+	done := func() {
+		typed := strings.TrimSpace(field.Text())
+		dialog.Close()
+		if typed != "" {
+			then(typed)
+		}
+	}
+	field.OnSubmit(func(string) { done() })
+	ok := widgets.NewButton("OK", done)
+	ok.SetPrimary(true)
+	dialog = widgets.ShowDialog(thisRef.app, title, field, widgets.NewButton("Cancel", func() { dialog.Close() }), ok)
+	field.Focus()
+}
+
+func excerptOf(text string) string {
+	if runes := []rune(text); len(runes) > 80 {
+		return string(runes[:79]) + "…"
+	}
+	return text
 }
 
 func plural(n int, one, many string) string {

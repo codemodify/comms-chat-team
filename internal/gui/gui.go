@@ -177,6 +177,11 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 				}
 			}),
 			item("&Back to the channel", "Escape", func() { thisRef.openTopic("") }),
+			&widgets.MenuItem{Separator: true},
+			item("React 👍", "Ctrl+Shift+Y", func() { thisRef.act("thumbsup", thisRef.transcript.selectedID()) }),
+			item("Re&act…", "Ctrl+Shift+R", func() { thisRef.act("react", thisRef.transcript.selectedID()) }),
+			item("&Edit message…", "Ctrl+Shift+E", func() { thisRef.act("edit", thisRef.transcript.selectedID()) }),
+			item("De&lete message…", "Ctrl+Shift+D", func() { thisRef.act("delete", thisRef.transcript.selectedID()) }),
 			item("Res&olve topic", "", thisRef.toggleResolved),
 			&widgets.MenuItem{Separator: true},
 			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
@@ -532,9 +537,14 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		e := thisRef.entryOf(m)
 		e.tag = tag
 		e.grouped = previous != nil && previous.AuthorID == m.AuthorID && tag == "" && m.Created.Sub(previous.Created) < 5*time.Minute
-		if t, ok := threads[m.ID]; ok && thisRef.whole() {
-			e.note = fmt.Sprintf("↳ %d %s", t.Replies, plural(t.Replies, "reply", "replies"))
+		var notes []string
+		for _, r := range m.Reactions {
+			notes = append(notes, fmt.Sprintf("%s %d", r.Emoji, len(r.Users)))
 		}
+		if t, ok := threads[m.ID]; ok && thisRef.whole() {
+			notes = append(notes, fmt.Sprintf("↳ %d %s", t.Replies, plural(t.Replies, "reply", "replies")))
+		}
+		e.note = strings.Join(notes, "    ")
 		out = append(out, e)
 		previous = &thisRef.messages[i]
 	}
@@ -893,7 +903,12 @@ func (thisRef *GUI) close() { widget.DismissOverlay(thisRef.root) }
 
 // ask asks for a line of text in a dialog, and gives it to then.
 func (thisRef *GUI) ask(title, question, action string, then func(string)) {
-	field := widgets.NewTextField("", "", nil)
+	thisRef.askWith(title, question, action, "", then)
+}
+
+// askWith is ask with the field filled.
+func (thisRef *GUI) askWith(title, question, action, text string, then func(string)) {
+	field := widgets.NewTextField(text, "", nil)
 	field.SetAccessibleName(title)
 	done := func() {
 		text := strings.TrimSpace(field.Text)
@@ -1105,6 +1120,90 @@ func (thisRef *GUI) toggleResolved() {
 	resolved := !t.Resolved
 	id := t.ID
 	go thisRef.client.UpdateTopic(thisRef.ctx, chatapi.TopicUpdate{ID: id, Resolved: &resolved})
+}
+
+// act runs an action on a message: a reaction, an edit, a delete.
+func (thisRef *GUI) act(action, id string) {
+	var target *chatapi.Message
+	for i := range thisRef.messages {
+		if thisRef.messages[i].ID == id {
+			target = &thisRef.messages[i]
+		}
+	}
+	if target == nil {
+		thisRef.toast("Select a message first: click it, or Up and Down in the messages.")
+		return
+	}
+	me := thisRef.state.Me
+	react := func(emoji string) {
+		remove := false
+		for _, r := range target.Reactions {
+			if r.Emoji == emoji && slices.Contains(r.Users, me.ID) {
+				remove = true
+			}
+		}
+		go func() {
+			if _, err := thisRef.client.React(thisRef.ctx, chatapi.Reaction{MessageID: id, Emoji: emoji, Remove: remove}); err != nil {
+				thisRef.post(func() { thisRef.toast("No reaction: " + reason(err)) })
+			}
+		}()
+	}
+	switch action {
+	case "thumbsup":
+		react("👍")
+	case "react":
+		thisRef.ask("React", "An emoji: 👍 🎉 ✅ 👀 ❤️, or :name:.", "React", react)
+	case "edit":
+		if target.AuthorID != me.ID {
+			thisRef.toast("Only your own messages can be edited.")
+			return
+		}
+		thisRef.askWith("Edit message", "The message's new text.", "Save", target.Text, func(text string) {
+			go func() {
+				if _, err := thisRef.client.Edit(thisRef.ctx, chatapi.MessageEdit{ID: id, Text: text}); err != nil {
+					thisRef.post(func() { thisRef.toast("Not edited: " + reason(err)) })
+				}
+			}()
+		})
+	case "delete":
+		if target.AuthorID != me.ID && !me.Role.Admin() {
+			thisRef.toast("Only your own messages can be deleted.")
+			return
+		}
+		label := widgets.NewLabel("“" + excerptOf(target.Text) + "” goes for everyone, its reactions too.")
+		label.Wrap = true
+		remove := func() {
+			thisRef.close()
+			go func() {
+				if err := thisRef.client.Delete(thisRef.ctx, id); err != nil {
+					thisRef.post(func() { thisRef.toast("Not deleted: " + reason(err)) })
+				}
+			}()
+		}
+		thisRef.dialog("Delete the message?", label, nil, widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Delete", remove))
+	}
+}
+
+// editLast edits the user's last message on the screen.
+func (thisRef *GUI) editLast() bool {
+	for i := len(thisRef.messages) - 1; i >= 0; i-- {
+		m := thisRef.messages[i]
+		if t := thisRef.topicByID(m.TopicID); thisRef.whole() && t != nil && t.RootID != "" {
+			continue
+		}
+		if m.AuthorID == thisRef.state.Me.ID && !m.Deleted {
+			thisRef.act("edit", m.ID)
+			return true
+		}
+	}
+	return false
+}
+
+func excerptOf(text string) string {
+	if runes := []rune(text); len(runes) > 80 {
+		return string(runes[:79]) + "…"
+	}
+	return text
 }
 
 // directName is a direct conversation's name: its other people's names.

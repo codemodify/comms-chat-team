@@ -186,6 +186,16 @@ CREATE INDEX mentions_unread ON mentions(user_id, channel_id, seq);
 	`
 ALTER TABLE channels ADD COLUMN direct INTEGER NOT NULL DEFAULT 0;
 `,
+	// 5: reactions: an emoji, once per person, on a message.
+	`
+CREATE TABLE reactions (
+	message_id  TEXT NOT NULL REFERENCES messages(id),
+	user_id     TEXT NOT NULL REFERENCES users(id),
+	emoji       TEXT NOT NULL,
+	created     INTEGER NOT NULL,
+	PRIMARY KEY (message_id, emoji, user_id)
+) WITHOUT ROWID;
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

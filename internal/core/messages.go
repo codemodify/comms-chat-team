@@ -207,6 +207,9 @@ func (thisRef *Core) Edit(ctx context.Context, actor Actor, edit chatapi.Message
 		if err := t.recordMentions(ctx, &message); err != nil {
 			return err
 		}
+		if err := withReactions(ctx, t, []*chatapi.Message{&message}); err != nil {
+			return err
+		}
 		return t.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageEdited, Message: &message})
 	})
 	return message, err
@@ -246,6 +249,9 @@ func (thisRef *Core) Delete(ctx context.Context, actor Actor, messageID string) 
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `DELETE FROM mentions WHERE message_id = ?`, message.ID); err != nil {
+			return err
+		}
+		if _, err := t.ExecContext(ctx, `DELETE FROM reactions WHERE message_id = ?`, message.ID); err != nil {
 			return err
 		}
 		if _, err := t.ExecContext(ctx, `UPDATE messages SET mentions = '' WHERE id = ?`, message.ID); err != nil {
@@ -304,6 +310,13 @@ func (thisRef *Core) History(ctx context.Context, actor Actor, query chatapi.His
 		}
 		if len(page.Messages) > limit {
 			page.Messages, page.More = page.Messages[:limit], true
+		}
+		pointers := make([]*chatapi.Message, len(page.Messages))
+		for i := range page.Messages {
+			pointers[i] = &page.Messages[i]
+		}
+		if err := withReactions(ctx, t, pointers); err != nil {
+			return err
 		}
 		if order == `DESC` {
 			for i, j := 0, len(page.Messages)-1; i < j; i, j = i+1, j-1 {

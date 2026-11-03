@@ -198,8 +198,11 @@ func (thisRef *transcript) Paint(ctx *paint2d.Context) {
 			y += body.Height()
 		}
 		noteColor := palette.Accent
-		if e.noteBad {
+		switch {
+		case e.noteBad:
 			noteColor = palette.Danger
+		case i == thisRef.selected:
+			noteColor = palette.Text // the accent may be the selection's own colour
 		}
 		for _, line := range row.note {
 			muted.Draw(ctx, line, paint2d.Pt(x, y), noteColor)

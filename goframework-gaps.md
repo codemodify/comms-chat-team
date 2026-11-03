@@ -211,6 +211,19 @@ Would fix it: the corner placement and the toast's arranging agreeing on
 its width (the toast laid out in the width it measured, or measuring in
 what the corner leaves it), and a test of a toast over bordered panes.
 
+### 10. A text area keeps Up on its first line
+
+terminal-ui-text's `TextArea` takes Up even with the cursor on its first
+line, where it moves nothing, so a command on the area or above it never
+sees the key. A chat's composer offers Up in an empty composer to edit
+the last message sent (Slack, Zulip, Discord, Teams); comms-chat-team's
+TUI binds Ctrl+Up instead (internal/tui/tui.go, `composer.editLast`).
+Found against 44aadd3.
+
+Would fix it: the text area declining Up on its first line and Down on
+its last (its key going on to the commands, as a command's `Handle`
+returning false does), or an option for it.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

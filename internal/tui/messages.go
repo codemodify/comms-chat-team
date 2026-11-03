@@ -46,6 +46,9 @@ type messagePane struct {
 	empty    string // shown with no items
 	atTop    func() // asked when scrolled to the top: older messages
 	activate func(id string)
+	// act runs an action on the message selected: "react", "thumbsup",
+	// "edit", "delete".
+	act func(action, id string)
 }
 
 func newMessagePane() *messagePane {
@@ -63,6 +66,17 @@ func newMessagePane() *messagePane {
 		pane.activate(pane.selected)
 		return true
 	}})
+	for _, action := range []struct{ name, title, key string }{
+		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"},
+	} {
+		pane.AddCommand(ui.Command{Name: "messages." + action.name, Title: action.title, Keys: []string{action.key}, Handle: func() bool {
+			if pane.selected == "" || pane.act == nil {
+				return false
+			}
+			pane.act(action.name, pane.selected)
+			return true
+		}})
+	}
 	return pane
 }
 

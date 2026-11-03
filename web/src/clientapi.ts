@@ -114,6 +114,7 @@ export interface Message {
 	deleted?: boolean;
 	clientMsgId?: string;
 	mentions?: string[] | null;
+	reactions?: Reactions[] | null;
 }
 
 export interface MessageEdit {
@@ -162,6 +163,17 @@ export interface Outgoing {
 	topicTitle?: string;
 	threadOf?: string;
 	text: string;
+}
+
+export interface Reaction {
+	messageId: string;
+	emoji: string;
+	remove?: boolean;
+}
+
+export interface Reactions {
+	emoji: string;
+	users: string[] | null;
 }
 
 export interface ReadMark {
@@ -269,6 +281,7 @@ export interface Client {
 	LeaveChannel(input: string, options?: CallOptions): Promise<void>;
 	MarkRead(input: ReadMark, options?: CallOptions): Promise<void>;
 	OpenDirect(input: string[] | null, options?: CallOptions): Promise<Channel>;
+	React(input: Reaction, options?: CallOptions): Promise<Message>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
 	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
@@ -297,6 +310,7 @@ export function newClient(caller: Caller): Client {
 		LeaveChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".LeaveChannel", { value: input }, "none", options) as Promise<void>,
 		MarkRead: (input: ReadMark, options?: CallOptions) => caller.call(ClientAPI + ".MarkRead", { value: input }, "none", options) as Promise<void>,
 		OpenDirect: (input: string[] | null, options?: CallOptions) => caller.call(ClientAPI + ".OpenDirect", { value: input }, "value", options) as Promise<Channel>,
+		React: (input: Reaction, options?: CallOptions) => caller.call(ClientAPI + ".React", { value: input }, "value", options) as Promise<Message>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
 		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
@@ -324,6 +338,7 @@ export interface ClientImplementation {
 	LeaveChannel(input: string, context: HandlerContext): Promise<void> | void;
 	MarkRead(input: ReadMark, context: HandlerContext): Promise<void> | void;
 	OpenDirect(input: string[] | null, context: HandlerContext): Promise<Channel> | Channel;
+	React(input: Reaction, context: HandlerContext): Promise<Message> | Message;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
 	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
@@ -354,6 +369,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 			LeaveChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LeaveChannel(input as string, context) },
 			MarkRead: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MarkRead(input as ReadMark, context) },
 			OpenDirect: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.OpenDirect(input as string[] | null, context) },
+			React: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.React(input as Reaction, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
 			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },

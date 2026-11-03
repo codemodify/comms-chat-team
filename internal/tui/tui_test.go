@@ -162,6 +162,40 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
 
+	// A reaction (+ on a selected message), an edit (Ctrl+Up in the empty
+	// composer), a delete (Delete, confirmed).
+	view.pane.Focus()
+	driver.Press("up", "+")
+	driver.Wait(func() bool {
+		page, _ := s.core.History(ctx, s.ana, chatapi.HistoryQuery{ChannelID: s.general.ID})
+		for _, m := range page.Messages {
+			if m.Text == "live from bob" {
+				return len(m.Reactions) == 1 && m.Reactions[0].Emoji == "👍"
+			}
+		}
+		return false
+	})
+	driver.Wait(shows(driver, "👍"))
+	view.composer.Focus()
+	driver.Press("ctrl+up")
+	driver.Wait(shows(driver, "Edit"))
+	driver.Press("ctrl+u")
+	driver.Type("hi team, edited")
+	driver.Press("enter")
+	driver.Wait(shows(driver, "hi team, edited (edited)"))
+	view.pane.Focus()
+	for _, m := range view.messages {
+		if m.Text == "hi team, edited" {
+			view.pane.selected = m.ID
+		}
+	}
+	driver.Press("delete")
+	driver.Wait(shows(driver, "Delete the message?"))
+	driver.Press("tab", "enter")
+	driver.Wait(shows(driver, "(deleted)"))
+	t.Logf("reacted, edited, deleted:\n%s", driver.Screen())
+	view.composer.Focus()
+
 	// A mention, while another channel is open: a toast.
 	driver.Press("alt+down")
 	driver.Wait(shows(driver, "asks for a topic"))

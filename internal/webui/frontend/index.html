@@ -76,6 +76,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 .message .tools { position: absolute; right: 18px; top: -10px; display: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .message:hover .tools { display: block; }
 .message .tools button { padding: 2px 8px; font-size: 13px; }
+.message .tools button:hover { background: var(--hover); }
+.reactions { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.chip { border: 1px solid var(--line); border-radius: 12px; padding: 0 8px; font-size: 13px; line-height: 22px; background: var(--panel); }
+.chip.mine { border-color: var(--accent); background: rgba(29, 155, 209, .12); }
 .newline { text-align: center; color: var(--danger); font-size: 12px; border-top: 1px solid var(--danger); margin: 8px 18px; line-height: 0; }
 .newline span { background: var(--bg); padding: 0 8px; }
 .composer { margin: 0 18px 16px; border: 1px solid var(--line); border-radius: 8px; }

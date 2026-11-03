@@ -239,6 +239,26 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the message in the topic", w.shows("The invoice total is wrong"))
 	w.shot("3-topic.png")
 
+	// A reaction, an edit (Up in the empty composer), a delete.
+	w.gui.openChannel(s.general.ID)
+	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" && w.shows("Lunch at noon?")() })
+	w.session.Focus(w.gui.transcript)
+	w.session.Key(platform.KeyUp)
+	w.gui.act("thumbsup", w.gui.transcript.selectedID())
+	w.waitFor("the reaction shown", func() bool {
+		return slices.ContainsFunc(w.gui.transcript.entries, func(e entry) bool { return strings.Contains(e.note, "👍 1") })
+	})
+	w.session.Focus(w.gui.composer)
+	w.session.Key(platform.KeyUp)
+	w.waitFor("the edit dialog", func() bool { return w.session.Host.Overlay() != nil })
+	for range len("hi from the desktop") {
+		w.session.Key(platform.KeyBackspace)
+	}
+	w.session.Type("hi from the desktop, edited")
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("the edit shown", func() bool { return slices.Contains(w.texts(), "hi from the desktop, edited  (edited)") })
+	w.shot("6-reacted-edited.png")
+
 	// A mention, while another channel is open: a desktop notification.
 	w.gui.openChannel(s.general.ID)
 	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" })

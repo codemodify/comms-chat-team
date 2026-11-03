@@ -77,6 +77,9 @@ type Server interface {
 	Delete(ctx context.Context, messageID string) error
 	// History returns a page of a channel's messages, or a topic's.
 	History(ctx context.Context, query HistoryQuery) (HistoryPage, error)
+	// React adds an emoji to a message, or takes the caller's away; a
+	// member of its channel. Each person reacts with an emoji once.
+	React(ctx context.Context, reaction Reaction) (Message, error)
 	// EditHistory returns a message's earlier texts, the oldest first.
 	EditHistory(ctx context.Context, messageID string) ([]Revision, error)
 
@@ -204,6 +207,22 @@ type Message struct {
 	// Mentions are the users the message mentions (@handle, or every
 	// member for @channel, @here and @all), the author never.
 	Mentions []string `json:"mentions,omitempty"`
+	// Reactions are the emoji people reacted with, the first used first.
+	Reactions []Reactions `json:"reactions,omitempty"`
+}
+
+// Reactions is an emoji on a message and who reacted with it, the first
+// first.
+type Reactions struct {
+	Emoji string   `json:"emoji"`
+	Users []string `json:"users"`
+}
+
+// Reaction is an emoji to add to a message, or with Remove to take away.
+type Reaction struct {
+	MessageID string `json:"messageId"`
+	Emoji     string `json:"emoji"`
+	Remove    bool   `json:"remove,omitempty"`
 }
 
 // Mention is a message that mentions the user, not read yet.
@@ -404,6 +423,7 @@ const (
 	MessagePosted  EventKind = "message.posted"
 	MessageEdited  EventKind = "message.edited"
 	MessageDeleted EventKind = "message.deleted"
+	MessageReacted EventKind = "message.reacted"
 	ReadMoved      EventKind = "read.moved"
 )
 

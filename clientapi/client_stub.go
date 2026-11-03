@@ -131,6 +131,12 @@ func (thisRef clientStub) EditHistory(ctx context.Context, in string) ([]chatapi
 	return out, err
 }
 
+func (thisRef clientStub) React(ctx context.Context, in chatapi.Reaction) (chatapi.Message, error) {
+	var out chatapi.Message
+	err := thisRef.caller.Invoke(ctx, clientAPI+".React", in, &out)
+	return out, err
+}
+
 func (thisRef clientStub) Search(ctx context.Context, in chatapi.SearchQuery) (chatapi.SearchResults, error) {
 	var out chatapi.SearchResults
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Search", in, &out)

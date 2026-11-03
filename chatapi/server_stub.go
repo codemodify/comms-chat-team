@@ -108,6 +108,12 @@ func (thisRef serverStub) History(ctx context.Context, in HistoryQuery) (History
 	return out, err
 }
 
+func (thisRef serverStub) React(ctx context.Context, in Reaction) (Message, error) {
+	var out Message
+	err := thisRef.caller.Invoke(ctx, serverAPI+".React", in, &out)
+	return out, err
+}
+
 func (thisRef serverStub) EditHistory(ctx context.Context, in string) ([]Revision, error) {
 	var out []Revision
 	err := thisRef.caller.Invoke(ctx, serverAPI+".EditHistory", in, &out)
