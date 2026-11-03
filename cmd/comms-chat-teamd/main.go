@@ -32,6 +32,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	app "goframework.io/app-as-service"
 	client "goframework.io/app-plugin/client"
@@ -49,27 +50,11 @@ import (
 // Version is the client daemon's version.
 const Version = "0.1.0-dev"
 
-// Name names the program; Places the folders of the user's it keeps.
-const (
-	Name   = "comms-chat-teamd"
-	Places = "comms-chat-team"
-)
+// Name names the program.
+const Name = "comms-chat-teamd"
 
-// Config is the client daemon's settings.
-type Config struct {
-	// Server is the server daemon's address; Token this device's token;
-	// TLS the files of the server's authorities, when not the system's.
-	Server string            `json:"server,omitempty"`
-	Token  string            `json:"token,omitempty" config:"token,secret"`
-	TLS    protocol.TLSFiles `json:"tls,omitempty"`
-	// Cache is the cache's file; cache.db in the data folder by default.
-	Cache string `json:"cache,omitempty"`
-	// Listen are the addresses the UIs connect to: a Unix socket in the
-	// runtime folder and ws://127.0.0.1:7481/clients by default.
-	Listen []string `json:"listen,omitempty"`
-	// Origins are the web UI pages' origins allowed to connect.
-	Origins []string `json:"origins,omitempty"`
-}
+// Config is the client daemon's settings, shared with the UIs.
+type Config = clientconf.Config
 
 type GlobalFlags struct {
 	Config *string `flagName:"config" flagShortName:"c" flagDescription:"Settings file, instead of the one in the user's config folder"`
@@ -123,44 +108,24 @@ func commands() (*cliflags.Command, error) {
 	return root, err
 }
 
-func settingsFile(invocation *cliflags.Invocation, places disk.Places) string {
+// settings loads the settings, --config's file instead of the default.
+func settings(invocation *cliflags.Invocation) (clientconf.Loaded, error) {
+	file := ""
 	if globals, ok := invocation.Globals.(*GlobalFlags); ok && globals.Config != nil {
-		return *globals.Config
+		file = *globals.Config
 	}
-	return filepath.Join(places.Config, Name+".json")
-}
-
-// settings loads the settings and fills in the defaults.
-func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
-	places, err := disk.UserPlaces(Places)
-	if err != nil {
-		return Config{}, places, err
-	}
-	var settings Config
-	if _, err := config.Load(&settings, source.Open(settingsFile(invocation, places)), source.Environment("COMMS_CHAT_TEAMD")); err != nil {
-		return settings, places, err
-	}
-	if settings.Cache == "" {
-		settings.Cache = filepath.Join(places.Data, "cache.db")
-	}
-	if len(settings.Listen) == 0 {
-		settings.Listen = []string{
-			"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "client.sock")),
-			"ws://127.0.0.1:7481/clients",
-		}
-	}
-	return settings, places, nil
+	return clientconf.Load(file)
 }
 
 func setup(invocation *cliflags.Invocation) error {
 	flags := invocation.Flags.(*SetupFlags)
-	current, places, err := settings(invocation)
+	current, err := settings(invocation)
 	if err != nil {
 		return err
 	}
 	// Keep what the file set; the defaults filled in stay out of it.
 	var saved Config
-	file := settingsFile(invocation, places)
+	file := current.File
 	if _, err := config.Load(&saved, source.Open(file)); err != nil {
 		return err
 	}
@@ -187,11 +152,11 @@ type daemon struct {
 }
 
 func serve(invocation *cliflags.Invocation) error {
-	settings, places, err := settings(invocation)
+	loaded, err := settings(invocation)
 	if err != nil {
 		return err
 	}
-	for _, folder := range []string{places.Runtime, filepath.Dir(settings.Cache)} {
+	for _, folder := range []string{loaded.Places.Runtime, filepath.Dir(loaded.Cache)} {
 		if err := disk.MkdirAll(folder, 0o700); err != nil {
 			return err
 		}
@@ -206,7 +171,7 @@ func serve(invocation *cliflags.Invocation) error {
 	app.Run(app.App[Config]{
 		Name:        Name,
 		Version:     Version,
-		Config:      settings,
+		Config:      loaded.Config,
 		Logging:     logconfig.Config{Level: logconfig.Info},
 		StopTimeout: 10 * time.Second,
 		Start:       d.start,
@@ -255,19 +220,11 @@ func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
 
 // connect connects to the running daemon's Unix socket.
 func connect(invocation *cliflags.Invocation) (clientapi.Client, func(), error) {
-	settings, _, err := settings(invocation)
+	loaded, err := settings(invocation)
 	if err != nil {
 		return nil, nil, err
 	}
-	address := ""
-	for _, listen := range settings.Listen {
-		if strings.HasPrefix(listen, "unix://") {
-			address = listen
-		}
-	}
-	if address == "" {
-		address = settings.Listen[0]
-	}
+	address := loaded.DaemonAddress()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version})

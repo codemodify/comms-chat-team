@@ -251,7 +251,7 @@ Each milestone builds, passes its tests and runs before the next starts.
 2. **Client daemon.** *Done 2026-11-03.* Connection to the server with resume, local cache
    and outbox, the API the UIs use (`clientapi`) on a Unix socket and
    loopback WebSocket.
-3. **TUI** on terminal-ui.
+3. **TUI** on terminal-ui. *Done 2026-11-03.*
 4. **WUI**: TypeScript page served by the client daemon.
 5. **GUI** on desktop-ui.
 6. Search, files, notifications, permissions in depth, agents/MCP,

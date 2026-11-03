@@ -1,0 +1,69 @@
+// Command comms-chat-team-tui is the terminal UI: it talks to the client
+// daemon (comms-chat-teamd serve) on this machine, over its Unix socket,
+// as the desktop and web UIs do.
+//
+//	comms-chat-team-tui [--config file] [--daemon unix:///…/client.sock]
+//
+// The daemon's address is read from the client side's settings
+// (comms-chat-teamd.json in the user's config folder for
+// "comms-chat-team"), unless --daemon gives it.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/tui"
+	client "goframework.io/app-plugin/client"
+	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
+	ui "goframework.io/terminal-ui"
+	"goframework.io/trycatch"
+)
+
+// Version is the terminal UI's version.
+const Version = "0.1.0-dev"
+
+func main() {
+	trycatch.OnPanic(func(p trycatch.Panic) { fmt.Fprintln(os.Stderr, p) })
+	trycatch.Run(run)
+}
+
+func run() {
+	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
+	daemon := flag.String("daemon", "", "the client daemon's address, instead of the one the settings give")
+	flag.Parse()
+
+	address := *daemon
+	if address == "" {
+		loaded, err := clientconf.Load(*configFile)
+		if err != nil {
+			fail(err)
+		}
+		address = loaded.DaemonAddress()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Reconnect: the UI stays up while the daemon restarts.
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Reconnect: true})
+	cancel()
+	if err != nil {
+		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
+	}
+	defer connection.Close()
+
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
+	view := tui.New(app, clientapi.NewClient(connection))
+	app.Do(view.Start)
+	if err := app.Run(view.Root()); err != nil {
+		fail(err)
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "comms-chat-team-tui:", err)
+	os.Exit(1)
+}

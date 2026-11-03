@@ -4,8 +4,8 @@ on [goframework.io](https://goframework.io). Groups hold channels, channels
 hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
-Work in progress: the server daemon and the client daemon are built; the
-UIs come next. The design is
+Work in progress: the server daemon, the client daemon and the terminal UI
+are built; the web and desktop UIs come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -15,7 +15,8 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
 | --- | --- |
 | `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket and a loopback WebSocket |
-| `comms-chat-team-tui`, `comms-chat-team`, the web UI | the terminal, desktop and web UIs (to come) |
+| `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
+| `comms-chat-team`, the web UI | the desktop and web UIs (to come) |
 
 # layout
 - `chatapi/`: the server's API, `Server`, and its types; the stub is
@@ -28,9 +29,13 @@ goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
   generated (`go generate ./clientapi`)
 - `internal/clientd/`: the client daemon: the connection and its catching
   up, the cache, the outbox, the drafts, the UIs' updates
+- `internal/clientconf/`: the client side's settings, which the client
+  daemon and the UIs share
+- `internal/tui/`: the terminal UI
 - `cmd/comms-chat-team-server/`: the server daemon and its admin commands
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
+- `cmd/comms-chat-team-tui/`: the terminal UI
 
 # building
 Go 1.27. Until goframework.io's modules are published, comms-chat-team
@@ -87,6 +92,46 @@ bin/comms-chat-teamd send --channel support --topic "Login fails" --text "since 
 bin/comms-chat-teamd history --channel general
 bin/comms-chat-teamd watch
 ```
+
+# the terminal UI
+With the client daemon serving:
+
+```sh
+bin/comms-chat-team-tui
+```
+
+```
+╭─ Acme ───────────────────╮ #general  —  everything                                      ╭─ Threads ──────────────────╮
+│ #general                 │                                                              │ All of #general            │
+│ #support                 │                                                              │ ↳ live from bob          1 │
+│                          │                                                              │                            │
+│                          │02:58 @bob hello from bob                                     │                            │
+│                          │02:58 @ana hi team                                            │                            │
+│                          │02:58 @bob live from bob                                      │                            │
+│                          │           ↳ 1 reply                                          │                            │
+│                          │╭────────────────────────────────────────────────────────────╮│                            │
+│                          ││Message #general                                            ││                            │
+╰──────────────────────────╯╰────────────────────────────────────────────────────────────╯╰────────────────────────────╯
+  Acme · @ana · ● online
+```
+
+(The screen internal/tui's test draws, its empty rows left out.)
+
+| Keys | Do |
+| --- | --- |
+| Enter, Alt+Enter | send; a new line |
+| Ctrl+K | switch to a channel, filtered as typed |
+| Alt+Up, Alt+Down, Alt+A | the channel before, after, the next with messages unread |
+| Tab | between the channels, the messages, the topics and the composer |
+| Up, Down, then Enter (in the messages) | select a message, open its thread |
+| Escape | from a topic or a thread back to the whole channel |
+| Ctrl+N, Ctrl+T, Ctrl+J | a new channel, a new topic, join the channel open |
+| Alt+R, Alt+X | retry, discard the messages the server refused |
+| Ctrl+Q | quit |
+
+A channel whose every message is in a topic asks for one when a message
+has none. What is typed is kept as a draft per conversation, in the client
+daemon, while another is open.
 
 # licence
 [The Free License](license).

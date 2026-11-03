@@ -99,6 +99,39 @@ Would fix it, as separate modules:
   on top of it (ID token validation, JWKS caching); vfs-source-remote-gdrive
   could move onto it.
 
+### 5. A command's title cannot be changed with its keys
+
+`App.Bind(name, keys...)` replaces a command's keys, not its title. The
+terminal UI binds Enter to terminal-ui-text's `textarea.submit` and
+Alt+Enter to `edit.newline` (a chat's composer: Enter sends), and the key
+hints then say "Enter Submit" where the application means "Send"; the
+title is fixed in the text area's own commands (terminal-ui-text
+textarea.go, `ownCommands`). Found in comms-chat-team's TUI
+(internal/tui/tui.go, `New`), against 44aadd3.
+
+Would fix it: a way for the application to give a bound command its own
+title, `App.Bind` taking a title too, or `App.Retitle(name, title)`, which
+the key hints and the command palette then show.
+
+### 6. No widget for a stream of wrapped entries, newest at the bottom
+
+A chat's messages (and a thread's comments, an agent's transcript, a log
+of multi-line records) are entries of several wrapped rows each, laid out
+from the newest at the bottom up, following the newest until scrolled
+back, asking for older entries at the top, with an entry selectable by
+Up and Down for actions on it. terminal-ui-widgets' `LogView` follows a
+growing log, but of single lines; `List` holds rows of one line each;
+`ScrollView` of a column of labels lays every entry out. comms-chat-team's
+TUI has its own (internal/tui/messages.go, `messagePane`, about 300 lines:
+wrapping by the cell model, anchoring to the bottom, a "newer" marker,
+selection and reveal, the top reached), against 44aadd3.
+
+Would fix it: a widget of entries the application renders (spans, a
+header, an indented body, notes under it), wrapped to the width and kept
+wrapped across resizes, bottom-anchored with following, `OnTop` for older
+pages (keeping the place when they are prepended), and a selection by
+entry; the desktop toolkit would want the same.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

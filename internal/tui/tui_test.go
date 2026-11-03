@@ -1,0 +1,167 @@
+package tui
+
+import (
+	"context"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/clientd"
+	"github.com/codemodify/comms-chat-team/internal/core"
+	"github.com/codemodify/comms-chat-team/internal/server"
+	"goframework.io/app-spec/kit/clienthost"
+	"goframework.io/app-spec/protocol"
+	"goframework.io/events"
+	"goframework.io/terminal-ui/uitest"
+)
+
+// stack is a server with an org, and ana's client daemon connected to it.
+type stack struct {
+	core          *core.Core
+	ana, bob      core.Actor
+	general, help chatapi.Channel
+	daemon        *clientd.Daemon
+}
+
+func newStack(t *testing.T) *stack {
+	t.Helper()
+	ctx := context.Background()
+	bus := events.New()
+	t.Cleanup(func() { bus.Close(context.Background()) })
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: server.Appended(bus)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	s := &stack{core: c}
+	_, anaToken, err := c.Init(ctx, "Acme", core.NewUser{Handle: "ana"}, "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, bobToken, _ := c.AddUser(ctx, core.NewUser{Handle: "bob"}, "phone")
+	s.ana, _ = c.Authenticate(ctx, anaToken)
+	s.bob, _ = c.Authenticate(ctx, bobToken)
+	s.general, _ = c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "general", Purpose: "everything"})
+	s.help, _ = c.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "support", Topics: chatapi.TopicsRequired})
+	c.JoinChannel(ctx, s.bob, s.general.ID)
+	if _, err := c.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "hello from bob", ClientMsgID: "b1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c)},
+		protocol.Implement[chatapi.Server](server.New(c, bus), chatapi.Version))
+	if err := clients.Start(ctx, protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { clients.Stop(context.Background()) })
+
+	s.daemon, err = clientd.Open(clientd.Options{Cache: filepath.Join(t.TempDir(), "client.db"), Server: address, Token: anaToken, Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.daemon.Close() })
+	s.daemon.Start()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		state, _ := s.daemon.State(ctx)
+		if state.Connection.State == clientapi.Online {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the client daemon did not come online")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return s
+}
+
+func (thisRef *stack) texts(t *testing.T, channel string) []string {
+	t.Helper()
+	page, err := thisRef.core.History(context.Background(), thisRef.ana, chatapi.HistoryQuery{ChannelID: channel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, message := range page.Messages {
+		texts = append(texts, message.Text)
+	}
+	return texts
+}
+
+func shows(driver *uitest.Driver, texts ...string) func() bool {
+	return func() bool {
+		screen := driver.Screen()
+		for _, text := range texts {
+			if !strings.Contains(screen, text) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+func TestTUI(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	driver := uitest.NewDriver(t, uitest.Size(120, 30))
+	view := New(driver.App, s.daemon)
+	driver.Start(view.Root())
+	view.Start()
+
+	// The first screen: the org, the channels, #general open with bob's
+	// message, the connection.
+	driver.Wait(shows(driver, "Acme", "#general", "#support", "hello from bob", "@bob", "● online", "everything"))
+	t.Logf("the first screen:\n%s", driver.Screen())
+
+	// Sending.
+	driver.Type("hi team")
+	driver.Press("enter")
+	driver.Wait(func() bool { texts := s.texts(t, s.general.ID); return len(texts) == 2 && texts[1] == "hi team" })
+	driver.Wait(shows(driver, "@ana", "hi team"))
+
+	// bob's next message comes in live.
+	if _, err := s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "live from bob", ClientMsgID: "b2"}); err != nil {
+		t.Fatal(err)
+	}
+	driver.Wait(shows(driver, "live from bob"))
+
+	// #support asks for a topic.
+	driver.Press("alt+down")
+	driver.Wait(shows(driver, "asks for a topic"))
+	driver.Type("the invoice is wrong")
+	driver.Press("enter")
+	driver.Wait(shows(driver, "Topic"))
+	driver.Type("Billing")
+	driver.Press("enter")
+	driver.Wait(func() bool {
+		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
+		return len(topics) == 1 && topics[0].Title == "Billing" && topics[0].Replies == 1
+	})
+	driver.Wait(shows(driver, "#support › Billing", "the invoice is wrong"))
+	t.Logf("#support's topic:\n%s", driver.Screen())
+
+	// Back to #general, and a thread from bob's live message.
+	driver.Press("escape")
+	driver.Press("alt+up")
+	driver.Wait(shows(driver, "live from bob"))
+	view.pane.Focus()
+	driver.Press("up", "enter")
+	driver.Wait(shows(driver, "new thread"))
+	driver.Type("replying in a thread")
+	driver.Press("enter")
+	driver.Wait(func() bool {
+		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.general.ID})
+		return len(topics) == 1 && topics[0].RootID != "" && topics[0].Replies == 1
+	})
+	driver.Wait(shows(driver, "› live from bob", "replying in a thread"))
+	driver.Press("escape")
+	driver.Wait(shows(driver, "↳ 1 reply"))
+	t.Logf("#general with a thread:\n%s", driver.Screen())
+	if texts := s.texts(t, s.general.ID); len(texts) != 4 {
+		t.Fatalf("#general on the server: %q", texts)
+	}
+}
