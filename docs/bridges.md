@@ -321,6 +321,17 @@ publish everywhere), the composer's preflight from Capabilities, approval
 of agents' public replies, the undo window, webhook intake, credentials'
 encryption, retention and deletion callbacks.
 
+*Status, later on 2026-11-03:* agents' public replies wait for a
+person's approval (`Server.Approve`), and the first real connector is
+built: `bridge-bluesky` (internal/bridges/bluesky), polling the account's
+notifications (replies, mentions, quotes), its own posts and its
+conversations' log (through the PDS's chat proxy), publishing posts,
+replies in the topic's post's thread and direct messages, with link,
+mention and tag facets by bytes. Tested against a fake PDS, alone and
+through the server's bridge host; not yet against bsky.social itself.
+Not yet: images, deletes read back (notifications do not tell them),
+Jetstream instead of polling.
+
 Now: the model (section 3), `bridgeapi` (section 4), the bridge host in
 the server, intake (stream, poll, webhook), the outbound queue, the
 composer modes and preflight, publish groups, and a **fake connector**

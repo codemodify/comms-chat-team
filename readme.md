@@ -7,8 +7,8 @@ other chat networks.
 Work in progress: the server daemon, the client daemon and the three UIs
 (terminal, web, desktop) are built, with search, direct messages,
 mentions and notifications, read receipts, reactions, edits and deletes, files, an
-importer of Slack exports, the bridges' core with a fake connector, and
-agents over MCP; the real platforms' connectors come next. The design is
+importer of Slack exports, the bridges with a connector to Bluesky, and
+agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -148,11 +148,26 @@ bin/comms-chat-team-server bridge list
 
 The connectors are `bridge-*` programs beside the server or in its data
 folder's `connectors` folder, found as they come, and those the settings
-name (`connectors`). The one so far, `bridge-fake`, bridges to a platform
-that is a folder: what happens there is a line appended to its
-`inbox.jsonl`, what it publishes appears in its `outbox.jsonl`. The real
-platforms come next, one at a time ([docs/bridges.md](docs/bridges.md),
-section 10).
+name (`connectors`). The real platforms come one at a time
+([docs/bridges.md](docs/bridges.md), section 10):
+
+- `bridge-bluesky`: a Bluesky account. Its posts (those made in Bluesky's
+  apps too) are topics, the replies in their threads their messages, a
+  post mentioning or quoting it a topic of its own, each direct
+  conversation a topic; a public message is a post, a reply in the
+  topic's post's thread, or a direct message. Links, mentions and tags
+  are marked as Bluesky shows them. It polls every 20 seconds (`poll`);
+  `service` is another PDS than bsky.social; `dms=off` leaves direct
+  messages out. Its credentials, an app password (allowed direct
+  messages, for them), from a file:
+
+  ```sh
+  printf 'identifier=acme.bsky.social\npassword=xxxx-xxxx-xxxx-xxxx\n' > bsky.credentials
+  bin/comms-chat-team-server bridge add --channel bluesky --connector bridge-bluesky --credentials-file bsky.credentials
+  ```
+- `bridge-fake`: a platform that is a folder, for trying the bridges:
+  what happens there is a line appended to its `inbox.jsonl`, what it
+  publishes appears in its `outbox.jsonl`.
 
 # agents
 An AI agent is a member with the bot role, reaching the org over MCP

@@ -110,7 +110,10 @@ type BridgeFlags struct {
 	Channel   string `flagName:"channel" flagRequired:"true" flagDescription:"The channel to bridge, by name"`
 	Connector string `flagName:"connector" flagRequired:"true" flagDescription:"The connector: a plugin's name, such as bridge-fake"`
 	Settings  string `flagName:"settings" flagDescription:"The account's settings, key=value,key=value"`
-	Public    bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes (else internal unless sent as public)"`
+	// Credentials are read from a file, not the command line, which other
+	// users see and shells keep.
+	Credentials string `flagName:"credentials-file" flagDescription:"A file of the account's credentials, a key=value a line (identifier=…, password=…)"`
+	Public      bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes (else internal unless sent as public)"`
 }
 
 type ImportFlags struct {
@@ -260,6 +263,19 @@ func addBridge(invocation *cliflags.Invocation) error {
 			settings[key] = value
 		}
 	}
+	credentials := map[string]string{}
+	if flags.Credentials != "" {
+		data, err := disk.ReadFile(flags.Credentials)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if key, value, found := strings.Cut(line, "="); found && !strings.HasPrefix(line, "#") {
+				credentials[strings.TrimSpace(key)] = strings.TrimSpace(value)
+			}
+		}
+	}
 	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
 		owner, err := c.Owner(ctx)
 		if err != nil {
@@ -269,7 +285,8 @@ func addBridge(invocation *cliflags.Invocation) error {
 		if err != nil {
 			return err
 		}
-		account, err := c.AddBridge(ctx, owner, core.NewBridge{ChannelID: channel.ID, Connector: flags.Connector, Settings: settings, PublicDefault: flags.Public})
+		account, err := c.AddBridge(ctx, owner, core.NewBridge{ChannelID: channel.ID, Connector: flags.Connector, Settings: settings,
+			Credentials: credentials, PublicDefault: flags.Public})
 		if err != nil {
 			return err
 		}
