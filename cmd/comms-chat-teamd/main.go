@@ -239,15 +239,17 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		a.Log.Infof("serving the UIs at %s", address)
 	}
 	if settings.Web != "off" {
-		// The web UI: a loopback WebSocket every program on the machine
+		// The web UI: the page, and its WebSocket at /clients on the same
+		// loopback port (one origin), which every program on the machine
 		// reaches, so it admits the web token only, from the page's origin.
 		token, err := webToken(thisRef.loaded)
 		if err != nil {
 			return err
 		}
 		thisRef.web = clienthost.NewClients(clienthost.ClientsConfig{
-			Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
+			Origins: settings.Origins, Tokens: map[string]string{token: "web"},
 		}, offered)
+		clients := thisRef.web.Handler() // before Start, which takes no Listen without it
 		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
 			return err
 		}
@@ -255,7 +257,7 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		if err != nil {
 			return fmt.Errorf("serving the web UI at %s: %w", settings.Web, err)
 		}
-		thisRef.page = &httpserver.Server{HTTP: &http.Server{Handler: webui.Handler(settings.WebClients), ReadHeaderTimeout: 10 * time.Second}}
+		thisRef.page = &httpserver.Server{HTTP: &http.Server{Handler: webui.Handler(clients), ReadHeaderTimeout: 10 * time.Second}}
 		go thisRef.page.Serve(listener)
 		a.Log.Infof("serving the web UI at http://%s (%s web prints its link)", listener.Addr(), Name)
 	}

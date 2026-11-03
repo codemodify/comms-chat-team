@@ -74,20 +74,15 @@ type Config struct {
 	Files      string `json:"files,omitempty"`
 	MaxFileMiB int64  `json:"maxFileMiB,omitempty"`
 	// Connectors are the bridges' connectors: goframework.io plugins, by
-	// name. Besides these, every bridge-* program beside this one and in
-	// the data folder's connectors folder is one, named as its file.
-	Connectors []Connector `json:"connectors,omitempty"`
+	// name, each a program (command), or one listening (dial, token), as
+	// app-spec's plugins are set up. Besides these, every bridge-* program
+	// beside this one and in the data folder's connectors folder is one,
+	// named as its file.
+	Connectors []app.Plugin `json:"connectors,omitempty"`
 	// MCP is the address agents reach the org at over the Model Context
 	// Protocol, http://ADDRESS/mcp, each with its bot's device token;
 	// 127.0.0.1:7483 by default, "off" for none.
 	MCP string `json:"mcp,omitempty"`
-}
-
-// Connector is a connector's program. (app.Plugin itself cannot be read by
-// goframework.io's config: goframework-gaps.md #11.)
-type Connector struct {
-	Name    string   `json:"name"`
-	Command []string `json:"command"`
 }
 
 type GlobalFlags struct {
@@ -509,11 +504,7 @@ func serve(invocation *cliflags.Invocation) error {
 	if err := disk.MkdirAll(filepath.Join(places.Data, "connectors"), 0o700); err != nil {
 		return err
 	}
-	var connectors []app.Plugin
-	for _, connector := range settings.Connectors {
-		connectors = append(connectors, app.Plugin{Name: connector.Name, Command: connector.Command})
-	}
-	d.plugins = app.NewPlugins(app.PluginsConfig{Plugins: connectors, Folders: folders, Kinds: app.ExternalOnly})
+	d.plugins = app.NewPlugins(app.PluginsConfig{Plugins: settings.Connectors, Folders: folders, Kinds: app.ExternalOnly})
 	app.Run(app.App[Config]{
 		Name:        Name,
 		Version:     Version,

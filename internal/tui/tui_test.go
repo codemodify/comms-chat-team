@@ -122,7 +122,7 @@ func TestTUI(t *testing.T) {
 
 	// The first screen: the org, the channels, #general open with bob's
 	// message, the connection.
-	driver.Wait(shows(driver, "Acme", "#general", "#support", "hello from bob", "@bob", "● online", "everything"))
+	driver.Wait(shows(driver, "Acme", "#general", "#support", "hello from bob", "@bob", "● online", "everything", "Send"))
 	t.Logf("the first screen:\n%s", driver.Screen())
 
 	// Sending.

@@ -38,13 +38,14 @@ type Config struct {
 	// default.
 	Listen []string `json:"listen,omitempty"`
 	// Web is where the web UI's page is served (127.0.0.1:7482 by
-	// default; "off" serves none), WebClients the WebSocket the page
-	// connects to (ws://127.0.0.1:7481/clients), admitted by the web token
-	// only, and Origins the pages' origins it takes (the page's own by
-	// default).
-	Web        string   `json:"web,omitempty"`
-	WebClients string   `json:"webClients,omitempty"`
-	Origins    []string `json:"origins,omitempty"`
+	// default; "off" serves none), with the WebSocket it connects to at
+	// /clients on the same port, admitted by the web token only; Origins
+	// are the pages' origins it takes (the page's own by default).
+	Web     string   `json:"web,omitempty"`
+	Origins []string `json:"origins,omitempty"`
+	// WebClients was the page's WebSocket's own address; it is the page's
+	// server's now, and this is read and left unused.
+	WebClients string `json:"webClients,omitempty"`
 }
 
 // Loaded is the settings, with the defaults filled in, and where they are.
@@ -77,9 +78,6 @@ func Load(file string) (Loaded, error) {
 	}
 	if loaded.Web == "" {
 		loaded.Web = "127.0.0.1:7482"
-	}
-	if loaded.WebClients == "" {
-		loaded.WebClients = "ws://127.0.0.1:7481/clients"
 	}
 	if len(loaded.Origins) == 0 && loaded.Web != "off" {
 		_, port, _ := strings.Cut(loaded.Web, ":")

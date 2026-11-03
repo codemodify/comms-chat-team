@@ -142,6 +142,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	// Enter sends; Alt+Enter starts a line (Shift+Enter where the terminal
 	// tells it apart).
 	app.Bind("textarea.submit", "enter")
+	app.Retitle("textarea.submit", "Send") // the hints and the palette say "Enter Send"
 	app.Bind("edit.newline", "alt+enter", "shift+enter")
 	for _, command := range []ui.Command{
 		{Name: "chat.switch", Title: "Switch", Keys: []string{"ctrl+k"}, Run: thisRef.showSwitcher},

@@ -8,7 +8,7 @@ as they turn up; numbers are never reused, so a number always means the
 same gap.
 
 comms-chat-team builds against the local goframework.io workspace at
-`~/go/src/goframework.io`, last checked at **44aadd3** (2026-11-02).
+`~/go/src/goframework.io`, last checked at **c578da4** (2026-11-03).
 
 Entries #1–#4 were found while designing ([docs/design.md](docs/design.md)), before any
 code: each is something the design needs and a framework could hold for
@@ -47,6 +47,8 @@ a size or age bound), with the client stubs (Go and TypeScript) sending
 their last id on reconnect and hearing "too old, reload" when it has
 expired.
 
+Fixed upstream (app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988); comms-chat-team has not moved onto it yet.
+
 ### 2. No database module for an application's own data
 
 No module opens, migrates or queries a database. etl.md plans `etl-sql`
@@ -64,6 +66,8 @@ busy timeout, foreign keys on), versioned migrations embedded in the
 binary, transactions with retry, and the dialect differences an
 application meets (placeholders, upsert, `RETURNING`). etl-sql could sit
 on it.
+
+Fixed upstream (data-sql 9f604dc); comms-chat-team has not moved onto it yet.
 
 ### 3. No full-text search
 
@@ -88,6 +92,8 @@ typed (`OR`, `NEAR(…)`, `"`, `*`, `-`, `col:`) is only text; the reader's
 permissions as a join; snippets with marks. That is what a search module
 would hold, beside the dialect.
 
+Fixed upstream (data-search cd6ddc7); comms-chat-team has not moved onto it yet.
+
 ### 4. No authentication building blocks
 
 No module does password hashing, TOTP, WebAuthn/passkeys, or OAuth 2.0 /
@@ -108,20 +114,6 @@ Would fix it, as separate modules:
   through a small interface, RFC 8414 discovery) and OpenID Connect login
   on top of it (ID token validation, JWKS caching); vfs-source-remote-gdrive
   could move onto it.
-
-### 5. A command's title cannot be changed with its keys
-
-`App.Bind(name, keys...)` replaces a command's keys, not its title. The
-terminal UI binds Enter to terminal-ui-text's `textarea.submit` and
-Alt+Enter to `edit.newline` (a chat's composer: Enter sends), and the key
-hints then say "Enter Submit" where the application means "Send"; the
-title is fixed in the text area's own commands (terminal-ui-text
-textarea.go, `ownCommands`). Found in comms-chat-team's TUI
-(internal/tui/tui.go, `New`), against 44aadd3.
-
-Would fix it: a way for the application to give a bound command its own
-title, `App.Bind` taking a title too, or `App.Retitle(name, title)`, which
-the key hints and the command palette then show.
 
 ### 6. No widget for a stream of wrapped entries, newest at the bottom
 
@@ -150,22 +142,7 @@ root over its replies, selection by Up and Down), as comms-chat-lan's
 chatui did before it (chatui/transcript.go). Two applications, the same
 widget.
 
-### 7. Clients' WebSocket cannot share the application's HTTP server
-
-app-spec's clienthost listens on a `ws://` or `wss://` address of its own
-(transport/websocket makes the HTTP server); it offers no `http.Handler`
-to mount at a path of a server the application already runs. An
-application that serves a web UI's page and its clients' WebSocket needs
-two ports (comms-chat-team's client daemon: the page at 127.0.0.1:7482,
-its WebSocket at :7481, and a `config.json` telling the page where that
-is), or a reverse proxy in front (commander-wui proxies `/clients` to its
-daemon). Two origins also mean a CSP's `connect-src` naming the other
-port. Found against 44aadd3 (cmd/comms-chat-teamd, internal/webui).
-
-Would fix it: `Clients.Handler()`, an `http.Handler` doing what the
-WebSocket listener does (the upgrade, the token subprotocol, Origins,
-Admit) for an application to mount on its own `networking-http-server`
-mux, so the page and its WebSocket share one origin and one port.
+Fixed upstream (terminal-ui-widgets 9fe29be, desktop-ui-widgets fd1dbab, desktop-ui 8ac514b, terminal-ui 48ea02a); comms-chat-team has not moved onto it yet.
 
 ### 8. uitest has no stand-in for Application.Post
 
@@ -223,21 +200,6 @@ Found against 44aadd3.
 Would fix it: the text area declining Up on its first line and Down on
 its last (its key going on to the commands, as a command's `Handle`
 returning false does), or an option for it.
-
-### 11. config cannot read app-spec's plugin settings
-
-`app.Plugin` (app-spec's `spec.Plugin`, which `app.PluginsConfig` holds)
-is made to be configured (its fields carry `json` tags), yet
-goframework.io's config refuses it: `Config.Connectors.InProcess.Parts:
-protocol.Part cannot hold settings; tag it config:"-" to leave it out`.
-`InProcess` is tagged `json:"-"`, which config-spec does not take as
-leaving the field out. comms-chat-team's server settings (its bridges'
-connectors) hold a type of their own and copy it into `app.Plugin`
-(cmd/comms-chat-team-server, `Connector`). Found against 44aadd3.
-
-Would fix it: `InProcess` tagged `config:"-"` as well (and
-`PluginFolder.Plugin`'s, if it holds one), or config-spec taking
-`json:"-"` as leaving a field out, as encoding/json does.
 
 ### 12. No MCP server
 
@@ -297,3 +259,6 @@ ISO-8859 and Windows-125x pages with a CharsetReader for encoding/xml.
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 5 | A command's title could not be changed with its keys | terminal-ui 9d45b27, terminal-ui-widgets d38b575 | `app.Retitle("textarea.submit", "Send")` beside its `app.Bind(…, "enter")` in internal/tui/tui.go: the key hints and the palette say "Enter Send" (checked in TestTUI) |
+| 7 | Clients' WebSocket could not share the application's HTTP server | app-spec 873304e, app-plugin d2096f3, app-client-typescript cf4f72a | the client daemon mounts the web clients' `Clients.Handler()` at /clients on the page's own server (internal/webui): one origin, one port; config.json and port 7481 gone, the page's CSP `connect-src 'self'` |
+| 11 | config could not read app-spec's plugin settings | app-spec 6a89d45, config-spec b371177, config-all 71de8aa | the server's `Config.Connectors` is `[]app.Plugin` (command, or dial and token, idleTimeout as text), its own Connector type gone |

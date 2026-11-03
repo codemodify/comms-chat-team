@@ -884,10 +884,11 @@ async function start(): Promise<void> {
 		return;
 	}
 	gate(h("p", {}, "Connecting to the client daemon…"));
-	const config = await (await fetch("config.json")).json() as { clients: string };
+	// The client daemon's WebSocket for the page: beside it, same origin.
+	const clients = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/clients";
 	let connection: Connection;
 	try {
-		connection = await connect({ url: config.clients, name: "web", version: "0.1.0", token, reconnect: true });
+		connection = await connect({ url: clients, name: "web", version: "0.1.0", token, reconnect: true });
 	} catch (error) {
 		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running, and is the link's token this machine's?"));
 		return;

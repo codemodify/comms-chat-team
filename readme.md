@@ -96,8 +96,9 @@ bin/comms-chat-teamd setup --server wss://chat.example.com/clients --token cct_â
 bin/comms-chat-teamd serve
 ```
 
-It listens for the UIs on a Unix socket in the user's runtime folder and
-on `ws://127.0.0.1:7481/clients`, and works offline from its cache: history
+It listens for the UIs on a Unix socket in the user's runtime folder (and
+for the web UI's page on `ws://127.0.0.1:7482/clients`, the page's own
+port), and works offline from its cache: history
 already read, and an outbox that sends when the server is back (once: each
 message carries its own ID). The same program talks to it:
 
@@ -347,7 +348,8 @@ of the address bar:
 bin/comms-chat-teamd web      # http://127.0.0.1:7482/#token=ccw_â€¦
 ```
 
-The page's WebSocket (`ws://127.0.0.1:7481/clients`) admits that token
+The page's WebSocket (`ws://127.0.0.1:7482/clients`, beside the page:
+one origin) admits that token
 only, and only from the page's origin: other users of the machine, and
 other sites in the browser, are refused. `"web": "off"` in the settings
 serves no page. Enter sends, Shift+Enter starts a line, Ctrl+K switches
