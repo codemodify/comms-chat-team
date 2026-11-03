@@ -56,6 +56,10 @@ type Server interface {
 	LeaveChannel(ctx context.Context, channelID string) error
 	// AddMembers adds users to a channel the caller is a member of.
 	AddMembers(ctx context.Context, members Members) error
+	// OpenDirect returns the direct conversation of the caller and the
+	// users given (one or more), making it the first time. A guest may
+	// open one only with people they share a channel with.
+	OpenDirect(ctx context.Context, userIDs []string) (Channel, error)
 
 	// Topics returns a channel's topics, the most recently active first.
 	Topics(ctx context.Context, query TopicQuery) ([]Topic, error)
@@ -140,11 +144,14 @@ type Group struct {
 
 // Channel is a conversation of members, in a group or at the top level.
 type Channel struct {
-	ID        string    `json:"id"`
-	GroupID   string    `json:"groupId,omitempty"`
-	Name      string    `json:"name"`
-	Purpose   string    `json:"purpose,omitempty"`
-	Private   bool      `json:"private,omitempty"`
+	ID      string `json:"id"`
+	GroupID string `json:"groupId,omitempty"`
+	Name    string `json:"name"`
+	Purpose string `json:"purpose,omitempty"`
+	Private bool   `json:"private,omitempty"`
+	// Direct marks a direct conversation: private, of a fixed set of
+	// people (Members), named by them; UIs show the other people's names.
+	Direct    bool      `json:"direct,omitempty"`
 	Topics    TopicMode `json:"topics"`
 	Archived  bool      `json:"archived,omitempty"`
 	CreatedBy string    `json:"createdBy"`

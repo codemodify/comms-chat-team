@@ -71,6 +71,7 @@ type Client interface {
 	JoinChannel(ctx context.Context, channelID string) error
 	LeaveChannel(ctx context.Context, channelID string) error
 	AddMembers(ctx context.Context, members chatapi.Members) error
+	OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error)
 	UpdateTopic(ctx context.Context, update chatapi.TopicUpdate) (chatapi.Topic, error)
 	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)

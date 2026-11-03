@@ -5,9 +5,8 @@ hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
 Work in progress: the server daemon, the client daemon and the three UIs
-(terminal, web, desktop) are built, with search, mentions and
-notifications; direct messages, reactions, files and the bridges come
-next. The design is
+(terminal, web, desktop) are built, with search, direct messages,
+mentions and notifications; reactions, files and the bridges come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
@@ -110,6 +109,13 @@ found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
 
+# direct messages
+A direct conversation is of two to nine people, private, and keeps its
+people: opened again by any of them it is the same one. Ctrl+O in every UI
+(the web's + beside "Direct messages"), or `comms-chat-teamd dm --to bob
+--text "…"`. Every message in one notifies its other people, as a mention
+does. A guest writes directly only to people of a channel they are in.
+
 # mentions
 `@handle` mentions a member of the channel; `@channel`, `@here` and `@all`
 mention every member but the author. The server keeps who each message
@@ -151,7 +157,7 @@ bin/comms-chat-team-tui
 | Tab | between the channels, the messages, the topics and the composer |
 | Up, Down, then Enter (in the messages) | select a message, open its thread |
 | Escape | from a topic or a thread back to the whole channel |
-| Ctrl+N, Ctrl+T, Ctrl+J | a new channel, a new topic, join the channel open |
+| Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J | a direct message, a new channel, a new topic, join the channel open |
 | Alt+R, Alt+X | retry, discard the messages the server refused |
 | Ctrl+Q | quit |
 

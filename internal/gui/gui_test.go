@@ -239,12 +239,35 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the message in the topic", w.shows("The invoice total is wrong"))
 	w.shot("3-topic.png")
 
-	// A mention: a desktop notification, and the channel's count.
+	// A mention, while another channel is open: a desktop notification.
+	w.gui.openChannel(s.general.ID)
+	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" })
 	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.help.ID, TopicTitle: "Billing", Text: "@ana it was the tax rate", ClientMsgID: "b10"})
 	w.waitFor("the notification", func() bool { return slices.Contains(w.notified, "Bob Smith in #support: @ana it was the tax rate") })
 
+	// A direct message: the dialog, a handle; bob's reply in it.
+	w.gui.newDirect()
+	w.session.Type("@bob")
+	w.session.Key(platform.KeyReturn)
+	w.waitFor("the conversation open", func() bool { return w.gui.title.Text == "@ Bob Smith" })
+	w.typeAndSend("are you around?")
+	dm, err := s.core.OpenDirect(ctx, s.bob, []string{s.ana.UserID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.waitFor("ana's message", w.shows("are you around?"))
+	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: dm.ID, Text: "yes, what's up?", ClientMsgID: "d1"})
+	w.waitFor("bob's reply", w.shows("yes, what's up?"))
+	if !slices.ContainsFunc(w.gui.rows, func(r sideRow) bool { return r.group == "Direct messages" }) {
+		t.Fatal("no Direct messages section")
+	}
+	if slices.ContainsFunc(w.notified, func(n string) bool { return strings.Contains(n, "what's up") }) {
+		t.Fatal("notified of a message in the conversation open")
+	}
+	w.shot("5-direct.png")
+
 	// Search: the dialog, Return, the results; Return on one opens it.
-	w.gui.step(-1, false) // back to #general
+	w.gui.openChannel(s.general.ID)
 	w.waitFor("#general again", func() bool { return w.gui.title.Text == "# general" })
 	w.gui.search()
 	w.session.Type("invoice")

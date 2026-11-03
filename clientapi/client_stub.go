@@ -113,6 +113,12 @@ func (thisRef clientStub) AddMembers(ctx context.Context, in chatapi.Members) er
 	return thisRef.caller.Invoke(ctx, clientAPI+".AddMembers", in, nil)
 }
 
+func (thisRef clientStub) OpenDirect(ctx context.Context, in []string) (chatapi.Channel, error) {
+	var out chatapi.Channel
+	err := thisRef.caller.Invoke(ctx, clientAPI+".OpenDirect", in, &out)
+	return out, err
+}
+
 func (thisRef clientStub) UpdateTopic(ctx context.Context, in chatapi.TopicUpdate) (chatapi.Topic, error) {
 	var out chatapi.Topic
 	err := thisRef.caller.Invoke(ctx, clientAPI+".UpdateTopic", in, &out)

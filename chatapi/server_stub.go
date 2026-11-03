@@ -68,6 +68,12 @@ func (thisRef serverStub) AddMembers(ctx context.Context, in Members) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".AddMembers", in, nil)
 }
 
+func (thisRef serverStub) OpenDirect(ctx context.Context, in []string) (Channel, error) {
+	var out Channel
+	err := thisRef.caller.Invoke(ctx, serverAPI+".OpenDirect", in, &out)
+	return out, err
+}
+
 func (thisRef serverStub) Topics(ctx context.Context, in TopicQuery) ([]Topic, error) {
 	var out []Topic
 	err := thisRef.caller.Invoke(ctx, serverAPI+".Topics", in, &out)

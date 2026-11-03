@@ -181,6 +181,11 @@ CREATE TABLE mentions (
 ) WITHOUT ROWID;
 CREATE INDEX mentions_unread ON mentions(user_id, channel_id, seq);
 `,
+	// 4: direct messages: a private channel of a fixed set of people, its
+	// name the set (sorted user IDs), so there is one for each set.
+	`
+ALTER TABLE channels ADD COLUMN direct INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

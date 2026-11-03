@@ -109,7 +109,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	body := ui.Row(thisRef.sidebar, center, thisRef.topicList)
 	body.SetHeight(ui.Fill(1))
 	hints := widgets.NewKeyHints()
-	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newChannel", "chat.newTopic",
+	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newDirect", "chat.newChannel", "chat.newTopic",
 		"messages.thread", "chat.back", "chat.join", "outbox.retry", "chat.quit")
 	thisRef.root = ui.Column(body, thisRef.status, hints)
 
@@ -124,6 +124,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.nextUnread", Title: "Unread", Keys: []string{"alt+a"}, Run: func() { thisRef.step(1, true) }},
 		{Name: "chat.search", Title: "Search", Keys: []string{"ctrl+f"}, Run: thisRef.showSearch},
 		{Name: "chat.newChannel", Title: "New channel", Keys: []string{"ctrl+n"}, Run: thisRef.showNewChannel},
+		{Name: "chat.newDirect", Title: "Direct message", Keys: []string{"ctrl+o"}, Run: thisRef.showNewDirect},
 		{Name: "chat.newTopic", Title: "New topic", Keys: []string{"ctrl+t"}, Run: thisRef.showNewTopic},
 		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
 		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
@@ -170,7 +171,13 @@ func (thisRef *TUI) follow(ctx context.Context) {
 			}
 			if update.Kind == clientapi.Notify && update.Notify != nil {
 				note := *update.Notify
-				thisRef.app.Do(func() { widgets.Notify(thisRef.app, note.Title+": "+note.Body, widgets.Info) })
+				thisRef.app.Do(func() {
+					// Not for what is on the screen.
+					if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
+						return
+					}
+					widgets.Notify(thisRef.app, note.Title+": "+note.Body, widgets.Info)
+				})
 			}
 			select {
 			case thisRef.dirty <- struct{}{}:
@@ -302,8 +309,13 @@ func (thisRef *TUI) requestReload() {
 func (thisRef *TUI) showSidebar() {
 	thisRef.entries = thisRef.entries[:0]
 	groups := map[string][]*clientapi.Channel{}
+	var direct []*clientapi.Channel
 	for i := range thisRef.state.Channels {
 		channel := &thisRef.state.Channels[i]
+		if channel.Direct {
+			direct = append(direct, channel)
+			continue
+		}
 		groups[channel.GroupID] = append(groups[channel.GroupID], channel)
 	}
 	byName := func(a, b *clientapi.Channel) int {
@@ -321,6 +333,15 @@ func (thisRef *TUI) showSidebar() {
 		in := groups[group.ID]
 		slices.SortFunc(in, byName)
 		for _, channel := range in {
+			thisRef.entries = append(thisRef.entries, entry{channel: channel, indent: true})
+		}
+	}
+	if len(direct) > 0 {
+		thisRef.entries = append(thisRef.entries, entry{title: "Direct messages"})
+		slices.SortFunc(direct, func(a, b *clientapi.Channel) int {
+			return strings.Compare(thisRef.directName(a), thisRef.directName(b))
+		})
+		for _, channel := range direct {
 			thisRef.entries = append(thisRef.entries, entry{channel: channel, indent: true})
 		}
 	}
@@ -355,6 +376,10 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 	if e.channel.Private {
 		mark = "🔒"
 	}
+	label := mark + e.channel.Name
+	if e.channel.Direct {
+		label = "@" + thisRef.directName(e.channel)
+	}
 	nameStyle := style
 	switch {
 	case !e.channel.Member:
@@ -365,7 +390,7 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 	if e.channel.Archived {
 		nameStyle = mergeBackground(theme.Muted, style)
 	}
-	painter.Text(x, 0, mark+e.channel.Name, nameStyle)
+	painter.Text(x, 0, label, nameStyle)
 	switch {
 	case e.channel.Mentions > 0:
 		count := fmt.Sprintf("@%d", e.channel.Mentions)
@@ -436,7 +461,11 @@ func (thisRef *TUI) showTopics() {
 		thisRef.topicList.SetCount(0)
 		return
 	}
-	thisRef.topicEntries = append(thisRef.topicEntries, topicEntry{title: "All of #" + channel.Name})
+	all := "All of #" + channel.Name
+	if channel.Direct {
+		all = "All messages"
+	}
+	thisRef.topicEntries = append(thisRef.topicEntries, topicEntry{title: all})
 	for i := range thisRef.topics {
 		topic := &thisRef.topics[i]
 		thisRef.topicEntries = append(thisRef.topicEntries, topicEntry{topic: topic})
@@ -579,6 +608,10 @@ func (thisRef *TUI) showMessages() {
 	}
 	header := "#" + channel.Name
 	placeholder := "Message #" + channel.Name
+	if channel.Direct {
+		header = "@" + thisRef.directName(channel)
+		placeholder = "Message " + thisRef.directName(channel)
+	}
 	switch {
 	case thisRef.topic != "":
 		if topic := thisRef.topicByID(thisRef.topic); topic != nil {
@@ -895,6 +928,9 @@ func (thisRef *TUI) showSwitcher() {
 	list := widgets.NewList(0, func(painter *ui.Painter, index int, style ui.Style) {
 		if index < len(shown) {
 			name := "#" + shown[index].Name
+			if shown[index].Direct {
+				name = "@" + thisRef.directName(shown[index])
+			}
 			if shown[index].Unread > 0 {
 				name += fmt.Sprintf("  (%d)", shown[index].Unread)
 			}
@@ -906,7 +942,14 @@ func (thisRef *TUI) showSwitcher() {
 	match := func(typed string) {
 		shown = shown[:0]
 		for _, e := range thisRef.entries {
-			if e.channel != nil && strings.Contains(strings.ToLower(e.channel.Name), strings.ToLower(strings.TrimPrefix(typed, "#"))) {
+			if e.channel == nil {
+				continue
+			}
+			name := e.channel.Name
+			if e.channel.Direct {
+				name = thisRef.directName(e.channel)
+			}
+			if strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimLeft(typed, "#@"))) {
 				shown = append(shown, e.channel)
 			}
 		}
@@ -1100,6 +1143,68 @@ func message(err error) string {
 		text = text[at+len("chatapi: "):]
 	}
 	return text
+}
+
+// directName is a direct conversation's name: its other people's handles.
+func (thisRef *TUI) directName(channel *clientapi.Channel) string {
+	var names []string
+	for _, id := range channel.Members {
+		if id != thisRef.state.Me.ID {
+			names = append(names, thisRef.handles[id])
+		}
+	}
+	if len(names) == 0 {
+		return thisRef.state.Me.Handle + " (you)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// showNewDirect asks for people's handles, and opens the direct
+// conversation with them.
+func (thisRef *TUI) showNewDirect() {
+	people := widgets.NewInput("@handle, @handle")
+	var dialog *widgets.Dialog
+	start := func() {
+		var ids, unknown []string
+		for _, handle := range strings.FieldsFunc(people.Text(), func(r rune) bool { return r == ',' || r == ' ' }) {
+			handle = strings.TrimPrefix(handle, "@")
+			found := ""
+			for id, h := range thisRef.handles {
+				if strings.EqualFold(h, handle) {
+					found = id
+				}
+			}
+			if found == "" {
+				unknown = append(unknown, "@"+handle)
+				continue
+			}
+			ids = append(ids, found)
+		}
+		if len(unknown) > 0 {
+			widgets.Notify(thisRef.app, "No one is "+strings.Join(unknown, ", "), widgets.Warning)
+			return
+		}
+		if len(ids) == 0 {
+			return
+		}
+		dialog.Close()
+		thisRef.app.Go(func(ctx context.Context) {
+			channel, err := thisRef.client.OpenDirect(ctx, ids)
+			thisRef.app.Do(func() {
+				if err != nil {
+					widgets.Notify(thisRef.app, "Not opened: "+message(err), widgets.Failure)
+					return
+				}
+				thisRef.openChannel(channel.ID)
+				thisRef.composer.Focus()
+			})
+		})
+	}
+	people.OnSubmit(func(string) { start() })
+	ok := widgets.NewButton("Open", start)
+	ok.SetPrimary(true)
+	dialog = widgets.ShowDialog(thisRef.app, "New direct message", people, widgets.NewButton("Cancel", func() { dialog.Close() }), ok)
+	people.Focus()
 }
 
 // --- the state's helpers

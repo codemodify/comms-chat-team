@@ -162,7 +162,9 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
 
-	// A mention: a toast, and the message in bold.
+	// A mention, while another channel is open: a toast.
+	driver.Press("alt+down")
+	driver.Wait(shows(driver, "asks for a topic"))
 	if _, err := s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "@ana can you check the build?", ClientMsgID: "b3"}); err != nil {
 		t.Fatal(err)
 	}
@@ -170,6 +172,27 @@ func TestTUI(t *testing.T) {
 	// this screen (goframework-gaps.md #9); this holds either way.
 	driver.Wait(shows(driver, "bob in #general: @ana can you check"))
 	t.Logf("a mention's toast:\n%s", driver.Screen())
+	driver.Press("alt+up")
+
+	// A direct message: Ctrl+D, a handle; bob's reply comes in it.
+	driver.Press("ctrl+o")
+	driver.Wait(shows(driver, "New direct message"))
+	driver.Type("@bob")
+	driver.Press("enter")
+	driver.Wait(shows(driver, "Direct messages", "Message bob"))
+	driver.Type("are you around?")
+	driver.Press("enter")
+	var dm chatapi.Channel
+	driver.Wait(func() bool {
+		var err error
+		dm, err = s.core.OpenDirect(ctx, s.bob, []string{s.ana.UserID})
+		texts := s.texts(t, dm.ID)
+		return err == nil && len(texts) == 1 && texts[0] == "are you around?"
+	})
+	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: dm.ID, Text: "yes, what's up?", ClientMsgID: "d1"})
+	driver.Wait(shows(driver, "@bob yes, what's up?"))
+	t.Logf("a direct message:\n%s", driver.Screen())
+	driver.Press("alt+up") // back among the channels
 
 	// Search: Ctrl+F, words, Enter; Down and Enter open the conversation.
 	driver.Press("ctrl+f")

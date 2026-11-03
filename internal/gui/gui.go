@@ -165,6 +165,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("&Previous channel", "Alt+Up", func() { thisRef.step(-1, false) }),
 			item("Next &unread", "Alt+A", func() { thisRef.step(1, true) }),
 			&widgets.MenuItem{Separator: true},
+			item("New &direct message…", "Ctrl+O", thisRef.newDirect),
 			item("New &channel…", "Ctrl+N", thisRef.newChannel),
 			item("&Join channel", "Ctrl+J", thisRef.join),
 		),
@@ -206,8 +207,12 @@ func (thisRef *GUI) follow() {
 			}
 			if update.Kind == clientapi.Notify && update.Notify != nil && thisRef.notify != nil {
 				note := *update.Notify
-				// On the UI thread, as everything the window does.
+				// On the UI thread, as everything the window does; not for
+				// what the window shows.
 				thisRef.post(func() {
+					if note.Message.ChannelID == thisRef.channel && (thisRef.topic == "" || thisRef.topic == note.Message.TopicID) {
+						return
+					}
 					thisRef.notify(note.Title, note.Body, func() {
 						thisRef.openChannel(note.Message.ChannelID)
 						if note.Message.TopicID != "" {
@@ -336,8 +341,13 @@ func (thisRef *GUI) drawSidebar() {
 		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	}
 	grouped := map[string][]*clientapi.Channel{}
+	var direct []*clientapi.Channel
 	for i := range thisRef.state.Channels {
 		c := &thisRef.state.Channels[i]
+		if c.Direct {
+			direct = append(direct, c)
+			continue
+		}
 		grouped[c.GroupID] = append(grouped[c.GroupID], c)
 	}
 	top := grouped[""]
@@ -352,6 +362,15 @@ func (thisRef *GUI) drawSidebar() {
 		in := grouped[g.ID]
 		slices.SortFunc(in, byName)
 		for _, c := range in {
+			thisRef.rows = append(thisRef.rows, sideRow{channel: c})
+		}
+	}
+	if len(direct) > 0 {
+		thisRef.rows = append(thisRef.rows, sideRow{group: "Direct messages"})
+		slices.SortFunc(direct, func(a, b *clientapi.Channel) int {
+			return strings.Compare(thisRef.directName(a), thisRef.directName(b))
+		})
+		for _, c := range direct {
 			thisRef.rows = append(thisRef.rows, sideRow{channel: c})
 		}
 	}
@@ -372,6 +391,9 @@ func (thisRef *GUI) rowText(i int) string {
 	row := thisRef.rows[i]
 	if row.channel == nil {
 		return strings.ToUpper(row.group)
+	}
+	if row.channel.Direct {
+		return "   @ " + thisRef.directName(row.channel)
 	}
 	mark := "# "
 	if row.channel.Private {
@@ -418,6 +440,9 @@ func (thisRef *GUI) drawHeader() {
 		title = "🔒 " + c.Name
 	}
 	placeholder := "Message #" + c.Name
+	if c.Direct {
+		title, placeholder = "@ "+thisRef.directName(c), "Message "+thisRef.directName(c)
+	}
 	switch {
 	case thisRef.topic != "":
 		if t := thisRef.topicByID(thisRef.topic); t != nil {
@@ -594,7 +619,9 @@ func (thisRef *GUI) topicText(i int) string {
 		return ""
 	}
 	if thisRef.topicIDs[i] == "" {
-		if c := thisRef.current(); c != nil {
+		if c := thisRef.current(); c != nil && c.Direct {
+			return "All messages"
+		} else if c != nil {
 			return "All of #" + c.Name
 		}
 		return ""
@@ -939,7 +966,9 @@ func (thisRef *GUI) switcher() {
 	field := widgets.NewTextField("", "Jump to a channel", nil)
 	var shown []*clientapi.Channel
 	list := widgets.NewListView(0, func(i int) string {
-		if i < len(shown) {
+		if i < len(shown) && shown[i].Direct {
+			return "@ " + thisRef.directName(shown[i])
+		} else if i < len(shown) {
 			return "# " + shown[i].Name
 		}
 		return ""
@@ -953,7 +982,14 @@ func (thisRef *GUI) switcher() {
 	fill := func(typed string) {
 		shown = shown[:0]
 		for _, row := range thisRef.rows {
-			if row.channel != nil && strings.Contains(strings.ToLower(row.channel.Name), strings.ToLower(strings.TrimPrefix(typed, "#"))) {
+			if row.channel == nil {
+				continue
+			}
+			name := row.channel.Name
+			if row.channel.Direct {
+				name = thisRef.directName(row.channel)
+			}
+			if strings.Contains(strings.ToLower(name), strings.ToLower(strings.TrimLeft(typed, "#@ "))) {
 				shown = append(shown, row.channel)
 			}
 		}
@@ -1069,6 +1105,74 @@ func (thisRef *GUI) toggleResolved() {
 	resolved := !t.Resolved
 	id := t.ID
 	go thisRef.client.UpdateTopic(thisRef.ctx, chatapi.TopicUpdate{ID: id, Resolved: &resolved})
+}
+
+// directName is a direct conversation's name: its other people's names.
+func (thisRef *GUI) directName(c *clientapi.Channel) string {
+	var names []string
+	for _, id := range c.Members {
+		if id != thisRef.state.Me.ID {
+			names = append(names, nameOf(thisRef.handles[id]))
+		}
+	}
+	if len(names) == 0 {
+		return nameOf(thisRef.state.Me) + " (you)"
+	}
+	return strings.Join(names, ", ")
+}
+
+// newDirect asks for people's handles, and opens the direct conversation
+// with them.
+func (thisRef *GUI) newDirect() {
+	field := widgets.NewTextField("", "@handle, @handle", nil)
+	field.SetAccessibleName("People")
+	start := func() {
+		var ids, unknown []string
+		for _, handle := range strings.FieldsFunc(field.Text, func(r rune) bool { return r == ',' || r == ' ' }) {
+			handle = strings.TrimPrefix(handle, "@")
+			found := ""
+			for id, user := range thisRef.handles {
+				if strings.EqualFold(user.Handle, handle) {
+					found = id
+				}
+			}
+			if found == "" {
+				unknown = append(unknown, "@"+handle)
+			} else {
+				ids = append(ids, found)
+			}
+		}
+		if len(unknown) > 0 {
+			thisRef.toast("No one is " + strings.Join(unknown, ", "))
+			return
+		}
+		if len(ids) == 0 {
+			return
+		}
+		thisRef.close()
+		go func() {
+			channel, err := thisRef.client.OpenDirect(thisRef.ctx, ids)
+			thisRef.post(func() {
+				if err != nil {
+					thisRef.toast("Not opened: " + reason(err))
+					return
+				}
+				thisRef.reloadThen(func() { thisRef.openChannel(channel.ID); thisRef.composer.RequestFocus() })
+			})
+		}()
+	}
+	field.OnSubmit = func(string) { start() }
+	thisRef.dialog("New direct message", widgets.NewColumn(widgets.NewLabel("Who to write to: their handles."), field).WithGap(10), field,
+		widgets.NewButton("Cancel", thisRef.close), widgets.NewButton("Open", start))
+}
+
+// reloadThen reads the state again, then runs then on the UI thread: a
+// conversation just made is in the state when then opens it.
+func (thisRef *GUI) reloadThen(then func()) {
+	go func() {
+		thisRef.reload()
+		thisRef.post(then)
+	}()
 }
 
 // --- helpers

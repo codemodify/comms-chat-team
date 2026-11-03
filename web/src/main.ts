@@ -58,6 +58,17 @@ function current(): ClientapiChannel | undefined { return channels().find((c) =>
 function topicById(id: string): Topic | undefined { return model.topics.find((t) => t.id === id); }
 function handleOf(id: string): string { return model.state?.users?.find((u) => u.id === id)?.handle ?? "someone"; }
 function nameOf(id: string): string { const user = model.state?.users?.find((u) => u.id === id); return user?.name || user?.handle || "someone"; }
+// directName is a direct conversation's name: its other people's names.
+function directName(channel: ClientapiChannel): string {
+	const me = model.state?.me.id;
+	const names = (channel.members ?? []).filter((id) => id !== me).map(nameOf);
+	return names.length ? names.join(", ") : nameOf(me ?? "") + " (you)";
+}
+
+function title(channel: ClientapiChannel): string {
+	return channel.direct ? "@ " + directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name;
+}
+
 function whole(): boolean { return model.topic === "" && model.threadOf === "" && model.newTopic === ""; }
 
 function clockTime(at: string): string { return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
@@ -151,7 +162,8 @@ async function follow(): Promise<void> {
 // notify shows a browser notification, once the person allowed them; a
 // click on it opens the conversation.
 function notify(title: string, body: string, channel: string, topic: string): void {
-	if (!("Notification" in window) || Notification.permission !== "granted" || document.hasFocus()) return;
+	if (!("Notification" in window) || Notification.permission !== "granted") return;
+	if (document.hasFocus() && channel === model.channel && (!model.topic || model.topic === topic)) return; // on the screen
 	const note = new Notification(title, { body, tag: channel });
 	note.onclick = () => { window.focus(); open(channel, topic); note.close(); };
 }
@@ -302,18 +314,19 @@ function draw(): void {
 
 function sidebarOrder(): ClientapiChannel[] {
 	const byName = (a: ClientapiChannel, b: ClientapiChannel) => a.name.localeCompare(b.name);
-	const top = channels().filter((c) => !c.groupId).sort(byName);
+	const top = channels().filter((c) => !c.groupId && !c.direct).sort(byName);
 	const grouped: ClientapiChannel[] = [];
 	for (const group of [...(model.state?.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
 		grouped.push(...channels().filter((c) => c.groupId === group.id).sort(byName));
 	}
-	return [...top, ...grouped];
+	const direct = channels().filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b)));
+	return [...top, ...grouped, ...direct];
 }
 
 function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement {
 	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && "unread", channel.id === model.channel && "active"];
 	return h("button", { class: classes.filter(Boolean).join(" "), onclick: () => open(channel.id), title: channel.purpose ?? "" },
-		h("span", { class: "name" }, (channel.private ? "🔒 " : "# ") + channel.name),
+		h("span", { class: "name" }, title(channel)),
 		channel.mentions > 0 && channel.member ? h("span", { class: "badge mention" }, "@" + channel.mentions)
 			: channel.unread > 0 && channel.member ? h("span", { class: "badge" }, String(channel.unread)) : null);
 }
@@ -323,11 +336,13 @@ function drawSidebar(): void {
 	$("org").replaceChildren(state.known ? state.org.name : "comms-chat-team",
 		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state));
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
-	for (const channel of channels().filter((c) => !c.groupId).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
+	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
 		list.push(h("div", { class: "section" }, "▾ " + group.name));
 		for (const channel of channels().filter((c) => c.groupId === group.id).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, true));
 	}
+	list.push(h("div", { class: "section" }, "Direct messages", h("button", { class: "plus", title: "New direct message (Ctrl+O)", onclick: () => void newDirect() }, "+")));
+	for (const channel of channels().filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b)))) list.push(channelButton(channel, false));
 	$("channels").replaceChildren(...list.filter((c): c is Node => c instanceof Node));
 }
 
@@ -335,12 +350,12 @@ function drawHeader(): void {
 	const channel = current();
 	const header = $("header");
 	if (!channel) { header.replaceChildren(h("h1", {}, model.state?.known ? "No channel yet" : "Waiting for the server…")); return; }
-	let title = (channel.private ? "🔒 " : "# ") + channel.name;
+	let heading = title(channel);
 	const topic = topicById(model.topic);
-	if (topic) title += " › " + topic.title + (topic.resolved ? " ✔" : "");
-	else if (model.threadOf) title += " › new thread";
-	else if (model.newTopic) title += " › " + model.newTopic + " (new)";
-	header.replaceChildren(h("h1", {}, title), h("span", { class: "purpose" }, channel.purpose ?? ""),
+	if (topic) heading += " › " + topic.title + (topic.resolved ? " ✔" : "");
+	else if (model.threadOf) heading += " › new thread";
+	else if (model.newTopic) heading += " › " + model.newTopic + " (new)";
+	header.replaceChildren(h("h1", {}, heading), h("span", { class: "purpose" }, channel.purpose ?? ""),
 		h("span", { class: "actions" },
 			!channel.member && !channel.private ? h("button", { onclick: () => void join() }, "Join") : null,
 			topic ? h("button", { onclick: () => void client.UpdateTopic({ id: topic.id, resolved: !topic.resolved }) }, topic.resolved ? "Reopen" : "Resolve") : null,
@@ -348,7 +363,8 @@ function drawHeader(): void {
 	const composer = $("composer") as HTMLTextAreaElement;
 	composer.placeholder = topic ? `Reply in ${topic.rootId ? "the thread" : "the topic"} ${topic.title}`
 		: model.threadOf ? "Reply in a new thread" : model.newTopic ? `First message of ${model.newTopic}`
-			: channel.topics === "required" ? `Message #${channel.name} (asks for a topic)` : `Message #${channel.name}`;
+			: channel.direct ? `Message ${directName(channel)}`
+				: channel.topics === "required" ? `Message #${channel.name} (asks for a topic)` : `Message #${channel.name}`;
 }
 
 function drawMessages(): void {
@@ -437,7 +453,7 @@ function drawPanel(): void {
 	const panel = $("panel");
 	if (!channel) { panel.replaceChildren(); return; }
 	const label = channel.topics === "required" ? "Topics" : "Threads";
-	const rows: Node[] = [h("button", { class: "topic" + (whole() ? " active" : ""), onclick: () => open(channel.id) }, h("span", { class: "title" }, "All of #" + channel.name))];
+	const rows: Node[] = [h("button", { class: "topic" + (whole() ? " active" : ""), onclick: () => open(channel.id) }, h("span", { class: "title" }, channel.direct ? "All messages" : "All of #" + channel.name))];
 	for (const topic of model.topics) {
 		const mark = topic.resolved ? "✔ " : topic.rootId ? "↳ " : "• ";
 		rows.push(h("button", { class: "topic" + (topic.id === model.topic ? " active" : ""), onclick: () => open(channel.id, topic.id) },
@@ -539,6 +555,29 @@ function newChannel(): void {
 	name.focus();
 }
 
+function newDirect(): void {
+	const people = h("input", { type: "text", placeholder: "@handle, @handle", list: "handles" });
+	const handles = h("datalist", { id: "handles" }, ...(model.state?.users ?? []).filter((u) => u.id !== model.state?.me.id).map((u) => h("option", { value: "@" + u.handle }, u.name)));
+	const start = async () => {
+		const ids: string[] = [], unknown: string[] = [];
+		for (const word of people.value.split(/[\s,]+/).filter(Boolean)) {
+			const user = model.state?.users?.find((u) => u.handle.toLowerCase() === word.replace(/^@/, "").toLowerCase());
+			if (user) ids.push(user.id); else unknown.push(word);
+		}
+		if (unknown.length) { toast("No one is " + unknown.join(", ")); return; }
+		if (!ids.length) return;
+		box.close();
+		try {
+			const channel = await client.OpenDirect(ids);
+			await reload();
+			open(channel.id);
+		} catch (error) { toast("Not opened: " + reason(error)); }
+	};
+	people.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void start(); } });
+	const box = dialog("New direct message", [people, handles], [{ label: "Cancel", run: () => box.close() }, { label: "Open", primary: true, run: () => void start() }]);
+	people.focus();
+}
+
 function switcher(): void {
 	const filter = h("input", { type: "text", placeholder: "Jump to a channel" });
 	const list = h("div", { class: "switch-list" });
@@ -546,10 +585,10 @@ function switcher(): void {
 	let chosen = 0;
 	const fill = () => {
 		const typed = filter.value.replace(/^#/, "").toLowerCase();
-		shown = sidebarOrder().filter((c) => c.name.toLowerCase().includes(typed));
+		shown = sidebarOrder().filter((c) => (c.direct ? directName(c) : c.name).toLowerCase().includes(typed.replace(/^@/, "")));
 		chosen = Math.min(chosen, Math.max(shown.length - 1, 0));
 		list.replaceChildren(...shown.map((c, i) => h("button", { class: i === chosen ? "chosen" : "", onclick: () => go(i) },
-			"# " + c.name + (c.unread > 0 ? `  (${c.unread})` : ""))));
+			title(c) + (c.unread > 0 ? `  (${c.unread})` : ""))));
 	};
 	const go = (index: number) => { const target = shown[index]; box.close(); if (target) open(target.id); };
 	filter.addEventListener("input", () => { chosen = 0; fill(); });
@@ -607,6 +646,7 @@ document.addEventListener("keydown", (event) => {
 	if (document.querySelector("dialog[open]")) return;
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
+	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") { event.preventDefault(); newDirect(); }
 	else if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); step(1, false); }
 	else if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); step(-1, false); }
 	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }

@@ -173,6 +173,10 @@ func (thisRef *Server) AddMembers(ctx context.Context, members chatapi.Members) 
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.AddMembers(ctx, a, members) })
 }
 
+func (thisRef *Server) OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.Channel, error) { return thisRef.core.OpenDirect(ctx, a, userIDs) })
+}
+
 func (thisRef *Server) Topics(ctx context.Context, query chatapi.TopicQuery) ([]chatapi.Topic, error) {
 	return as(thisRef, ctx, func(a core.Actor) ([]chatapi.Topic, error) { return thisRef.core.Topics(ctx, a, query) })
 }

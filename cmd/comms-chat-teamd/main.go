@@ -82,6 +82,11 @@ type ChannelFlags struct {
 	Private bool   `flagName:"private" flagDescription:"Members only"`
 }
 
+type DirectFlags struct {
+	To   string `flagName:"to" flagRequired:"true" flagDescription:"Handles, comma-separated"`
+	Text string `flagName:"text" flagRequired:"true" flagDescription:"The message"`
+}
+
 type JoinFlags struct {
 	Channel string `flagName:"channel" flagRequired:"true" flagDescription:"The channel's name"`
 }
@@ -107,6 +112,7 @@ func commands() (*cliflags.Command, error) {
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
 		&cliflags.Command{Name: "join", Description: "Join a public channel", Flags: &JoinFlags{}, Handler: join},
+		&cliflags.Command{Name: "dm", Description: "Send a direct message", Flags: &DirectFlags{}, Handler: direct},
 		&cliflags.Command{Name: "send", Description: "Send a message", Flags: &SendFlags{}, Handler: send},
 		&cliflags.Command{Name: "history", Description: "Print a channel's latest messages", Flags: &HistoryFlags{}, Handler: history},
 		&cliflags.Command{Name: "watch", Description: "Print the updates as they come", Handler: watch},
@@ -336,12 +342,26 @@ func status(invocation *cliflags.Invocation) error {
 		return nil
 	}
 	fmt.Printf("%s, as @%s\n", state.Org.Name, state.Me.Handle)
+	handles := map[string]string{}
+	for _, user := range state.Users {
+		handles[user.ID] = user.Handle
+	}
 	for _, channel := range state.Channels {
 		mark := " "
 		if channel.Member {
 			mark = "*"
 		}
-		fmt.Printf(" %s #%-24s %3d unread  %d members\n", mark, channel.Name, channel.Unread, len(channel.Members))
+		name := "#" + channel.Name
+		if channel.Direct {
+			var others []string
+			for _, id := range channel.Members {
+				if id != state.Me.ID {
+					others = append(others, "@"+handles[id])
+				}
+			}
+			name = strings.Join(others, ",")
+		}
+		fmt.Printf(" %s %-25s %3d unread  %d mentions  %d members\n", mark, name, channel.Unread, channel.Mentions, len(channel.Members))
 	}
 	for _, item := range state.Outbox {
 		fmt.Printf(" outbox: %s %q %s\n", item.State, item.Message.Text, item.Error)
@@ -416,6 +436,44 @@ func join(invocation *cliflags.Invocation) error {
 		return err
 	}
 	return c.JoinChannel(ctx, channel.ID)
+}
+
+func direct(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*DirectFlags)
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx := context.Background()
+	state, err := c.State(ctx)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for _, handle := range strings.Split(flags.To, ",") {
+		handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
+		found := ""
+		for _, user := range state.Users {
+			if strings.EqualFold(user.Handle, handle) {
+				found = user.ID
+			}
+		}
+		if found == "" {
+			return fmt.Errorf("no one is @%s", handle)
+		}
+		ids = append(ids, found)
+	}
+	channel, err := c.OpenDirect(ctx, ids)
+	if err != nil {
+		return err
+	}
+	item, err := c.Send(ctx, clientapi.Outgoing{ChannelID: channel.ID, Text: flags.Text})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("queued %s\n", item.ClientMsgID)
+	return nil
 }
 
 func history(invocation *cliflags.Invocation) error {

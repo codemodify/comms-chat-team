@@ -8,6 +8,7 @@ export interface Channel {
 	name: string;
 	purpose?: string;
 	private?: boolean;
+	direct?: boolean;
 	topics: string;
 	archived?: boolean;
 	createdBy: string;
@@ -31,6 +32,7 @@ export interface ClientapiChannel {
 	name: string;
 	purpose?: string;
 	private?: boolean;
+	direct?: boolean;
 	topics: string;
 	archived?: boolean;
 	createdBy: string;
@@ -266,6 +268,7 @@ export interface Client {
 	JoinChannel(input: string, options?: CallOptions): Promise<void>;
 	LeaveChannel(input: string, options?: CallOptions): Promise<void>;
 	MarkRead(input: ReadMark, options?: CallOptions): Promise<void>;
+	OpenDirect(input: string[] | null, options?: CallOptions): Promise<Channel>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
 	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
@@ -293,6 +296,7 @@ export function newClient(caller: Caller): Client {
 		JoinChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".JoinChannel", { value: input }, "none", options) as Promise<void>,
 		LeaveChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".LeaveChannel", { value: input }, "none", options) as Promise<void>,
 		MarkRead: (input: ReadMark, options?: CallOptions) => caller.call(ClientAPI + ".MarkRead", { value: input }, "none", options) as Promise<void>,
+		OpenDirect: (input: string[] | null, options?: CallOptions) => caller.call(ClientAPI + ".OpenDirect", { value: input }, "value", options) as Promise<Channel>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
 		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
@@ -319,6 +323,7 @@ export interface ClientImplementation {
 	JoinChannel(input: string, context: HandlerContext): Promise<void> | void;
 	LeaveChannel(input: string, context: HandlerContext): Promise<void> | void;
 	MarkRead(input: ReadMark, context: HandlerContext): Promise<void> | void;
+	OpenDirect(input: string[] | null, context: HandlerContext): Promise<Channel> | Channel;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
 	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
@@ -348,6 +353,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 			JoinChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.JoinChannel(input as string, context) },
 			LeaveChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LeaveChannel(input as string, context) },
 			MarkRead: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MarkRead(input as ReadMark, context) },
+			OpenDirect: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.OpenDirect(input as string[] | null, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
 			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },

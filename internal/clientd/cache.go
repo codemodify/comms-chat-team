@@ -475,7 +475,7 @@ func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
 		return nil
 	}
 	message := *event.Message
-	if message.AuthorID == me.ID || !slices.Contains(message.Mentions, me.ID) || thisRef.now.Sub(message.Created) > notifyWithin {
+	if message.AuthorID == me.ID || thisRef.now.Sub(message.Created) > notifyWithin {
 		return nil
 	}
 	author, _, err := one[chatapi.User](thisRef, thisRef, `SELECT data FROM users WHERE id = ?`, message.AuthorID)
@@ -486,16 +486,27 @@ func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
 	if err != nil {
 		return err
 	}
+	// A message in a direct conversation, or one mentioning the user.
+	if !channel.Direct && !slices.Contains(message.Mentions, me.ID) {
+		return nil
+	}
 	name := author.Name
 	if name == "" {
 		name = "@" + author.Handle
+	}
+	title := name + " in #" + channel.Name
+	if channel.Direct {
+		title = name
+		if len(channel.Members) > 2 {
+			title = name + " (to " + fmt.Sprint(len(channel.Members)-1) + " people)"
+		}
 	}
 	body := message.Text
 	if runes := []rune(body); len(runes) > 200 {
 		body = string(runes[:199]) + "…"
 	}
 	return thisRef.tell(clientapi.Update{Kind: clientapi.Notify, Notify: &clientapi.Notification{
-		Message: message, Title: name + " in #" + channel.Name, Body: body,
+		Message: message, Title: title, Body: body,
 	}})
 }
 

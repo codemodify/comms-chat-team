@@ -155,6 +155,9 @@ func (thisRef *Core) UpdateChannel(ctx context.Context, actor Actor, update chat
 		if !user.Role.Admin() && channel.CreatedBy != user.ID {
 			return forbidden("only an admin or the channel's creator may change it")
 		}
+		if channel.Direct && (update.Name != nil || update.GroupID != nil || update.Purpose != nil) {
+			return invalid("a direct conversation is named by its people, and in no group")
+		}
 		if channel.Archived && (update.Archived == nil || *update.Archived) {
 			return chatapi.ErrArchived
 		}
@@ -258,6 +261,9 @@ func (thisRef *Core) AddMembers(ctx context.Context, actor Actor, members chatap
 		if !member || user.Role == chatapi.RoleGuest {
 			return forbidden("only the channel's members may add people to it")
 		}
+		if channel.Direct {
+			return invalid("a direct conversation keeps its people: open one with everyone instead")
+		}
 		for _, id := range members.UserIDs {
 			if _, err := userByID(ctx, t, id); err != nil {
 				return err
@@ -334,14 +340,14 @@ func membersOf(ctx context.Context, q querier, channelID string) ([]string, erro
 	return members, rows.Err()
 }
 
-const channelColumns = `id, COALESCE(group_id, ''), name, purpose, private, topics, archived, created_by, created, last_seq`
+const channelColumns = `id, COALESCE(group_id, ''), name, purpose, private, topics, archived, created_by, created, last_seq, direct`
 
 func scanChannel(row interface{ Scan(...any) error }) (chatapi.Channel, error) {
 	var channel chatapi.Channel
 	var topics string
 	var created int64
 	err := row.Scan(&channel.ID, &channel.GroupID, &channel.Name, &channel.Purpose, &channel.Private, &topics,
-		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq)
+		&channel.Archived, &channel.CreatedBy, &created, &channel.LastSeq, &channel.Direct)
 	channel.Topics = chatapi.TopicMode(topics)
 	channel.Created = fromMillis(created)
 	return channel, err
@@ -432,10 +438,14 @@ func mustBeAdmin(ctx context.Context, q querier, actor Actor) error {
 	return nil
 }
 
-// validName: a group's or a channel's name, 1 to 80 characters, one line.
+// validName: a group's or a channel's name, 1 to 80 characters, one line,
+// not starting "dm:" (the names of direct conversations).
 func validName(name string) error {
 	if name == "" || len([]rune(name)) > 80 || strings.ContainsAny(name, "\r\n") {
 		return invalid("a name has 1 to 80 characters, on one line")
+	}
+	if strings.HasPrefix(strings.ToLower(name), "dm:") {
+		return invalid("names starting dm: are direct conversations'")
 	}
 	return nil
 }
