@@ -446,6 +446,18 @@ function drawMessages(): void {
 	if (follow) scrollToBottom();
 }
 
+// topicUnread reports whether a topic has messages after the user's read
+// pointers: its channel's and its own (clientapi's State.Unread).
+function topicUnread(topic: Topic): boolean {
+	const state = model.state;
+	if (!state?.channels?.find((c) => c.id === topic.channelId)?.member) return false;
+	let read = 0;
+	for (const r of state.reads ?? []) {
+		if (r.channelId === topic.channelId && (!r.topicId || r.topicId === topic.id)) read = Math.max(read, r.lastReadSeq);
+	}
+	return topic.lastSeq > read;
+}
+
 // seenBy returns who, besides its author and the user, read as far as a
 // message, as the receipts tell.
 function seenBy(message: Message): string[] {
@@ -651,8 +663,9 @@ function drawPanel(): void {
 	const label = channel.topics === "required" ? "Topics" : "Threads";
 	const rows: Node[] = [h("button", { class: "topic" + (whole() ? " active" : ""), onclick: () => open(channel.id) }, h("span", { class: "title" }, channel.direct ? "All messages" : "All of #" + channel.name))];
 	for (const topic of model.topics) {
-		const mark = topic.resolved ? "✔ " : topic.rootId ? "↳ " : "• ";
-		rows.push(h("button", { class: "topic" + (topic.id === model.topic ? " active" : ""), onclick: () => open(channel.id, topic.id) },
+		const unread = topicUnread(topic);
+		const mark = unread ? "● " : topic.resolved ? "✔ " : topic.rootId ? "↳ " : "• ";
+		rows.push(h("button", { class: "topic" + (topic.id === model.topic ? " active" : "") + (unread ? " unread" : ""), onclick: () => open(channel.id, topic.id) },
 			h("span", { class: "title" }, mark + topic.title), h("span", { class: "count" }, String(topic.replies))));
 	}
 	panel.replaceChildren(h("h2", {}, label, channel.member ? h("button", { class: "small", onclick: () => void newTopic() }, "+ Topic") : null),

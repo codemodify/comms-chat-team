@@ -704,6 +704,9 @@ func (thisRef *GUI) topicText(i int) string {
 	if t.Resolved {
 		mark = "✔ "
 	}
+	if thisRef.state.Unread(*t) {
+		mark = "● "
+	}
 	return mark + t.Title
 }
 

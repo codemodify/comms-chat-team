@@ -538,6 +538,10 @@ func (thisRef *TUI) paintTopic(painter *ui.Painter, index int, style ui.Style) {
 	if e.topic.Resolved {
 		mark = "✔ "
 	}
+	if thisRef.state.Unread(*e.topic) {
+		style = bold(style)
+		mark = "● "
+	}
 	painter.Text(1, 0, mark+e.topic.Title, style)
 	count := fmt.Sprint(e.topic.Replies)
 	painter.Text(painter.Size().Width-painter.Width(count)-1, 0, count, mergeBackground(theme.Muted, style))

@@ -132,6 +132,23 @@ type State struct {
 	LastUpdateID int64 `json:"lastUpdateId"`
 }
 
+// Unread reports whether a topic has messages after the user's read
+// pointers: its channel's and its own.
+func (thisRef State) Unread(topic chatapi.Topic) bool {
+	read, member := int64(0), false
+	for _, c := range thisRef.Channels {
+		if c.ID == topic.ChannelID {
+			member = c.Member
+		}
+	}
+	for _, r := range thisRef.Reads {
+		if r.ChannelID == topic.ChannelID && (r.TopicID == "" || r.TopicID == topic.ID) {
+			read = max(read, r.LastReadSeq)
+		}
+	}
+	return member && topic.LastSeq > read
+}
+
 // Channel is a channel with what the user has not read of it.
 type Channel struct {
 	chatapi.Channel
