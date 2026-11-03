@@ -1,0 +1,220 @@
+// Package clientapi is the contract between the client daemon and the UIs
+// (terminal, desktop, web): Client, which the client daemon offers over
+// goframework.io's application protocol on a Unix socket and a loopback
+// WebSocket, and the types it carries. Both sides import it; the stubs are
+// generated:
+//
+//	go generate ./clientapi
+//
+// A UI reads State, then follows Updates from its LastUpdateID; after a
+// disconnect it asks for Updates again from the last update it handled.
+// The client daemon answers from its own cache, so a UI works while the
+// server is away: history already fetched reads, and what is sent waits in
+// the outbox.
+package clientapi
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/app-spec/protocol"
+)
+
+//go:generate go run goframework.io/app-plugin/stub Client
+
+// Version is the version of the Client API.
+const Version = "0.1.0"
+
+// Client is offered by the client daemon to the UIs.
+type Client interface {
+	// State returns the org as the client daemon knows it, the
+	// connection's state, the outbox and the drafts, current at an update.
+	State(ctx context.Context) (State, error)
+	// Updates streams the updates after the one given, the missed ones
+	// first, then each as it happens. ErrResync when after is older than
+	// the updates kept: read State again.
+	Updates(ctx context.Context, after int64) (iter.Seq2[Update, error], error)
+
+	// History returns a page of a channel's messages or a topic's: from the
+	// cache when it holds the page, else from the server (and then kept).
+	// Offline, what the cache holds.
+	History(ctx context.Context, query chatapi.HistoryQuery) (chatapi.HistoryPage, error)
+	// Topics returns a channel's topics; offline, those the cache holds.
+	Topics(ctx context.Context, query chatapi.TopicQuery) ([]chatapi.Topic, error)
+
+	// Send puts a message in the outbox and returns it at once, pending:
+	// the client daemon sends it when it can, and tells how it went as
+	// outbox updates. A message the server refuses stays in the outbox,
+	// failed, holding back the channel's later ones, until it is retried
+	// or discarded.
+	Send(ctx context.Context, draft Outgoing) (OutboxItem, error)
+	// Retry sends a failed message again; Discard drops it from the outbox.
+	Retry(ctx context.Context, clientMsgID string) error
+	Discard(ctx context.Context, clientMsgID string) error
+
+	// SetDraft keeps what is typed in a conversation; an empty text drops
+	// the draft.
+	SetDraft(ctx context.Context, draft Draft) error
+
+	// These go to the server at once; ErrOffline while it is away.
+	Edit(ctx context.Context, edit chatapi.MessageEdit) (chatapi.Message, error)
+	Delete(ctx context.Context, messageID string) error
+	MarkRead(ctx context.Context, mark chatapi.ReadMark) error
+	CreateGroup(ctx context.Context, group chatapi.NewGroup) (chatapi.Group, error)
+	UpdateGroup(ctx context.Context, update chatapi.GroupUpdate) (chatapi.Group, error)
+	CreateChannel(ctx context.Context, channel chatapi.NewChannel) (chatapi.Channel, error)
+	UpdateChannel(ctx context.Context, update chatapi.ChannelUpdate) (chatapi.Channel, error)
+	JoinChannel(ctx context.Context, channelID string) error
+	LeaveChannel(ctx context.Context, channelID string) error
+	AddMembers(ctx context.Context, members chatapi.Members) error
+	UpdateTopic(ctx context.Context, update chatapi.TopicUpdate) (chatapi.Topic, error)
+	EditHistory(ctx context.Context, messageID string) ([]chatapi.Revision, error)
+}
+
+// Connection is the client daemon's link to the server.
+type Connection struct {
+	// State: "connecting" (never connected yet, or again after a loss),
+	// "syncing" (connected, catching up), "online", "offline" (no server
+	// set up).
+	State ConnectionState `json:"state"`
+	// Server is the server's address.
+	Server string `json:"server"`
+	// Since is when the state began.
+	Since time.Time `json:"since"`
+	// Error is why the last connection ended or failed, if it did.
+	Error string `json:"error,omitempty"`
+}
+
+// ConnectionState names a Connection's state.
+type ConnectionState string
+
+const (
+	Connecting ConnectionState = "connecting"
+	Syncing    ConnectionState = "syncing"
+	Online     ConnectionState = "online"
+	Offline    ConnectionState = "offline"
+)
+
+// State is what the client daemon knows, at one update.
+type State struct {
+	Connection Connection `json:"connection"`
+	// Known reports whether the org was ever read from the server; until
+	// it was, the org's fields are empty.
+	Known    bool                `json:"known"`
+	Org      chatapi.Org         `json:"org"`
+	Me       chatapi.User        `json:"me"`
+	Users    []chatapi.User      `json:"users"`
+	Groups   []chatapi.Group     `json:"groups"`
+	Channels []Channel           `json:"channels"`
+	Reads    []chatapi.ReadState `json:"reads"`
+	Outbox   []OutboxItem        `json:"outbox"`
+	Drafts   []Draft             `json:"drafts"`
+	// LastUpdateID is the update the state is current at: follow Updates
+	// from it.
+	LastUpdateID int64 `json:"lastUpdateId"`
+}
+
+// Channel is a channel with what the user has not read of it.
+type Channel struct {
+	chatapi.Channel
+	// Member reports whether the user is a member.
+	Member bool `json:"member"`
+	// Unread is how many messages came after the user's read pointer.
+	Unread int64 `json:"unread"`
+}
+
+// Outgoing is a message to send: where, as chatapi.Outgoing says, and its
+// text. The client daemon gives it its client message ID.
+type Outgoing struct {
+	ChannelID  string `json:"channelId"`
+	TopicID    string `json:"topicId,omitempty"`
+	TopicTitle string `json:"topicTitle,omitempty"`
+	ThreadOf   string `json:"threadOf,omitempty"`
+	Text       string `json:"text"`
+}
+
+// OutboxItem is a message on its way to the server.
+type OutboxItem struct {
+	ClientMsgID string    `json:"clientMsgId"`
+	Message     Outgoing  `json:"message"`
+	State       SendState `json:"state"`
+	Queued      time.Time `json:"queued"`
+	Attempts    int       `json:"attempts"`
+	// Error is why the server refused it, when State is Failed.
+	Error string `json:"error,omitempty"`
+	// Sent is the message as posted, when State is Sent.
+	Sent *chatapi.Message `json:"sent,omitempty"`
+}
+
+// SendState names an OutboxItem's state.
+type SendState string
+
+const (
+	// Pending: waiting to be sent, or being sent.
+	Pending SendState = "pending"
+	// Failed: the server refused it; Retry or Discard.
+	Failed SendState = "failed"
+	// Sent: posted; the item leaves the outbox with this update.
+	Sent SendState = "sent"
+	// Discarded: dropped from the outbox; it leaves with this update.
+	Discarded SendState = "discarded"
+)
+
+// Draft is what is typed and not sent in a conversation: a channel, or one
+// of its topics.
+type Draft struct {
+	ChannelID string    `json:"channelId"`
+	TopicID   string    `json:"topicId,omitempty"`
+	Text      string    `json:"text"`
+	Saved     time.Time `json:"saved"`
+}
+
+// Update is something that changed, as the UIs are told it: an event from
+// the server, the connection's state, an outbox item, a draft.
+type Update struct {
+	ID   int64      `json:"id"`
+	Kind UpdateKind `json:"kind"`
+	At   time.Time  `json:"at"`
+
+	Event      *chatapi.Event `json:"event,omitempty"`
+	Connection *Connection    `json:"connection,omitempty"`
+	Outbox     *OutboxItem    `json:"outbox,omitempty"`
+	Draft      *Draft         `json:"draft,omitempty"`
+}
+
+// UpdateKind names what an Update tells.
+type UpdateKind string
+
+const (
+	// ServerEvent: Event happened on the server.
+	ServerEvent UpdateKind = "server"
+	// Resynced: the client daemon read the org again from the server
+	// (after being away longer than the server keeps events, or for the
+	// first time): read State again.
+	Resynced UpdateKind = "resynced"
+	// ConnectionChanged: the connection's state changed.
+	ConnectionChanged UpdateKind = "connection"
+	// OutboxChanged: an outbox item was queued, sent, failed or dropped.
+	OutboxChanged UpdateKind = "outbox"
+	// DraftChanged: a draft was saved or dropped.
+	DraftChanged UpdateKind = "draft"
+)
+
+// The errors the client daemon answers, besides chatapi's (which pass
+// through from the server).
+var (
+	// ErrResync: Updates was asked for updates older than kept: read State.
+	ErrResync = errors.New("clientapi: the updates asked for are no longer kept; read the state again")
+	// ErrOffline: the call needs the server, which is away.
+	ErrOffline = errors.New("clientapi: the server is not reachable now")
+)
+
+func init() {
+	protocol.DeclareErrors(map[string]error{
+		"chatclient.resync":  ErrResync,
+		"chatclient.offline": ErrOffline,
+	})
+}

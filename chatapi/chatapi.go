@@ -1,0 +1,386 @@
+// Package chatapi is the contract between the server daemon and its
+// clients (the client daemons, and later agents): Server, which the server
+// daemon offers over goframework.io's application protocol, and the types
+// it carries. Both sides import it; the stub is generated:
+//
+//	go generate ./chatapi
+//
+// A client is admitted by its device token, which names the user and the
+// device. It reads the org with Snapshot, then follows Events from the
+// snapshot's LastEventID; after a disconnect it asks for Events again from
+// the last event it handled, and gets every event it missed, in order. When
+// that event is older than the server keeps, Events fails with ErrResync
+// and the client takes a new Snapshot.
+package chatapi
+
+import (
+	"context"
+	"errors"
+	"iter"
+	"time"
+
+	"goframework.io/app-spec/protocol"
+)
+
+//go:generate go run goframework.io/app-plugin/stub Server
+
+// Version is the version of the Server API.
+const Version = "0.1.0"
+
+// Server is offered by the server daemon to its clients. Every call acts
+// as the user the client's token names.
+type Server interface {
+	// Snapshot returns what the user sees of the org now, and the event the
+	// snapshot is current at.
+	Snapshot(ctx context.Context) (Snapshot, error)
+	// Events streams the user's events after the one given (0: from the
+	// oldest kept), the missed ones first, then each as it happens, until
+	// the client stops reading. ErrResync when after is older than the
+	// oldest event kept.
+	Events(ctx context.Context, after int64) (iter.Seq2[Event, error], error)
+
+	// CreateGroup makes a group; admins only.
+	CreateGroup(ctx context.Context, group NewGroup) (Group, error)
+	// UpdateGroup renames a group or changes its description; admins only.
+	UpdateGroup(ctx context.Context, update GroupUpdate) (Group, error)
+
+	// CreateChannel makes a channel, in a group or at the top level; its
+	// creator is its first member.
+	CreateChannel(ctx context.Context, channel NewChannel) (Channel, error)
+	// UpdateChannel changes a channel's name, purpose, group (moving it in
+	// or out of one), topic mode or archived state.
+	UpdateChannel(ctx context.Context, update ChannelUpdate) (Channel, error)
+	// JoinChannel adds the user to a public channel.
+	JoinChannel(ctx context.Context, channelID string) error
+	// LeaveChannel takes the user out of a channel.
+	LeaveChannel(ctx context.Context, channelID string) error
+	// AddMembers adds users to a channel the caller is a member of.
+	AddMembers(ctx context.Context, members Members) error
+
+	// Topics returns a channel's topics, the most recently active first.
+	Topics(ctx context.Context, query TopicQuery) ([]Topic, error)
+	// UpdateTopic renames a topic, or resolves or reopens it.
+	UpdateTopic(ctx context.Context, update TopicUpdate) (Topic, error)
+
+	// Send posts a message. Sending again with the same ClientMsgID from
+	// the same device returns the message already posted.
+	Send(ctx context.Context, message Outgoing) (Message, error)
+	// Edit changes a message's text; the author only, within the org's
+	// edit limit. The text before is kept in the message's history.
+	Edit(ctx context.Context, edit MessageEdit) (Message, error)
+	// Delete removes a message's content, leaving a tombstone; the author,
+	// within the org's limit, or an admin.
+	Delete(ctx context.Context, messageID string) error
+	// History returns a page of a channel's messages, or a topic's.
+	History(ctx context.Context, query HistoryQuery) (HistoryPage, error)
+	// EditHistory returns a message's earlier texts, the oldest first.
+	EditHistory(ctx context.Context, messageID string) ([]Revision, error)
+
+	// MarkRead moves the user's read pointer in a channel, or a topic,
+	// forward to a message's sequence number. It never moves back.
+	MarkRead(ctx context.Context, mark ReadMark) error
+}
+
+// Role is what a user may do in the org.
+type Role string
+
+const (
+	RoleOwner  Role = "owner"
+	RoleAdmin  Role = "admin"
+	RoleMember Role = "member"
+	RoleGuest  Role = "guest"
+	RoleBot    Role = "bot"
+)
+
+// Admin reports whether the role administers the org.
+func (thisRef Role) Admin() bool { return thisRef == RoleOwner || thisRef == RoleAdmin }
+
+// TopicMode is how a channel's messages relate to its topics.
+type TopicMode string
+
+const (
+	// TopicsOptional: messages are posted to the channel, and any of them
+	// can start a thread (Slack-like).
+	TopicsOptional TopicMode = "optional"
+	// TopicsRequired: every message is in a named topic (Zulip-like).
+	TopicsRequired TopicMode = "required"
+)
+
+// Org is the organisation one server holds.
+type Org struct {
+	Name string `json:"name"`
+	// EditLimit and DeleteLimit bound how long after posting a message its
+	// author may edit or delete it; 0 means no limit.
+	EditLimit   time.Duration `json:"editLimit"`
+	DeleteLimit time.Duration `json:"deleteLimit"`
+}
+
+// User is a person, or a bot or agent, in the org.
+type User struct {
+	ID          string `json:"id"`
+	Handle      string `json:"handle"`
+	Name        string `json:"name"`
+	Role        Role   `json:"role"`
+	Deactivated bool   `json:"deactivated,omitempty"`
+}
+
+// Group holds channels. Channels need none.
+type Group struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Description string    `json:"description,omitempty"`
+	Created     time.Time `json:"created"`
+}
+
+// Channel is a conversation of members, in a group or at the top level.
+type Channel struct {
+	ID        string    `json:"id"`
+	GroupID   string    `json:"groupId,omitempty"`
+	Name      string    `json:"name"`
+	Purpose   string    `json:"purpose,omitempty"`
+	Private   bool      `json:"private,omitempty"`
+	Topics    TopicMode `json:"topics"`
+	Archived  bool      `json:"archived,omitempty"`
+	CreatedBy string    `json:"createdBy"`
+	Created   time.Time `json:"created"`
+	// LastSeq is the sequence number of the channel's newest message.
+	LastSeq int64 `json:"lastSeq"`
+	// Members are the members' user IDs; set in snapshots and channel
+	// events.
+	Members []string `json:"members,omitempty"`
+}
+
+// Topic is a named thread of a channel. In a channel whose topics are
+// optional, a topic started from a message has that message as its Root.
+type Topic struct {
+	ID        string `json:"id"`
+	ChannelID string `json:"channelId"`
+	Title     string `json:"title"`
+	// RootID is the message the topic was started from, in a channel whose
+	// topics are optional; empty for a named topic.
+	RootID    string    `json:"rootId,omitempty"`
+	Resolved  bool      `json:"resolved,omitempty"`
+	CreatedBy string    `json:"createdBy"`
+	Created   time.Time `json:"created"`
+	// LastSeq is the channel sequence number of the topic's newest
+	// message; Replies how many messages it holds.
+	LastSeq    int64     `json:"lastSeq"`
+	Replies    int       `json:"replies"`
+	LastActive time.Time `json:"lastActive"`
+}
+
+// Message is one message of a channel.
+type Message struct {
+	ID        string `json:"id"`
+	ChannelID string `json:"channelId"`
+	// TopicID is the topic the message is in; empty for a message posted
+	// to a channel whose topics are optional, outside any thread.
+	TopicID string `json:"topicId,omitempty"`
+	// Seq orders a channel's messages: 1, 2, 3, ... in the order the
+	// server took them.
+	Seq      int64  `json:"seq"`
+	AuthorID string `json:"authorId"`
+	// Text is markdown (CommonMark and GitHub's extensions), as written.
+	Text    string     `json:"text"`
+	Created time.Time  `json:"created"`
+	Edited  *time.Time `json:"edited,omitempty"`
+	// Deleted marks a tombstone: the text is gone.
+	Deleted bool `json:"deleted,omitempty"`
+	// ClientMsgID is the ID the sending device gave the message.
+	ClientMsgID string `json:"clientMsgId,omitempty"`
+}
+
+// Revision is a message's text before an edit.
+type Revision struct {
+	Text     string    `json:"text"`
+	Replaced time.Time `json:"replaced"`
+}
+
+// ReadState is a user's read pointer in a channel, or in one of its
+// topics: every message up to LastReadSeq is read.
+type ReadState struct {
+	ChannelID   string `json:"channelId"`
+	TopicID     string `json:"topicId,omitempty"`
+	LastReadSeq int64  `json:"lastReadSeq"`
+}
+
+// Snapshot is what a user sees of the org at one event.
+type Snapshot struct {
+	Org    Org     `json:"org"`
+	Me     User    `json:"me"`
+	Users  []User  `json:"users"`
+	Groups []Group `json:"groups"`
+	// Channels are the public channels and the private ones the user is a
+	// member of, each with its members.
+	Channels []Channel   `json:"channels"`
+	Reads    []ReadState `json:"reads"`
+	// LastEventID is the event the snapshot is current at: follow Events
+	// from it.
+	LastEventID int64 `json:"lastEventId"`
+}
+
+// NewGroup is a group to make.
+type NewGroup struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
+// GroupUpdate changes a group; nil fields stay as they are.
+type GroupUpdate struct {
+	ID          string  `json:"id"`
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
+// NewChannel is a channel to make.
+type NewChannel struct {
+	GroupID string    `json:"groupId,omitempty"`
+	Name    string    `json:"name"`
+	Purpose string    `json:"purpose,omitempty"`
+	Private bool      `json:"private,omitempty"`
+	Topics  TopicMode `json:"topics,omitempty"`
+}
+
+// ChannelUpdate changes a channel; nil fields stay as they are. GroupID
+// set to "" moves the channel to the top level.
+type ChannelUpdate struct {
+	ID       string     `json:"id"`
+	Name     *string    `json:"name,omitempty"`
+	Purpose  *string    `json:"purpose,omitempty"`
+	GroupID  *string    `json:"groupId,omitempty"`
+	Topics   *TopicMode `json:"topics,omitempty"`
+	Archived *bool      `json:"archived,omitempty"`
+}
+
+// Members are users to add to a channel.
+type Members struct {
+	ChannelID string   `json:"channelId"`
+	UserIDs   []string `json:"userIds"`
+}
+
+// TopicQuery asks for a channel's topics.
+type TopicQuery struct {
+	ChannelID string `json:"channelId"`
+	// Limit bounds how many come back: 100 by default, 1000 at most.
+	Limit int `json:"limit,omitempty"`
+}
+
+// TopicUpdate changes a topic; nil fields stay as they are.
+type TopicUpdate struct {
+	ID       string  `json:"id"`
+	Title    *string `json:"title,omitempty"`
+	Resolved *bool   `json:"resolved,omitempty"`
+}
+
+// Outgoing is a message to post. Where it goes:
+//   - TopicID: into that topic;
+//   - TopicTitle: into the channel's topic of that title, made when there
+//     is none;
+//   - ThreadOf: into the thread started from that message, made when there
+//     is none (in a channel whose topics are optional);
+//   - none of them: into the channel, outside any topic, which a channel
+//     whose topics are required refuses.
+type Outgoing struct {
+	ChannelID   string `json:"channelId"`
+	TopicID     string `json:"topicId,omitempty"`
+	TopicTitle  string `json:"topicTitle,omitempty"`
+	ThreadOf    string `json:"threadOf,omitempty"`
+	Text        string `json:"text"`
+	ClientMsgID string `json:"clientMsgId"`
+}
+
+// MessageEdit is a message's new text.
+type MessageEdit struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// HistoryQuery asks for a page of messages: of a channel (TopicID empty:
+// all its messages, topics included), or of one topic. BeforeSeq pages
+// back from a sequence number (0: from the newest), AfterSeq forward
+// from one; not both.
+type HistoryQuery struct {
+	ChannelID string `json:"channelId"`
+	TopicID   string `json:"topicId,omitempty"`
+	BeforeSeq int64  `json:"beforeSeq,omitempty"`
+	AfterSeq  int64  `json:"afterSeq,omitempty"`
+	// Limit bounds how many come back: 50 by default, 500 at most.
+	Limit int `json:"limit,omitempty"`
+}
+
+// HistoryPage is a page of messages, the oldest first.
+type HistoryPage struct {
+	Messages []Message `json:"messages"`
+	// More says there are messages beyond the page, in the direction
+	// asked.
+	More bool `json:"more"`
+}
+
+// ReadMark moves a read pointer.
+type ReadMark struct {
+	ChannelID string `json:"channelId"`
+	TopicID   string `json:"topicId,omitempty"`
+	Seq       int64  `json:"seq"`
+}
+
+// Event is something that happened, as one user is told it. Kind says
+// which; the field of that kind is set.
+type Event struct {
+	ID   int64     `json:"id"`
+	Kind EventKind `json:"kind"`
+	At   time.Time `json:"at"`
+
+	User    *User      `json:"user,omitempty"`
+	Group   *Group     `json:"group,omitempty"`
+	Channel *Channel   `json:"channel,omitempty"`
+	Topic   *Topic     `json:"topic,omitempty"`
+	Message *Message   `json:"message,omitempty"`
+	Read    *ReadState `json:"read,omitempty"`
+	// Member is the user who joined or left, with Channel set.
+	Member string `json:"member,omitempty"`
+}
+
+// EventKind names what an Event tells.
+type EventKind string
+
+const (
+	UserAdded      EventKind = "user.added"
+	UserUpdated    EventKind = "user.updated"
+	GroupCreated   EventKind = "group.created"
+	GroupUpdated   EventKind = "group.updated"
+	ChannelCreated EventKind = "channel.created"
+	ChannelUpdated EventKind = "channel.updated"
+	MemberJoined   EventKind = "channel.joined"
+	MemberLeft     EventKind = "channel.left"
+	TopicCreated   EventKind = "topic.created"
+	TopicUpdated   EventKind = "topic.updated"
+	MessagePosted  EventKind = "message.posted"
+	MessageEdited  EventKind = "message.edited"
+	MessageDeleted EventKind = "message.deleted"
+	ReadMoved      EventKind = "read.moved"
+)
+
+// The errors the server answers, matched with errors.Is on either side.
+var (
+	// ErrResync: Events was asked for events older than the server keeps;
+	// take a new Snapshot.
+	ErrResync        = errors.New("chatapi: the events asked for are no longer kept; take a new snapshot")
+	ErrNotFound      = errors.New("chatapi: not found")
+	ErrForbidden     = errors.New("chatapi: not allowed")
+	ErrInvalid       = errors.New("chatapi: invalid request")
+	ErrTopicRequired = errors.New("chatapi: this channel's messages need a topic")
+	ErrTooLate       = errors.New("chatapi: the time to change this message is over")
+	ErrArchived      = errors.New("chatapi: the channel is archived")
+)
+
+func init() {
+	protocol.DeclareErrors(map[string]error{
+		"chat.resync":         ErrResync,
+		"chat.not-found":      ErrNotFound,
+		"chat.forbidden":      ErrForbidden,
+		"chat.invalid":        ErrInvalid,
+		"chat.topic-required": ErrTopicRequired,
+		"chat.too-late":       ErrTooLate,
+		"chat.archived":       ErrArchived,
+	})
+}

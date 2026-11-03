@@ -1,0 +1,289 @@
+// Command comms-chat-team-server is the server daemon: it holds the org
+// (users, groups, channels, topics, messages, read state) in SQLite and
+// offers it to client daemons over goframework.io's application protocol
+// (chatapi.Server), each admitted by a device token.
+//
+//	comms-chat-team-server init --org Acme --handle ana --name "Ana Ionescu"
+//	comms-chat-team-server user add --handle bob --name "Bob" [--role admin|member|guest|bot]
+//	comms-chat-team-server token --handle bob --device desktop
+//	comms-chat-team-server serve
+//
+// init, user add and token print the new device's token, once: give it to
+// that user's client daemon. Settings: comms-chat-team-server.json in the
+// user's config folder for "comms-chat-team-server" (or --config), and
+// COMMS_CHAT_TEAM_SERVER_* in the environment.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/internal/core"
+	"github.com/codemodify/comms-chat-team/internal/server"
+	app "goframework.io/app-as-service-w-plugins"
+	"goframework.io/app-spec/protocol"
+	_ "goframework.io/app-spec/protocol/transport/websocket" // ws:// and wss:// listeners
+	"goframework.io/cliflags"
+	config "goframework.io/config-json"
+	source "goframework.io/config-source-file"
+	"goframework.io/events"
+	logconfig "goframework.io/logging-config"
+	"goframework.io/vfs"
+	disk "goframework.io/vfs-source-disk"
+)
+
+// Version is the server's version.
+const Version = "0.1.0-dev"
+
+// Name names the program, its folders and its settings.
+const Name = "comms-chat-team-server"
+
+// Config is the server's settings.
+type Config struct {
+	// Database is the SQLite file; server.db in the data folder by default.
+	Database string `json:"database,omitempty"`
+	// Listen are the addresses clients connect to; by default a Unix
+	// socket in the runtime folder and ws://127.0.0.1:7480/clients (behind
+	// a proxy ending TLS, or for this machine). wss:// and tls:// need TLS.
+	Listen []string          `json:"listen,omitempty"`
+	TLS    protocol.TLSFiles `json:"tls,omitempty"`
+	// Origins are the web pages' origins allowed to connect.
+	Origins []string `json:"origins,omitempty"`
+	// KeepEvents is how long events are kept for clients that were away;
+	// one that was away longer takes a new snapshot. 7 days by default.
+	KeepEvents time.Duration `json:"keepEvents,omitempty"`
+}
+
+type GlobalFlags struct {
+	Config *string `flagName:"config" flagShortName:"c" flagDescription:"Settings file, instead of the one in the user's config folder"`
+}
+
+type InitFlags struct {
+	Org    string `flagName:"org" flagRequired:"true" flagDescription:"The org's name"`
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The owner's handle"`
+	Name   string `flagName:"name" flagDescription:"The owner's name"`
+	Device string `flagName:"device" flagDefault:"first device" flagDescription:"Names the device the token is for"`
+}
+
+type UserFlags struct {
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
+	Name   string `flagName:"name" flagDescription:"The user's name"`
+	Role   string `flagName:"role" flagDefault:"member" flagDescription:"owner, admin, member, guest or bot"`
+	Device string `flagName:"device" flagDefault:"first device" flagDescription:"Names the device the token is for"`
+}
+
+type TokenFlags struct {
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
+	Device string `flagName:"device" flagRequired:"true" flagDescription:"Names the device the token is for"`
+}
+
+func main() {
+	if err := cliflags.Execute(commands); err != nil {
+		fmt.Fprintln(os.Stderr, Name+":", err)
+		os.Exit(1)
+	}
+}
+
+func commands() (*cliflags.Command, error) {
+	root := &cliflags.Command{Name: Name, Description: "The comms-chat-team server daemon", Flags: &GlobalFlags{}, Handler: serve}
+	user := &cliflags.Command{Name: "user", Description: "Manage users"}
+	if err := user.AddCommand(&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token", Flags: &UserFlags{}, Handler: addUser}); err != nil {
+		return nil, err
+	}
+	err := root.AddCommand(
+		&cliflags.Command{Name: "serve", Description: "Serve the org to client daemons", Handler: serve},
+		&cliflags.Command{Name: "init", Description: "Set up the org and its owner, and print the owner's token", Flags: &InitFlags{}, Handler: initOrg},
+		user,
+		&cliflags.Command{Name: "token", Description: "Print a token for another device of a user", Flags: &TokenFlags{}, Handler: issueToken},
+	)
+	return root, err
+}
+
+// settings loads the settings and fills in the defaults.
+func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
+	places, err := disk.UserPlaces(Name)
+	if err != nil {
+		return Config{}, places, err
+	}
+	file := filepath.Join(places.Config, Name+".json")
+	if globals, ok := invocation.Globals.(*GlobalFlags); ok && globals.Config != nil {
+		file = *globals.Config
+	}
+	var settings Config
+	if _, err := config.Load(&settings, source.Open(file), source.Environment("COMMS_CHAT_TEAM_SERVER")); err != nil {
+		return settings, places, err
+	}
+	if settings.Database == "" {
+		settings.Database = filepath.Join(places.Data, "server.db")
+	}
+	if len(settings.Listen) == 0 {
+		settings.Listen = []string{
+			"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "server.sock")),
+			"ws://127.0.0.1:7480/clients",
+		}
+	}
+	if settings.KeepEvents <= 0 {
+		settings.KeepEvents = 7 * 24 * time.Hour
+	}
+	return settings, places, nil
+}
+
+// open opens the database, making its folder.
+func open(settings Config, options core.Options) (*core.Core, error) {
+	if err := disk.MkdirAll(filepath.Dir(settings.Database), 0o700); err != nil {
+		return nil, err
+	}
+	return core.Open(settings.Database, options)
+}
+
+func initOrg(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*InitFlags)
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		owner, token, err := c.Init(ctx, flags.Org, core.NewUser{Handle: flags.Handle, Name: flags.Name}, flags.Device)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("org %q set up; owner @%s\ntoken for %q (shown once): %s\n", flags.Org, owner.Handle, flags.Device, token)
+		return nil
+	})
+}
+
+func addUser(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*UserFlags)
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		user, token, err := c.AddUser(ctx, core.NewUser{Handle: flags.Handle, Name: flags.Name, Role: chatapi.Role(flags.Role)}, flags.Device)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("user @%s added (%s)\ntoken for %q (shown once): %s\n", user.Handle, user.Role, flags.Device, token)
+		return nil
+	})
+}
+
+func issueToken(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*TokenFlags)
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		token, err := c.IssueToken(ctx, flags.Handle, flags.Device)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("token for @%s's %q (shown once): %s\n", flags.Handle, flags.Device, token)
+		return nil
+	})
+}
+
+// withCore runs do on the database. A server running meanwhile sees the
+// change, but its streams hear of the events it appended at its next own
+// commit.
+func withCore(invocation *cliflags.Invocation, do func(context.Context, *core.Core) error) error {
+	settings, _, err := settings(invocation)
+	if err != nil {
+		return err
+	}
+	c, err := open(settings, core.Options{})
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	return do(context.Background(), c)
+}
+
+// daemon is the server while it runs.
+type daemon struct {
+	bus     *events.Bus
+	core    *core.Core
+	clients *app.Clients
+	lock    *disk.Lock
+}
+
+func serve(invocation *cliflags.Invocation) error {
+	settings, places, err := settings(invocation)
+	if err != nil {
+		return err
+	}
+	if err := disk.MkdirAll(places.Runtime, 0o700); err != nil {
+		return err
+	}
+	lock, err := disk.Single(context.Background(), Name)
+	if errors.Is(err, vfs.ErrLocked) {
+		return errors.New("another comms-chat-team-server runs for this user")
+	} else if err != nil {
+		return err
+	}
+	d := &daemon{lock: lock, bus: events.New()}
+	app.Run(app.App[Config]{
+		Name:        Name,
+		Version:     Version,
+		Config:      settings,
+		Logging:     logconfig.Config{Level: logconfig.Info},
+		StopTimeout: 20 * time.Second,
+		Start:       d.start,
+		Run:         d.run,
+		Stop:        d.stop,
+	}, nil)
+	return nil
+}
+
+func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error {
+	settings := a.Config()
+	var err error
+	if thisRef.core, err = open(settings, core.Options{Appended: server.Appended(thisRef.bus)}); err != nil {
+		return err
+	}
+	if _, err := thisRef.core.Org(ctx); errors.Is(err, core.ErrNoOrg) {
+		thisRef.core.Close()
+		return fmt.Errorf("no org in %s yet: run %s init first", settings.Database, Name)
+	} else if err != nil {
+		thisRef.core.Close()
+		return err
+	}
+	thisRef.clients = app.NewClients(app.ClientsConfig{
+		Listen:  settings.Listen,
+		TLS:     settings.TLS,
+		Origins: settings.Origins,
+		Admit:   server.Admit(thisRef.core),
+		Disconnected: func(client *app.Client, err error) {
+			a.Log.Debugf("client %d (%s, %s) left: %v", client.ID(), client.Name(), client.Identity(), err)
+		},
+	}, app.Implement[chatapi.Server](server.New(thisRef.core, thisRef.bus), chatapi.Version))
+	if err := thisRef.clients.Start(ctx, app.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
+		thisRef.core.Close()
+		return err
+	}
+	for _, address := range thisRef.clients.Addresses() {
+		a.Log.Infof("serving clients at %s", address)
+	}
+	return nil
+}
+
+// run prunes the events older than the settings keep, every hour.
+func (thisRef *daemon) run(ctx context.Context, a *app.Context[Config]) error {
+	keep := a.Config().KeepEvents
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if deleted, err := thisRef.core.PruneEvents(ctx, time.Now().Add(-keep)); err != nil {
+			a.Log.Warningf("pruning events: %v", err)
+		} else if deleted > 0 {
+			a.Log.Infof("pruned %d events older than %s", deleted, keep)
+		}
+		select {
+		case <-ticker.C:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
+	thisRef.clients.Stop(ctx)
+	thisRef.bus.Close(ctx)
+	err := thisRef.core.Close()
+	thisRef.lock.Unlock()
+	return err
+}

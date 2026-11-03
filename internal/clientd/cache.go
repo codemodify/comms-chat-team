@@ -1,0 +1,715 @@
+package clientd
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/clientapi"
+	randomx "goframework.io/xtend-random"
+	_ "modernc.org/sqlite"
+)
+
+// cache is the client daemon's copy of what the server told it, the
+// outbox and the drafts, and the log of updates the UIs follow, in
+// SQLite. Each change and its update are recorded in one transaction.
+//
+// Messages are kept per channel from cached_from to the channel's newest:
+// every message in that range is in the cache, so a page inside it is
+// answered without the server. The range only exists for channels the
+// user is a member of, whose every message the server's events tell.
+type cache struct {
+	db       *sql.DB
+	write    sync.Mutex
+	appended func(lastUpdateID int64)
+	now      func() time.Time
+}
+
+const cacheSchema = `
+CREATE TABLE IF NOT EXISTS meta (
+	key    TEXT PRIMARY KEY,
+	value  BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+	id    TEXT PRIMARY KEY,
+	data  BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS groups_ (
+	id    TEXT PRIMARY KEY,
+	data  BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS channels (
+	id           TEXT PRIMARY KEY,
+	data         BLOB NOT NULL,
+	cached_from  INTEGER
+);
+CREATE TABLE IF NOT EXISTS reads (
+	channel_id  TEXT NOT NULL,
+	topic_id    TEXT NOT NULL,
+	seq         INTEGER NOT NULL,
+	PRIMARY KEY (channel_id, topic_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS topics (
+	id          TEXT PRIMARY KEY,
+	channel_id  TEXT NOT NULL,
+	last_seq    INTEGER NOT NULL,
+	data        BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS topics_channel ON topics(channel_id, last_seq DESC);
+CREATE TABLE IF NOT EXISTS messages (
+	id          TEXT PRIMARY KEY,
+	channel_id  TEXT NOT NULL,
+	topic_id    TEXT NOT NULL,
+	seq         INTEGER NOT NULL,
+	data        BLOB NOT NULL,
+	UNIQUE (channel_id, seq)
+);
+CREATE INDEX IF NOT EXISTS messages_topic ON messages(topic_id, seq) WHERE topic_id != '';
+CREATE TABLE IF NOT EXISTS outbox (
+	seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+	client_msg_id  TEXT NOT NULL UNIQUE,
+	channel_id     TEXT NOT NULL,
+	state          TEXT NOT NULL,
+	data           BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS drafts (
+	channel_id  TEXT NOT NULL,
+	topic_id    TEXT NOT NULL,
+	data        BLOB NOT NULL,
+	PRIMARY KEY (channel_id, topic_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS updates (
+	id    INTEGER PRIMARY KEY AUTOINCREMENT,
+	data  BLOB NOT NULL
+);
+`
+
+// keptUpdates is how many updates the cache keeps for UIs that were away.
+const keptUpdates = 10000
+
+func openCache(path string, appended func(int64), now func() time.Time) (*cache, error) {
+	dsn := "file:" + path
+	if path == ":memory:" {
+		dsn = "file:" + randomx.Token(64) + "?mode=memory&cache=shared"
+	}
+	pragmas := url.Values{}
+	for _, pragma := range []string{"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"} {
+		pragmas.Add("_pragma", pragma)
+	}
+	separator := "?"
+	if strings.Contains(dsn, "?") {
+		separator = "&"
+	}
+	db, err := sql.Open("sqlite", dsn+separator+pragmas.Encode())
+	if err != nil {
+		return nil, err
+	}
+	if path == ":memory:" {
+		db.SetMaxOpenConns(1)
+	}
+	if _, err := db.Exec(cacheSchema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("clientd: the cache's schema: %w", err)
+	}
+	if appended == nil {
+		appended = func(int64) {}
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &cache{db: db, appended: appended, now: now}, nil
+}
+
+func (thisRef *cache) close() error { return thisRef.db.Close() }
+
+// wtx is a write transaction of the cache, and the updates it appends.
+type wtx struct {
+	context.Context
+	*sql.Tx
+	now      time.Time
+	appended int64
+}
+
+func (thisRef *cache) update(parent context.Context, change func(c *wtx) error) error {
+	thisRef.write.Lock()
+	defer thisRef.write.Unlock()
+	t, err := thisRef.db.BeginTx(parent, nil)
+	if err != nil {
+		return err
+	}
+	c := &wtx{Context: parent, Tx: t, now: thisRef.now().UTC()}
+	if err := change(c); err != nil {
+		t.Rollback()
+		return err
+	}
+	if err := t.Commit(); err != nil {
+		return err
+	}
+	if c.appended > 0 {
+		thisRef.appended(c.appended)
+	}
+	return nil
+}
+
+// tell appends an update for the UIs.
+func (thisRef *wtx) tell(update clientapi.Update) error {
+	update.ID, update.At = 0, thisRef.now
+	data, err := json.Marshal(update)
+	if err != nil {
+		return err
+	}
+	result, err := thisRef.ExecContext(thisRef, `INSERT INTO updates (data) VALUES (?)`, data)
+	if err != nil {
+		return err
+	}
+	thisRef.appended, err = result.LastInsertId()
+	return err
+}
+
+func (thisRef *wtx) put(table, id string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = thisRef.ExecContext(thisRef, `INSERT INTO `+table+` (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data`, id, data)
+	return err
+}
+
+func (thisRef *wtx) setMeta(key string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	_, err = thisRef.ExecContext(thisRef, `INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`, key, data)
+	return err
+}
+
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func getMeta(c context.Context, q querier, key string, value any) (bool, error) {
+	var data []byte
+	err := q.QueryRowContext(c, `SELECT value FROM meta WHERE key = ?`, key).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, json.Unmarshal(data, value)
+}
+
+// all reads every row's data of a query into a slice of T.
+func all[T any](c context.Context, q querier, query string, args ...any) ([]T, error) {
+	rows, err := q.QueryContext(c, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var values []T
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		var value T
+		if err := json.Unmarshal(data, &value); err != nil {
+			return nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rows.Err()
+}
+
+func one[T any](c context.Context, q querier, query string, args ...any) (T, bool, error) {
+	var value T
+	var data []byte
+	err := q.QueryRowContext(c, query, args...).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return value, false, nil
+	}
+	if err != nil {
+		return value, false, err
+	}
+	return value, true, json.Unmarshal(data, &value)
+}
+
+// lastEventID returns the server event the cache is current at, and
+// whether the cache holds the org at all.
+func (thisRef *cache) lastEventID(c context.Context) (int64, bool, error) {
+	var id int64
+	known, err := getMeta(c, thisRef.db, "lastEventId", &id)
+	return id, known, err
+}
+
+// applySnapshot replaces what the cache holds of the org with a snapshot.
+// The messages and topics kept go: what changed while away is unknown.
+func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Snapshot) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		for _, table := range []string{"users", "groups_", "channels", "reads", "topics", "messages"} {
+			if _, err := c.ExecContext(c, `DELETE FROM `+table); err != nil {
+				return err
+			}
+		}
+		for _, user := range snapshot.Users {
+			if err := c.put("users", user.ID, user); err != nil {
+				return err
+			}
+		}
+		for _, group := range snapshot.Groups {
+			if err := c.put("groups_", group.ID, group); err != nil {
+				return err
+			}
+		}
+		for _, channel := range snapshot.Channels {
+			if err := c.put("channels", channel.ID, channel); err != nil {
+				return err
+			}
+		}
+		for _, read := range snapshot.Reads {
+			if err := c.moveRead(read); err != nil {
+				return err
+			}
+		}
+		for key, value := range map[string]any{"org": snapshot.Org, "me": snapshot.Me, "lastEventId": snapshot.LastEventID} {
+			if err := c.setMeta(key, value); err != nil {
+				return err
+			}
+		}
+		return c.tell(clientapi.Update{Kind: clientapi.Resynced})
+	})
+}
+
+// applyEvent applies a server event and tells it to the UIs.
+func (thisRef *cache) applyEvent(parent context.Context, event chatapi.Event) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		var me chatapi.User
+		if _, err := getMeta(c, c, "me", &me); err != nil {
+			return err
+		}
+		if err := c.apply(me, event); err != nil {
+			return fmt.Errorf("clientd: applying event %d (%s): %w", event.ID, event.Kind, err)
+		}
+		if err := c.setMeta("lastEventId", event.ID); err != nil {
+			return err
+		}
+		return c.tell(clientapi.Update{Kind: clientapi.ServerEvent, Event: &event})
+	})
+}
+
+func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
+	switch event.Kind {
+	case chatapi.UserAdded, chatapi.UserUpdated:
+		if event.User.ID == me.ID {
+			if err := thisRef.setMeta("me", event.User); err != nil {
+				return err
+			}
+		}
+		return thisRef.put("users", event.User.ID, event.User)
+	case chatapi.GroupCreated, chatapi.GroupUpdated:
+		return thisRef.put("groups_", event.Group.ID, event.Group)
+	case chatapi.ChannelCreated, chatapi.ChannelUpdated, chatapi.MemberJoined:
+		return thisRef.putChannel(*event.Channel)
+	case chatapi.MemberLeft:
+		if event.Member == me.ID && event.Channel.Private {
+			return thisRef.forgetChannel(event.Channel.ID)
+		}
+		if err := thisRef.putChannel(*event.Channel); err != nil {
+			return err
+		}
+		if event.Member == me.ID {
+			// No longer told its messages: the range is no longer whole.
+			_, err := thisRef.ExecContext(thisRef, `UPDATE channels SET cached_from = NULL WHERE id = ?`, event.Channel.ID)
+			return err
+		}
+		return nil
+	case chatapi.TopicCreated, chatapi.TopicUpdated:
+		return thisRef.putTopic(*event.Topic)
+	case chatapi.MessagePosted:
+		if err := thisRef.addMessage(*event.Message, true); err != nil {
+			return err
+		}
+		return thisRef.readOwn(me, *event.Message)
+	case chatapi.MessageEdited, chatapi.MessageDeleted:
+		return thisRef.replaceMessage(*event.Message)
+	case chatapi.ReadMoved:
+		return thisRef.moveRead(*event.Read)
+	}
+	return nil // a kind this version does not know: told to the UIs as it is
+}
+
+// putChannel keeps a channel, and its cached range.
+func (thisRef *wtx) putChannel(channel chatapi.Channel) error {
+	stored, found, err := one[chatapi.Channel](thisRef, thisRef, `SELECT data FROM channels WHERE id = ?`, channel.ID)
+	if err != nil {
+		return err
+	}
+	if found {
+		// Membership events carry the channel as it was when it was read;
+		// the newest message is what the cache saw last.
+		channel.LastSeq = max(channel.LastSeq, stored.LastSeq)
+	}
+	data, err := json.Marshal(channel)
+	if err != nil {
+		return err
+	}
+	_, err = thisRef.ExecContext(thisRef, `INSERT INTO channels (id, data) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data`, channel.ID, data)
+	return err
+}
+
+func (thisRef *wtx) forgetChannel(id string) error {
+	for _, query := range []string{`DELETE FROM channels WHERE id = ?`, `DELETE FROM messages WHERE channel_id = ?`,
+		`DELETE FROM topics WHERE channel_id = ?`, `DELETE FROM reads WHERE channel_id = ?`, `DELETE FROM drafts WHERE channel_id = ?`} {
+		if _, err := thisRef.ExecContext(thisRef, query, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (thisRef *wtx) putTopic(topic chatapi.Topic) error {
+	data, err := json.Marshal(topic)
+	if err != nil {
+		return err
+	}
+	_, err = thisRef.ExecContext(thisRef, `
+INSERT INTO topics (id, channel_id, last_seq, data) VALUES (?, ?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET last_seq = MAX(last_seq, excluded.last_seq), data = excluded.data`,
+		topic.ID, topic.ChannelID, topic.LastSeq, data)
+	return err
+}
+
+// addMessage keeps a message the first time it is seen (from an event, or
+// the answer to a send: whichever comes first), moving its channel's and
+// its topic's newest. live says it came as the channel's newest message,
+// which keeps the cached range whole.
+func (thisRef *wtx) addMessage(message chatapi.Message, live bool) error {
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	result, err := thisRef.ExecContext(thisRef, `INSERT OR IGNORE INTO messages (id, channel_id, topic_id, seq, data) VALUES (?, ?, ?, ?, ?)`,
+		message.ID, message.ChannelID, message.TopicID, message.Seq, data)
+	if err != nil {
+		return err
+	}
+	if added, _ := result.RowsAffected(); added == 0 {
+		return nil
+	}
+	channel, found, err := one[chatapi.Channel](thisRef, thisRef, `SELECT data FROM channels WHERE id = ?`, message.ChannelID)
+	if err != nil || !found {
+		return err
+	}
+	if live && message.Seq > channel.LastSeq {
+		// The range stays whole when this message follows the newest; a
+		// channel with no range starts one here.
+		if _, err := thisRef.ExecContext(thisRef, `
+UPDATE channels SET cached_from = CASE WHEN cached_from IS NULL OR ? != ? + 1 THEN ? ELSE cached_from END WHERE id = ?`,
+			message.Seq, channel.LastSeq, message.Seq, channel.ID); err != nil {
+			return err
+		}
+		channel.LastSeq = message.Seq
+		if err := thisRef.putChannel(channel); err != nil {
+			return err
+		}
+	}
+	if message.TopicID != "" {
+		topic, found, err := one[chatapi.Topic](thisRef, thisRef, `SELECT data FROM topics WHERE id = ?`, message.TopicID)
+		if err != nil {
+			return err
+		}
+		if found && message.Seq > topic.LastSeq {
+			topic.LastSeq, topic.Replies, topic.LastActive = message.Seq, topic.Replies+1, message.Created
+			return thisRef.putTopic(topic)
+		}
+	}
+	return nil
+}
+
+// readOwn moves the read pointers past a message the user wrote, as the
+// server does: what one writes, one has read.
+func (thisRef *wtx) readOwn(me chatapi.User, message chatapi.Message) error {
+	if message.AuthorID != me.ID {
+		return nil
+	}
+	if err := thisRef.moveRead(chatapi.ReadState{ChannelID: message.ChannelID, LastReadSeq: message.Seq}); err != nil {
+		return err
+	}
+	if message.TopicID == "" {
+		return nil
+	}
+	return thisRef.moveRead(chatapi.ReadState{ChannelID: message.ChannelID, TopicID: message.TopicID, LastReadSeq: message.Seq})
+}
+
+func (thisRef *wtx) replaceMessage(message chatapi.Message) error {
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	_, err = thisRef.ExecContext(thisRef, `UPDATE messages SET data = ? WHERE id = ?`, data, message.ID)
+	return err
+}
+
+func (thisRef *wtx) moveRead(read chatapi.ReadState) error {
+	_, err := thisRef.ExecContext(thisRef, `
+INSERT INTO reads (channel_id, topic_id, seq) VALUES (?, ?, ?)
+ON CONFLICT (channel_id, topic_id) DO UPDATE SET seq = MAX(seq, excluded.seq)`, read.ChannelID, read.TopicID, read.LastReadSeq)
+	return err
+}
+
+// storePage keeps a page of messages read from the server. A page of a
+// channel's messages that reaches its cached range (or its newest
+// message) extends the range down to the page's oldest.
+func (thisRef *cache) storePage(parent context.Context, query chatapi.HistoryQuery, page chatapi.HistoryPage) error {
+	if len(page.Messages) == 0 {
+		return nil
+	}
+	return thisRef.update(parent, func(c *wtx) error {
+		for _, message := range page.Messages {
+			if err := c.addMessage(message, false); err != nil {
+				return err
+			}
+		}
+		if query.TopicID != "" {
+			return nil
+		}
+		var cachedFrom sql.NullInt64
+		var data []byte
+		err := c.QueryRowContext(c, `SELECT cached_from, data FROM channels WHERE id = ?`, query.ChannelID).Scan(&cachedFrom, &data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		var channel chatapi.Channel
+		if err := json.Unmarshal(data, &channel); err != nil {
+			return err
+		}
+		// Only a member's channel keeps a range: its every new message is
+		// told, so the range stays whole.
+		var me chatapi.User
+		if _, err := getMeta(c, c, "me", &me); err != nil {
+			return err
+		}
+		if !slices.Contains(channel.Members, me.ID) {
+			return nil
+		}
+		first, last := page.Messages[0].Seq, page.Messages[len(page.Messages)-1].Seq
+		// The page joins the range when it reaches it, or, with no range
+		// yet, when it ends at the channel's newest message.
+		if cachedFrom.Valid && last < cachedFrom.Int64-1 || !cachedFrom.Valid && last != channel.LastSeq {
+			return nil
+		}
+		from := first
+		if cachedFrom.Valid {
+			from = min(from, cachedFrom.Int64)
+		}
+		_, err = c.ExecContext(c, `UPDATE channels SET cached_from = ? WHERE id = ?`, from, query.ChannelID)
+		return err
+	})
+}
+
+// cachedPage answers a page of a channel's messages from the cache when
+// the cached range holds all of it.
+func (thisRef *cache) cachedPage(parent context.Context, query chatapi.HistoryQuery, limit int, mustBeWhole bool) (chatapi.HistoryPage, bool, error) {
+	var page chatapi.HistoryPage
+	var cachedFrom sql.NullInt64
+	var data []byte
+	err := thisRef.db.QueryRowContext(parent, `SELECT cached_from, data FROM channels WHERE id = ?`, query.ChannelID).Scan(&cachedFrom, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return page, false, nil
+	}
+	if err != nil {
+		return page, false, err
+	}
+	var channel chatapi.Channel
+	if err := json.Unmarshal(data, &channel); err != nil {
+		return page, false, err
+	}
+	where, args := `channel_id = ?`, []any{query.ChannelID}
+	if query.TopicID != "" {
+		where, args = `topic_id = ? AND channel_id = ?`, []any{query.TopicID, query.ChannelID}
+	}
+	order := `DESC`
+	switch {
+	case query.AfterSeq > 0:
+		where, args, order = where+` AND seq > ?`, append(args, query.AfterSeq), `ASC`
+	case query.BeforeSeq > 0:
+		where, args = where+` AND seq < ?`, append(args, query.BeforeSeq)
+	}
+	if mustBeWhole {
+		if query.TopicID != "" || !cachedFrom.Valid {
+			return page, false, nil
+		}
+		// The page reaches below the range unless the range starts at the
+		// channel's first message or holds the whole page.
+		top := channel.LastSeq
+		if query.BeforeSeq > 0 {
+			top = query.BeforeSeq - 1
+		}
+		if query.AfterSeq > 0 {
+			if query.AfterSeq+1 < cachedFrom.Int64 {
+				return page, false, nil
+			}
+		} else if cachedFrom.Int64 > 1 && top-int64(limit)+1 < cachedFrom.Int64 {
+			return page, false, nil
+		}
+	}
+	messages, err := all[chatapi.Message](parent, thisRef.db, `SELECT data FROM messages WHERE `+where+` ORDER BY seq `+order+` LIMIT ?`, append(args, limit+1)...)
+	if err != nil {
+		return page, false, err
+	}
+	if len(messages) > limit {
+		messages, page.More = messages[:limit], true
+	} else if mustBeWhole && query.AfterSeq == 0 && cachedFrom.Valid && cachedFrom.Int64 > 1 {
+		page.More = true
+	}
+	if order == `DESC` {
+		for i, j := 0, len(messages)-1; i < j; i, j = i+1, j-1 {
+			messages[i], messages[j] = messages[j], messages[i]
+		}
+	}
+	page.Messages = messages
+	return page, true, nil
+}
+
+// cachedTopics returns the topics the cache holds of a channel.
+func (thisRef *cache) cachedTopics(parent context.Context, query chatapi.TopicQuery, limit int) ([]chatapi.Topic, error) {
+	return all[chatapi.Topic](parent, thisRef.db, `SELECT data FROM topics WHERE channel_id = ? ORDER BY last_seq DESC LIMIT ?`, query.ChannelID, limit)
+}
+
+func (thisRef *cache) storeTopics(parent context.Context, topics []chatapi.Topic) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		for _, topic := range topics {
+			if err := c.putTopic(topic); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// state reads the state for the UIs; connection is the daemon's.
+func (thisRef *cache) state(parent context.Context, connection clientapi.Connection) (clientapi.State, error) {
+	state := clientapi.State{Connection: connection}
+	t, err := thisRef.db.BeginTx(parent, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return state, err
+	}
+	defer t.Rollback()
+	if state.Known, err = getMeta(parent, t, "org", &state.Org); err != nil {
+		return state, err
+	}
+	if _, err := getMeta(parent, t, "me", &state.Me); err != nil {
+		return state, err
+	}
+	if state.Users, err = all[chatapi.User](parent, t, `SELECT data FROM users ORDER BY id`); err != nil {
+		return state, err
+	}
+	if state.Groups, err = all[chatapi.Group](parent, t, `SELECT data FROM groups_ ORDER BY id`); err != nil {
+		return state, err
+	}
+	rows, err := t.QueryContext(parent, `SELECT channel_id, topic_id, seq FROM reads ORDER BY channel_id, topic_id`)
+	if err != nil {
+		return state, err
+	}
+	reads := map[string]int64{}
+	for rows.Next() {
+		var read chatapi.ReadState
+		if err := rows.Scan(&read.ChannelID, &read.TopicID, &read.LastReadSeq); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.Reads = append(state.Reads, read)
+		if read.TopicID == "" {
+			reads[read.ChannelID] = read.LastReadSeq
+		}
+	}
+	rows.Close()
+	channels, err := all[chatapi.Channel](parent, t, `SELECT data FROM channels ORDER BY id`)
+	if err != nil {
+		return state, err
+	}
+	for _, channel := range channels {
+		member := false
+		for _, id := range channel.Members {
+			member = member || id == state.Me.ID
+		}
+		unread := int64(0)
+		if member {
+			unread = max(0, channel.LastSeq-reads[channel.ID])
+		}
+		state.Channels = append(state.Channels, clientapi.Channel{Channel: channel, Member: member, Unread: unread})
+	}
+	if state.Outbox, err = all[clientapi.OutboxItem](parent, t, `SELECT data FROM outbox ORDER BY seq`); err != nil {
+		return state, err
+	}
+	if state.Drafts, err = all[clientapi.Draft](parent, t, `SELECT data FROM drafts ORDER BY channel_id, topic_id`); err != nil {
+		return state, err
+	}
+	err = t.QueryRowContext(parent, `SELECT COALESCE(MAX(id), 0) FROM updates`).Scan(&state.LastUpdateID)
+	return state, err
+}
+
+// updates returns up to limit updates after the one given. ErrResync when
+// after is older than kept, or newer than any.
+func (thisRef *cache) updates(parent context.Context, after int64, limit int) ([]clientapi.Update, error) {
+	t, err := thisRef.db.BeginTx(parent, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer t.Rollback()
+	var oldest, newest sql.NullInt64
+	if err := t.QueryRowContext(parent, `SELECT MIN(id), MAX(id) FROM updates`).Scan(&oldest, &newest); err != nil {
+		return nil, err
+	}
+	if after > newest.Int64 || (oldest.Valid && after < oldest.Int64-1) {
+		return nil, clientapi.ErrResync
+	}
+	rows, err := t.QueryContext(parent, `SELECT id, data FROM updates WHERE id > ? ORDER BY id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var updates []clientapi.Update
+	for rows.Next() {
+		var id int64
+		var data []byte
+		if err := rows.Scan(&id, &data); err != nil {
+			return nil, err
+		}
+		var update clientapi.Update
+		if err := json.Unmarshal(data, &update); err != nil {
+			return nil, err
+		}
+		update.ID = id
+		updates = append(updates, update)
+	}
+	return updates, rows.Err()
+}
+
+// pruneUpdates keeps the newest keptUpdates updates.
+func (thisRef *cache) pruneUpdates(parent context.Context) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		_, err := c.ExecContext(c, `DELETE FROM updates WHERE id <= (SELECT MAX(id) FROM updates) - ?`, keptUpdates)
+		return err
+	})
+}
+
+// tellConnection records the connection's new state as an update.
+func (thisRef *cache) tellConnection(parent context.Context, connection clientapi.Connection) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		return c.tell(clientapi.Update{Kind: clientapi.ConnectionChanged, Connection: &connection})
+	})
+}

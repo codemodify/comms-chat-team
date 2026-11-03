@@ -1,0 +1,92 @@
+# comms-chat-team
+Team chat: the best of Slack, Zulip, Teams and Discord, self-hosted, in Go
+on [goframework.io](https://goframework.io). Groups hold channels, channels
+hold topics and threads, and channels can be bridged to social media and
+other chat networks.
+
+Work in progress: the server daemon and the client daemon are built; the
+UIs come next. The design is
+in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
+the research behind it in [docs/research](docs/research), and what
+goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
+
+# processes
+| Program | What it does |
+| --- | --- |
+| `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
+| `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket and a loopback WebSocket |
+| `comms-chat-team-tui`, `comms-chat-team`, the web UI | the terminal, desktop and web UIs (to come) |
+
+# layout
+- `chatapi/`: the server's API, `Server`, and its types; the stub is
+  generated (`go generate ./chatapi`)
+- `internal/core/`: the org's model in SQLite: users and devices, groups,
+  channels, topics, messages, read pointers, the event log
+- `internal/server/`: `chatapi.Server` over the core, and the resumable
+  event stream
+- `clientapi/`: the client daemon's API for the UIs, `Client`; the stub is
+  generated (`go generate ./clientapi`)
+- `internal/clientd/`: the client daemon: the connection and its catching
+  up, the cache, the outbox, the drafts, the UIs' updates
+- `cmd/comms-chat-team-server/`: the server daemon and its admin commands
+- `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
+  as a UI does
+
+# building
+Go 1.27. Until goframework.io's modules are published, comms-chat-team
+builds against the workspace at `~/go/src/goframework.io`, through a
+`go.work` that goframework.io's tool writes (it stays out of git):
+
+```sh
+python3 ~/go/src/goframework.io/tools/app-workspace.py .
+GOPROXY=off go build -o bin/ ./cmd/...
+GOPROXY=off go test ./...
+```
+
+SQLite is pure Go (`modernc.org/sqlite`): no cgo.
+
+# running the server
+```sh
+bin/comms-chat-team-server init --org Acme --handle ana --name "Ana"   # prints ana's token
+bin/comms-chat-team-server user add --handle bob --name "Bob"         # prints bob's token
+bin/comms-chat-team-server serve
+```
+
+It listens on a Unix socket in the user's runtime folder and on
+`ws://127.0.0.1:7480/clients` (for a proxy ending TLS in front of it, or
+`wss://` with `tls` set). Settings: `comms-chat-team-server.json` in the
+user's config folder, or `--config`, and `COMMS_CHAT_TEAM_SERVER_*`:
+
+```json
+{
+  "database": "/var/lib/comms-chat-team/server.db",
+  "listen": ["wss://0.0.0.0:7443/clients"],
+  "tls": {"certificate": "server.pem", "key": "server-key.pem"},
+  "keepEvents": "168h"
+}
+```
+
+# running the client daemon
+With the token the server's admin printed for this device:
+
+```sh
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --token cct_…
+bin/comms-chat-teamd serve
+```
+
+It listens for the UIs on a Unix socket in the user's runtime folder and
+on `ws://127.0.0.1:7481/clients`, and works offline from its cache: history
+already read, and an outbox that sends when the server is back (once: each
+message carries its own ID). The same program talks to it:
+
+```sh
+bin/comms-chat-teamd status
+bin/comms-chat-teamd create-channel --name support --topics required
+bin/comms-chat-teamd join --channel general
+bin/comms-chat-teamd send --channel support --topic "Login fails" --text "since 9:00"
+bin/comms-chat-teamd history --channel general
+bin/comms-chat-teamd watch
+```
+
+# licence
+[The Free License](license).
