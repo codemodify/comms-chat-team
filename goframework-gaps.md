@@ -85,57 +85,12 @@ from the argument types, over Streamable HTTP and stdio, admitting by
 the same `Admit` as clienthost; a plugin could then be offered to agents
 as it is to clients.
 
-### 17. A kept event's handler cannot refuse it; a client cannot tell it caught up
-
-A Go client following kept events (app-plugin's client, `OnEvent` with
-`Options.From` and `Reload`) moves its cursor past an event whatever its
-handler did: `OnEvent`'s handler returns nothing, and the Follower sets
-the cursor after `deliverKept`. comms-chat-team's client daemon writes
-each event into its cache, its cursor with it, in one transaction; when
-the write fails (a full disk, a locked file) the event must be had again,
-not skipped. The daemon works around it (internal/clientd/daemon.go
-`take`, `connect`): the first event it cannot write marks the connection
-broken, every event after it on that connection is dropped, and the
-connection is closed and made again (`client.Connect` with `From` the
-cache's cursor), with a backoff: a second client made for what the first
-could do itself. TestEventTakenAgain renames the cache's table under it.
-
-And nothing tells a client it has caught up: `Connected` runs at the
-handshake, beside `Reload`, so the daemon says it is online before
-reading the org again, then syncing, then online (TestResyncAfterPruning
-waits for the resync rather than for "online"). Before, its own stream
-said so when it opened. Found against 144b817.
-
-Would fix it: a handler for kept events that returns an error
-(`client.OnKept[T](event, func(ctx, T) error)`, or `OnEvent`'s error
-taken for kept ones), on which the Follower keeps its cursor and follows
-again from it after its wait, as after a failed stream; and an
-`Options.Following func(ctx, protocol.Cursor)` run once the stream after
-a connection (or a reload) is caught up with the log's newest; the same
-in app-client-typescript.
-
-### 18. The stub generator writes no types for an API's events
-
-app-plugin/stub writes the TypeScript types an API's methods carry, and
-no others: an application's events (kept or not) are named strings with
-payloads the generator never sees. comms-chat-team's client daemon keeps
-its updates as kept events now (clientapi.Update, of
-clientapi.UpdateKinds); with `Updates` gone from clientapi.Client, the
-generated web/src/clientapi.ts lost `Update` and `Notification`, and the
-page declares what it reads of them, and the kinds' names, itself
-(web/src/main.ts `Update`, `updateKinds`), to be kept in step with the Go
-by hand. Found against 144b817.
-
-Would fix it: events declared beside an API (`protocol.Events[Client]`
-naming each event and its payload's type, or a `//stub:event name Type`
-line) that app-plugin/stub writes, Go and TypeScript: the payloads' types,
-the names as constants, and a typed `events` map for
-app-client-typescript's `connect`.
-
 ## Fixed
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 18 | The stub generator wrote no types for an API's events | app-plugin e3da22c, app-client-typescript 26bfe13 | clientapi declares its updates beside the API (`ClientEvents`, an `Update` per kind of `UpdateKinds`) and its go:generate passes `-events Client=ClientEvents`; the regenerated web/src/clientapi.ts has `Update`, `Notification`, the kinds' constants and `clientEvents`, which main.ts connects with, its hand-written `Update` and `updateKinds` gone |
+| 17 | A kept event's handler could not refuse it; a client could not tell it caught up | app-spec 411a3ea, app-plugin 1646560, app-client-typescript e59da12 | the client daemon takes each kind with `client.OnKept`, its handler returning the cache's error: an event it cannot write is had again after the wait on the same connection, nothing after it first; `Options.CaughtUp` says "online" once the backlog is handled (`Connected` keeps the server's stub, `Reload` says "syncing"); the daemon's broken, took, failed and its close-and-redial loop gone (TestEventTakenAgain); TestResyncAfterPruning checks the resync happened by the time it is online |
 | 16 | desktop-ui-widgets' Transcript gave a link clicked to no one | terminal-ui-widgets c5f8c42, desktop-ui-widgets d31027e | the GUI's transcript follows a link clicked (OpenLink for http, https and mailto, the pointing hand and the address as its tooltip over a link), its own link opening gone |
 | 15 | Markdown could not read a paragraph's line endings as line breaks | codecs-text-markdown 6a6aa71, terminal-ui-widgets 213ebfd, desktop-ui-widgets 204a429 | `SetMarkdownBreaks(true)` in the TUI, `MarkdownBreaks = true` in the GUI, `markdown.HTML(text, GFM\|HardBreaks, ...)` in the client daemon's notifications; internal/chatmd gone |
 | 13 | Markdown was laid out only inside widgets' own Markdown view | codecs-text-markdown 6a6aa71, terminal-ui-widgets 213ebfd, desktop-ui d48d852, desktop-ui-widgets 204a429 | the TUI's and GUI's transcripts take each message as an entry's Markdown, emphasis in true italics in the GUI; internal/mdlines and both conversions gone |

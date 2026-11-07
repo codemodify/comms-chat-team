@@ -26,7 +26,7 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Client
-//go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts Client
+//go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents Client
 
 // Version is the version of the Client API.
 const Version = "0.2.0"
@@ -275,6 +275,17 @@ func KeepOlder(shown []chatapi.Message, more bool, page chatapi.HistoryPage) cha
 
 // UpdateKinds are the kinds of updates the client daemon keeps.
 var UpdateKinds = []UpdateKind{ServerEvent, Resynced, ConnectionChanged, OutboxChanged, DraftChanged, Notify}
+
+// ClientEvents are Client's events, an Update of each of UpdateKinds, for
+// the generated TypeScript (the stub's -events).
+var ClientEvents = protocol.Events{
+	string(ServerEvent):       Update{},
+	string(Resynced):          Update{},
+	string(ConnectionChanged): Update{},
+	string(OutboxChanged):     Update{},
+	string(DraftChanged):      Update{},
+	string(Notify):            Update{},
+}
 
 // Taking returns the parts a UI's connection takes the updates with
 // (client.OnEvent of each kind): each is given to take, its ID set.

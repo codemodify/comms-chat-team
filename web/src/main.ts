@@ -4,7 +4,7 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	newClient, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Receipt, type State, type Topic,
+	clientEvents, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Receipt, type State, type Topic, type Update,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
@@ -162,20 +162,10 @@ function firstChannel(state: State): string {
 	return member[0]?.id ?? state.channels?.[0]?.id ?? "";
 }
 
-// Update is what the page reads of an update the client daemon keeps
-// (clientapi.Update, of one of updateKinds): the stubs carry no event types.
-interface Update {
-	kind: string;
-	at: string;
-	notify?: { title: string; body: string; message: { channelId: string; topicId?: string } };
-}
-const updateKinds = ["server", "resynced", "connection", "outbox", "draft", "notify"];
-
 // take is told each update, in order: the page redraws after a burst of
 // them, and tells a notification as it comes (not one kept while away).
-function take(payload: unknown): void {
-	const update = payload as Update;
-	if (update.kind === "notify" && update.notify && Date.now() - Date.parse(update.at) < 60_000) {
+function take(update: Update): void {
+	if (update.kind === Notify && update.notify && Date.now() - Date.parse(update.at) < 60_000) {
 		notify(update.notify.title, update.notify.body, update.notify.message.channelId, update.notify.message.topicId ?? "");
 	}
 	schedule();
@@ -899,7 +889,7 @@ async function start(): Promise<void> {
 		// read first, and again when they were kept no longer.
 		connection = await connect({
 			url: clients, name: "web", version: "0.1.0", token, reconnect: true,
-			events: Object.fromEntries(updateKinds.map((kind) => [kind, take])),
+			events: clientEvents({ server: take, resynced: take, connection: take, outbox: take, draft: take, notify: take }),
 			onReload: async (connection) => {
 				const state = await newClient(connection).State();
 				schedule();

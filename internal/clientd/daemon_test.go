@@ -288,15 +288,18 @@ func TestResyncAfterPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.start()
-	waitFor(t, "a resync", func() bool { return countResyncs(t, d) == resyncs+1 })
+	// Online only once caught up: after the org was read again.
 	waitFor(t, "online again", online(t, d))
+	if got := countResyncs(t, d); got != resyncs+1 {
+		t.Fatalf("resyncs once online: %d, want %d", got, resyncs+1)
+	}
 	if got := state(t, d); got.Channels[0].LastSeq != 1 {
 		t.Fatalf("after resyncing, #general's newest: %d", got.Channels[0].LastSeq)
 	}
 }
 
-// An event the cache cannot take is taken again, on another connection,
-// once it can: none is skipped.
+// An event the cache cannot take is refused and had again after a wait, on
+// the same connection, once it can: none is skipped.
 func TestEventTakenAgain(t *testing.T) {
 	s, d, general, ana := setup(t)
 	ctx := context.Background()
@@ -309,7 +312,7 @@ func TestEventTakenAgain(t *testing.T) {
 	if _, err := s.core.Send(ctx, ana, chatapi.Outgoing{ChannelID: general.ID, Text: "second", ClientMsgID: "2"}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond) // refused, the connection closed
+	time.Sleep(300 * time.Millisecond) // refused, and waiting to be had again
 	if _, err := d.cache.db.ExecContext(ctx, `ALTER TABLE messages_away RENAME TO messages`); err != nil {
 		t.Fatal(err)
 	}
