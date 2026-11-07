@@ -8,7 +8,7 @@ as they turn up; numbers are never reused, so a number always means the
 same gap.
 
 comms-chat-team builds against the local goframework.io workspace at
-`~/go/src/goframework.io`, last checked at **144b817** (2026-11-03).
+`~/go/src/goframework.io`, last checked at **dbcd6f4** (2026-11-07).
 
 Entries #1–#4 were found while designing ([docs/design.md](docs/design.md)), before any
 code: each is something the design needs and a framework could hold for
@@ -39,35 +39,6 @@ Would fix it, as separate modules:
   on top of it (ID token validation, JWKS caching); vfs-source-remote-gdrive
   could move onto it.
 
-### 6. No widget for a stream of wrapped entries, newest at the bottom
-
-A chat's messages (and a thread's comments, an agent's transcript, a log
-of multi-line records) are entries of several wrapped rows each, laid out
-from the newest at the bottom up, following the newest until scrolled
-back, asking for older entries at the top, with an entry selectable by
-Up and Down for actions on it. terminal-ui-widgets' `LogView` follows a
-growing log, but of single lines; `List` holds rows of one line each;
-`ScrollView` of a column of labels lays every entry out. comms-chat-team's
-TUI has its own (internal/tui/messages.go, `messagePane`, about 300 lines:
-wrapping by the cell model, anchoring to the bottom, a "newer" marker,
-selection and reveal, the top reached), against 44aadd3.
-
-Would fix it: a widget of entries the application renders (spans, a
-header, an indented body, notes under it), wrapped to the width and kept
-wrapped across resizes, bottom-anchored with following, `OnTop` for older
-pages (keeping the place when they are prepended), and a selection by
-entry; the desktop toolkit would want the same.
-
-desktop-ui has none either: its `ListView` and `CardList` give rows of a
-line (a card's snippet is cut to one), so the desktop UI paints its own
-(internal/gui/transcript.go, `transcript`, inside a `ScrollView`: wrapping
-with `Font.Wrap`, an author's run of messages under one header, a thread's
-root over its replies, selection by Up and Down), as comms-chat-lan's
-chatui did before it (chatui/transcript.go). Two applications, the same
-widget.
-
-Fixed upstream (terminal-ui-widgets 9fe29be, desktop-ui-widgets fd1dbab, desktop-ui 8ac514b, terminal-ui 48ea02a). The TUI's message pane is terminal-ui-widgets' Transcript now (internal/tui/messages.go: an item an entry, its Markdown the entry's, its own wrapping gone). The GUI's transcript waits for #16 (a link clicked in it) and #13's desktop part (Markdown in its entries).
-
 ### 8. uitest has no stand-in for Application.Post
 
 desktop-ui-widgets' `uitest.Session` mounts a tree with no application, so
@@ -83,34 +54,6 @@ Would fix it: a `Session.Post(func())` (or the Host offering one) with
 `Session.Wait(condition)` running what was posted until the condition
 holds, as terminal-ui's driver does, so a view takes the same `post`
 function in the application and in its tests.
-
-### 9. A toast over a bordered layout loses its first character
-
-terminal-ui-widgets' `Notify`, in comms-chat-team's TUI (120 × 30: a
-bordered list, a column with a bordered text area at its foot, a bordered
-list at the right), draws the toast one column narrower than it measured
-and without its text's first character: "@bob in #general: @ana can you
-check the build?" shows as
-
-```
-╭─────────────────────────────────────╮
-│ bob in #general: @ana can you check │
-│ the build?                          │
-╰─────────────────────────────────────╯
-```
-
-39 cells wide, the line being the 36 characters the toast's `Measure`
-wrapped (its box 40), less the first; `ui.Wrap` at 35, which its `Paint`
-would use at 39, gives "@bob in #general: @ana can you" / "check the
-build?", so neither the measure nor the paint is what is on the screen.
-Ctrl+L (everything painted again) shows the same, so it is not the
-renderer's diff. The same toast over a lone label, at 120 and at 80
-columns, is drawn whole and right. Seen in internal/tui/tui_test.go
-(`TestTUI`, the mention's toast), against 44aadd3; not narrowed further.
-
-Would fix it: the corner placement and the toast's arranging agreeing on
-its width (the toast laid out in the width it measured, or measuring in
-what the corner leaves it), and a test of a toast over bordered panes.
 
 ### 10. A text area keeps Up on its first line
 
@@ -141,58 +84,6 @@ chosen ones, with descriptions) as MCP tools, their input schemas made
 from the argument types, over Streamable HTTP and stdio, admitting by
 the same `Admit` as clienthost; a plugin could then be offered to agents
 as it is to clients.
-
-### 13. Markdown is laid out only inside widgets' own Markdown view
-
-A chat's message pane draws many short Markdown documents, each under
-its author and time, wrapped to the pane, inside the pane's own scrolling
-and selection. terminal-ui-widgets lays Markdown out well (bullets,
-quotes, code, links as hyperlinks), but only inside its `Markdown`
-widget, a scrolling view of one document: its renderer (`mdRenderer`,
-`mdLine`) is not exported. desktop-ui has no Markdown at all: its
-richtext reads HTML into an editor, again a widget of its own, and the
-desktop's looks bundle no italic face (richtext slants the upright one).
-comms-chat-team lays Markdown out itself (internal/mdlines: the
-codecs-text-markdown tree into lines of styled runs, wrapped by a width
-the UI measures), drawn by the TUI as spans and by the GUI with its
-fonts. Found against 6a3acec.
-
-Would fix it: codecs-text-markdown (or a small module beside it) laying a
-document out in styled lines at a width, measured by a function the
-caller gives, which terminal-ui-widgets' view and any custom-painted
-list could share; and a desktop-ui painter of those lines (with an
-oblique face) for views that are not editors.
-
-### 15. Markdown cannot read a paragraph's line endings as line breaks
-
-A chat's messages are typed a line at a time: "Deploy at 5⏎then the
-smoke tests" means two lines, as Slack, Discord and GitHub's comments
-show it (markdown-it's `breaks`, GitHub's "hard line breaks" in
-comments). CommonMark joins the lines of a paragraph, and
-codecs-text-markdown (its HTML, and its layout under terminal-ui-widgets'
-Transcript) has no option to keep them. comms-chat-team marks each line
-ending typed outside a code fence with two spaces before it
-(internal/chatmd, `Breaks`) before every UI reads a message. Found
-against c578da4.
-
-Would fix it: an extension (say `HardBreaks`) reading a SoftBreak as a
-HardBreak, which `Parse`, `HTML` and the layout take, and a Transcript
-entry's Markdown with it.
-
-### 16. desktop-ui-widgets' Transcript gives a link clicked to no one
-
-desktop-ui-widgets' Transcript draws a span with a `Link` as a link
-(underlined, the accent) but a click on it only selects its entry: there
-is no `OnLink` (as desktop-ui-richtext's `OnLink`), nor a way to ask
-which span is at a point. A chat's links are to follow. comms-chat-team's
-GUI keeps its own transcript (internal/gui/transcript.go, which opens a
-link clicked through platform.OpenURI) until it can. Found against
-c578da4.
-
-Would fix it: `Transcript.OnLink func(url string)`, run on a click on a
-span with a Link (the entry not selected then), and a pointer cursor over
-one; the same on terminal-ui-widgets' Transcript for terminals that
-report the mouse but take no hyperlinks.
 
 ### 17. A kept event's handler cannot refuse it; a client cannot tell it caught up
 
@@ -245,6 +136,11 @@ app-client-typescript's `connect`.
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 16 | desktop-ui-widgets' Transcript gave a link clicked to no one | terminal-ui-widgets c5f8c42, desktop-ui-widgets d31027e | the GUI's transcript follows a link clicked (OpenLink for http, https and mailto, the pointing hand and the address as its tooltip over a link), its own link opening gone |
+| 15 | Markdown could not read a paragraph's line endings as line breaks | codecs-text-markdown 6a6aa71, terminal-ui-widgets 213ebfd, desktop-ui-widgets 204a429 | `SetMarkdownBreaks(true)` in the TUI, `MarkdownBreaks = true` in the GUI, `markdown.HTML(text, GFM\|HardBreaks, ...)` in the client daemon's notifications; internal/chatmd gone |
+| 13 | Markdown was laid out only inside widgets' own Markdown view | codecs-text-markdown 6a6aa71, terminal-ui-widgets 213ebfd, desktop-ui d48d852, desktop-ui-widgets 204a429 | the TUI's and GUI's transcripts take each message as an entry's Markdown, emphasis in true italics in the GUI; internal/mdlines and both conversions gone |
+| 6 | No widget for a stream of wrapped entries, newest at the bottom | terminal-ui-widgets 9fe29be, desktop-ui-widgets fd1dbab, desktop-ui 8ac514b, terminal-ui 48ea02a | both UIs' message panes are the toolkits' Transcript: the TUI's messages.go and the GUI's transcript.go keep only what they draw beside an entry (the GUI's avatars, mention marks and thread rules through `EntryPaint`), their own wrapping, scrolling and selection gone; older pages load through `OnTop`, merged by `clientapi.KeepOlder` |
+| 9 | A toast over a bordered layout lost its first character | not goframework's (terminal-ui-widgets 505dc8a, a test holding it) | the toast drew its text whole: the title was "bob in #general" because the core names a user without a name by the handle, and the client daemon's "@" + handle fallback never ran; it now takes a name equal to the handle for none ("@bob in #general"), TestTUI waits for it |
 | 14 | No web feed codec; no ISO-8859 or Windows code pages | codecs-text-feed 8cb6165, codecs-text-charsets | bridge-feed reads a feed with `feed.Read` (its address for relative links, the answer's Content-Type charset over the document's): RSS 2.0 and 0.9x, RSS 1.0, Atom, Atom's XHTML, every single-byte code page; its own structs, HTML-to-text, dates and Latin-1 reader gone (feed.go 407 lines to 268), its tests as they were, a Windows-1252 feed added |
 | 1 | An application's events were lost while a client was away | app-spec 0453bdb, app-plugin 2ab8ea6, app-client-typescript b130988 | both of comms-chat-team's logs are kept events now. The server's events table is its `KeptLog` (internal/core/kept.go: `Read` filtered by the reader's channels, the pruned `ErrNotKept`, the log's identity in the database, migration 10), served by clienthost (`Kept.Log`, `Clients.Appended` after each commit) and followed by the client daemon (`OnEvent` per kind, `From` its cache's cursor, `Reload` a snapshot). The client daemon's updates are its cache's `KeptLog` (internal/clientd `updatesLog`, its identity in the cache), served to the UIs' socket and the web page's (`Daemon.Clients`) and followed by the TUI, the GUI and `watch` (`clientapi.Following`, `Reload` reading `State`) and the page (`events`, `onReload`). chatapi's `Events`, clientapi's `Updates`, both `ErrResync`s, the two streams and their buses are gone (chatapi and clientapi 0.2.0). Checked over the binaries: a server restarted mid-run and the daemon follows on with no snapshot; a database and a cache made before, upgraded, follow on from their `lastEventId`. See #17 and #18 for what is worked around |
 | 3 | No full-text search | data-search cd6ddc7 | internal/core/search.go reads a query with `search.Parse` (from:, in:, topic:, before:, after: its Fields) and finds through `Index.Match` on migration 2's FTS5 table, described by its name: its own query parser, quoting and snippet SQL gone (193 lines to 109); TestSearch's cases, FTS5's syntax typed as text among them, as they were |

@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"github.com/codemodify/comms-chat-team/internal/chatmd"
 	colors "goframework.io/terminal-colors"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
@@ -45,6 +44,7 @@ type messagePane struct {
 
 func newMessagePane() *messagePane {
 	pane := &messagePane{Transcript: widgets.NewTranscript()}
+	pane.SetMarkdownBreaks(true) // a message's lines as they were typed
 	for _, action := range []struct{ name, title, key string }{
 		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"}, {"save", "Save files", "s"},
 		{"approve", "Approve", "a"},
@@ -86,7 +86,7 @@ func entryOf(it item) widgets.TranscriptEntry {
 		entry.Header = append(entry.Header, widgets.TranscriptSpan{Text: it.suffix + " ", Tone: widgets.ToneMuted})
 	}
 	if it.markdown {
-		entry.Markdown = chatmd.Breaks(it.text)
+		entry.Markdown = it.text
 		entry.MarkdownStyle = widgets.TranscriptSpan{Tone: it.tone, Bold: it.bold}
 	} else {
 		entry.Body = widgets.TranscriptText(it.text, it.tone)

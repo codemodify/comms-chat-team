@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -43,6 +42,7 @@ type GUI struct {
 	messages []chatapi.Message
 	receipts []chatapi.Receipt // how far the channel's other members read
 	more     bool
+	loading  bool // an older page is being read
 	marked   map[string]int64
 	public   map[string]bool  // bridged channels' composer: public replies, switched with Ctrl+P
 	pending  []chatapi.File   // files uploaded for the next message
@@ -58,15 +58,13 @@ type GUI struct {
 	title       *widgets.Label
 	subtitle    *widgets.Label
 	transcript  *transcript
-	scroll      *widgets.ScrollView
 	topicTitle  *widgets.Label
 	topicList   *widgets.ListView
 	composer    *widgets.TextField
 	status      *widgets.StatusBar
 	searchList  *widgets.ListView // the search's results, while it shows
 
-	dirty   chan struct{}
-	loading sync.Mutex
+	dirty chan struct{}
 	// notify shows a desktop notification; open, run on the UI thread
 	// when it is clicked, opens the conversation. nil shows none.
 	notify func(title, body string, open func())
@@ -105,10 +103,13 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	thisRef.title = widgets.NewTitle("")
 	thisRef.subtitle = widgets.NewLabel("")
 	thisRef.transcript = newTranscript()
-	thisRef.transcript.activate = func(id string) { thisRef.openThread(id) }
-	thisRef.transcript.openLink = func(url string) { thisRef.openLink(url) }
-	thisRef.scroll = widgets.NewScrollView(thisRef.transcript)
-	thisRef.transcript.scroll = thisRef.scroll
+	thisRef.transcript.OnActivate = func(key string) {
+		if e, ok := thisRef.transcript.byKey[key]; ok && e.id != "" {
+			thisRef.openThread(e.id)
+		}
+	}
+	thisRef.transcript.OnLink = thisRef.openLink
+	thisRef.transcript.OnTop = thisRef.loadOlder
 	thisRef.composer = widgets.NewTextField("", "Message", nil)
 	thisRef.composer.SetAccessibleName("Message")
 	thisRef.composer.OnSubmit = func(string) { thisRef.send() }
@@ -117,7 +118,7 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	composerRow.Add(widgets.NewButton("Send", thisRef.send))
 	header := widgets.NewColumn(thisRef.title, thisRef.subtitle).WithGap(2).WithPadding(14, 10, 14, 8)
 	center := widgets.NewColumn(header, widgets.NewSeparator()).WithGap(0)
-	center.AddFlex(thisRef.scroll, 1)
+	center.AddFlex(thisRef.transcript, 1)
 	center.Add(widgets.NewSeparator())
 	center.Add(composerRow)
 
@@ -316,6 +317,7 @@ func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics [
 		thisRef.loadDraft()
 	}
 	if channel == thisRef.channel && topic == thisRef.topic {
+		page = clientapi.KeepOlder(thisRef.messages, thisRef.more, page) // the older messages scrolled up to stay
 		thisRef.topics, thisRef.messages, thisRef.more, thisRef.receipts = topics, page.Messages, page.More, receipts
 		thisRef.shown = state.Known
 	}
@@ -500,7 +502,6 @@ func (thisRef *GUI) drawHeader() {
 }
 
 func (thisRef *GUI) drawMessages() {
-	following := thisRef.scroll.OffsetY >= thisRef.scroll.MaxOffset()-4
 	c := thisRef.current()
 	empty := "No messages yet."
 	if c == nil {
@@ -508,10 +509,7 @@ func (thisRef *GUI) drawMessages() {
 	} else if !c.Member && c.Private {
 		empty = "This channel is private."
 	}
-	thisRef.transcript.setEntries(thisRef.entries(c), empty)
-	if following {
-		thisRef.transcript.afterLayout = func() { thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset()) }
-	}
+	thisRef.transcript.setEntries(thisRef.entries(c), empty) // following the newest while it did
 }
 
 func (thisRef *GUI) whole() bool {
@@ -539,7 +537,7 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		}
 	}
 	if thisRef.more && thisRef.whole() {
-		out = append(out, entry{text: "Older messages are above: scroll up for them.", muted: true, grouped: true})
+		out = append(out, entry{text: "Older messages are read as they come into sight…", muted: true, grouped: true})
 	}
 	var previous *chatapi.Message
 	for i := range thisRef.messages {
@@ -588,7 +586,7 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 		if item.Message.ChannelID != c.ID || !thisRef.inView(item.Message) {
 			continue
 		}
-		e := entry{author: nameOf(me), color: avatarColor(me.ID), meta: "@" + me.Handle, text: item.Message.Text, markdown: true, muted: true, note: "sending…"}
+		e := entry{key: "outbox:" + item.ClientMsgID, author: nameOf(me), color: avatarColor(me.ID), meta: "@" + me.Handle, text: item.Message.Text, markdown: true, muted: true, note: "sending…"}
 		if item.State == clientapi.Failed {
 			e.note, e.noteBad = "Not sent: "+item.Error+" (Conversation › Retry or Discard)", true
 		}
@@ -780,7 +778,7 @@ func (thisRef *GUI) openChannel(id string) {
 	thisRef.topics, thisRef.messages = nil, nil
 	thisRef.loadDraft()
 	thisRef.draw()
-	thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset())
+	thisRef.transcript.End()
 	thisRef.requestReload()
 }
 
@@ -843,12 +841,35 @@ func (thisRef *GUI) step(direction int, unreadOnly bool) {
 	}
 }
 
+// loadOlder reads the page of messages before those shown, once the
+// oldest comes into sight.
+func (thisRef *GUI) loadOlder() {
+	if !thisRef.more || len(thisRef.messages) == 0 || thisRef.loading {
+		return
+	}
+	thisRef.loading = true
+	channel, topic, before := thisRef.channel, thisRef.topic, thisRef.messages[0].Seq
+	go func() {
+		page, err := thisRef.client.History(thisRef.ctx, chatapi.HistoryQuery{ChannelID: channel, TopicID: topic, BeforeSeq: before, Limit: historyLimit})
+		thisRef.post(func() {
+			thisRef.loading = false
+			if err != nil || channel != thisRef.channel || topic != thisRef.topic || len(thisRef.messages) == 0 || thisRef.messages[0].Seq != before {
+				return
+			}
+			thisRef.messages, thisRef.more = append(page.Messages, thisRef.messages...), page.More
+			for _, message := range page.Messages {
+				thisRef.seen[message.ID] = message
+			}
+			thisRef.drawMessages()
+		})
+	}()
+}
+
 // --- reading state
 
 func (thisRef *GUI) markRead() {
 	c := thisRef.current()
-	following := thisRef.scroll.OffsetY >= thisRef.scroll.MaxOffset()-4
-	if c == nil || !c.Member || c.Unread == 0 || !following || thisRef.marked[c.ID] >= c.LastSeq {
+	if c == nil || !c.Member || c.Unread == 0 || !thisRef.transcript.Following() || thisRef.marked[c.ID] >= c.LastSeq {
 		return
 	}
 	thisRef.marked[c.ID] = c.LastSeq
@@ -895,7 +916,7 @@ func (thisRef *GUI) send() {
 	thisRef.pending = nil
 	thisRef.drawStatus()
 	draft := clientapi.Draft{ChannelID: c.ID, TopicID: thisRef.topic}
-	thisRef.scroll.ScrollTo(thisRef.scroll.MaxOffset())
+	thisRef.transcript.End()
 	go func() {
 		if _, err := thisRef.client.Send(thisRef.ctx, out); err != nil {
 			thisRef.post(func() { thisRef.toast("Not sent: " + reason(err)) })

@@ -250,6 +250,29 @@ const (
 	Notify UpdateKind = "notify"
 )
 
+// KeepOlder is a conversation's newest page read again with the older
+// messages a UI shows of it kept before it (scrolled up to, read page by
+// page), when they reach it: shown is what the UI shows, the oldest first,
+// and more whether it had older still. A page that does not reach them
+// (more came than a page holds) is the page alone.
+func KeepOlder(shown []chatapi.Message, more bool, page chatapi.HistoryPage) chatapi.HistoryPage {
+	if len(page.Messages) == 0 {
+		return page
+	}
+	oldest := page.Messages[0].ID
+	for i, message := range shown {
+		if message.ID == oldest {
+			if i == 0 {
+				return page
+			}
+			page.Messages = append(append([]chatapi.Message{}, shown[:i]...), page.Messages...)
+			page.More = more
+			return page
+		}
+	}
+	return page
+}
+
 // UpdateKinds are the kinds of updates the client daemon keeps.
 var UpdateKinds = []UpdateKind{ServerEvent, Resynced, ConnectionChanged, OutboxChanged, DraftChanged, Notify}
 

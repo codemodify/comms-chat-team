@@ -241,9 +241,9 @@ func TestTUI(t *testing.T) {
 	if _, err := s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "@ana can you check the build?", ClientMsgID: "b3"}); err != nil {
 		t.Fatal(err)
 	}
-	// "bob in", not "@bob in": the toast loses its first character over
-	// this screen (goframework-gaps.md #9); this holds either way.
-	driver.Wait(shows(driver, "bob in #general: @ana can you check"))
+	// bob has no name: the title is his handle (goframework-gaps.md #9,
+	// once thought the toast's: it is drawn whole).
+	driver.Wait(shows(driver, "@bob in #general: @ana can you"))
 	t.Logf("a mention's toast:\n%s", driver.Screen())
 	driver.Press("alt+up")
 

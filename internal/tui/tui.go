@@ -299,7 +299,9 @@ func (thisRef *TUI) apply(state clientapi.State, v view) {
 		thisRef.loadDraft()
 	}
 	if v.channel == thisRef.channel && v.topic == thisRef.topic {
-		thisRef.topics, thisRef.messages, thisRef.more, thisRef.receipts = v.topics, v.messages, v.more, v.receipts
+		// The older messages scrolled up to stay.
+		page := clientapi.KeepOlder(thisRef.messages, thisRef.more, chatapi.HistoryPage{Messages: v.messages, More: v.more})
+		thisRef.topics, thisRef.messages, thisRef.more, thisRef.receipts = v.topics, page.Messages, page.More, v.receipts
 	}
 	for _, message := range v.messages {
 		thisRef.seen[message.ID] = message

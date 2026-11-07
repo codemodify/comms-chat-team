@@ -217,22 +217,30 @@ func TestGUI(t *testing.T) {
 	w.waitFor("#general and bob's messages", func() bool {
 		return w.gui.title.Text == "# general" && w.shows("switch in the cupboard")()
 	})
-	// A click on a link opens it; one beside it selects the message.
+	// A click on a link opens it: found by its tooltip, the address.
 	var opened []string
 	w.gui.opener = func(url string) { opened = append(opened, url) }
 	w.session.Layout()
+	w.session.Paint() // the entries laid out, as drawn
 	found := false
-	bounds := w.gui.transcript.LocalBounds()
+	transcript := w.gui.transcript
+	bounds := transcript.LocalBounds()
 	for y := bounds.Min.Y; y < bounds.Max.Y && !found; y += 2 {
 		for x := bounds.Min.X; x < bounds.Max.X && !found; x += 4 {
-			if w.gui.transcript.linkAt(paint2d.Pt(x, y)) == "https://acme.example/notes" {
-				w.gui.transcript.MousePress(widget.MouseEvent{Pos: paint2d.Pt(x, y)})
+			at := widget.MouseEvent{Pos: paint2d.Pt(x, y), Button: platform.ButtonLeft}
+			transcript.MouseMove(at)
+			if transcript.Tooltip() == "https://acme.example/notes" {
+				transcript.MousePress(at)
+				transcript.MouseRelease(at)
 				found = true
 			}
 		}
 	}
 	if !found || !slices.Equal(opened, []string{"https://acme.example/notes"}) {
 		t.Fatalf("the link: found %v, opened %v", found, opened)
+	}
+	if transcript.Selected() != "" {
+		t.Fatalf("the link's message selected: %q", transcript.Selected())
 	}
 	if got := w.gui.rowText(0); got != "# general" {
 		t.Fatalf("the first channel: %q", got)
@@ -260,7 +268,10 @@ func TestGUI(t *testing.T) {
 	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.general.ID, Text: "Lunch at noon?", ClientMsgID: "b9"})
 	w.waitFor("bob's live message", w.shows("Lunch at noon?"))
 
-	// A thread: select bob's last message, Return opens its thread.
+	// A thread: select bob's last message (Up selects the newest in sight:
+	// a frame is drawn first), Return opens its thread.
+	w.session.Layout()
+	w.session.Paint()
 	w.session.Focus(w.gui.transcript)
 	w.session.Key(platform.KeyUp)
 	if id := w.gui.transcript.selectedID(); id == "" {

@@ -511,7 +511,7 @@ func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
 		return nil
 	}
 	name := author.Name
-	if name == "" {
+	if name == "" || name == author.Handle { // the core names a user by the handle when none is given
 		name = "@" + author.Handle
 	}
 	title := name + " in #" + channel.Name
