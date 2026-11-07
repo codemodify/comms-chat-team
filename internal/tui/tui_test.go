@@ -201,7 +201,7 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
 
-	// A reaction (+ on a selected message), an edit (Ctrl+Up in the empty
+	// A reaction (+ on a selected message), an edit (Up in the empty
 	// composer), a delete (Delete, confirmed).
 	view.pane.Focus()
 	driver.Press("up", "+")
@@ -216,7 +216,7 @@ func TestTUI(t *testing.T) {
 	})
 	driver.Wait(shows(driver, "👍"))
 	view.composer.Focus()
-	driver.Press("ctrl+up")
+	driver.Press("up")
 	driver.Wait(shows(driver, "Edit"))
 	driver.Press("ctrl+u")
 	driver.Type("hi team, edited")

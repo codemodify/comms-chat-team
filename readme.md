@@ -247,8 +247,8 @@ again takes it back); authors edit their messages (the text before is
 kept, "(edited)" shown) and delete them (a tombstone stays, its text, its
 edits and its reactions gone), within the limits an admin sets. In the
 terminal, on a message selected with Up and Down in the messages: `+` 👍,
-`r` another emoji, `e` edit, `Delete`; Ctrl+Up in the empty composer edits
-the last message. In the desktop UI the same are in the Conversation menu,
+`r` another emoji, `e` edit, `Delete`; Up in the empty composer edits the
+last message. In the desktop UI the same are in the Conversation menu,
 and Up in the empty composer. In the web UI they are on a message's
 hover, the reactions a chip each, and Up in the empty composer.
 

@@ -105,9 +105,9 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.composer.SetRows(1, 6)
 	thisRef.composer.SetBorder(true, "")
 	thisRef.composer.OnSubmit(func(text string) { thisRef.send(text) })
-	// Ctrl+Up in an empty composer edits the user's last message (Up, as
-	// in other chats, the text area keeps: goframework-gaps.md #10).
-	thisRef.composer.AddCommand(ui.Command{Name: "composer.editLast", Title: "Edit last", Keys: []string{"ctrl+up"}, Handle: func() bool {
+	// Up in an empty composer edits the user's last message, as in other
+	// chats (the text area gives Up on at its start).
+	thisRef.composer.AddCommand(ui.Command{Name: "composer.editLast", Title: "Edit last", Keys: []string{"up"}, Handle: func() bool {
 		if thisRef.composer.Text() != "" {
 			return false
 		}

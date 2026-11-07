@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -113,65 +112,34 @@ func (thisRef *stack) connect(t *testing.T) (clientapi.Client, *clientapi.Follow
 	return clientapi.NewClient(connection), following
 }
 
-// loop stands in for the application's run loop: posted work waits for
-// the test to run it, on the test's goroutine, as the UI thread.
-type loop struct {
-	lock sync.Mutex
-	work []func()
-}
-
-func (thisRef *loop) post(work func()) {
-	thisRef.lock.Lock()
-	thisRef.work = append(thisRef.work, work)
-	thisRef.lock.Unlock()
-}
-
-func (thisRef *loop) run() {
-	thisRef.lock.Lock()
-	work := thisRef.work
-	thisRef.work = nil
-	thisRef.lock.Unlock()
-	for _, w := range work {
-		w()
-	}
-}
-
 type window struct {
 	t        *testing.T
 	notified []string
 	gui      *GUI
-	loop     *loop
 	session  *uitest.Session
 }
 
 func open(t *testing.T, s *stack) *window {
-	l := &loop{}
 	c, following := s.connect(t)
-	g := New(c, l.post)
+	w := &window{t: t}
+	// The session runs what the GUI posts, as the application's UI thread
+	// would: it is mounted before anything is posted.
+	g := New(c, func(work func()) { w.session.Post(work) })
+	w.gui = g
+	w.session = uitest.Mount(g.Root(), paint2d.XYWH(0, 0, 1280, 760))
 	following.Set(g)
-	w := &window{t: t, gui: g, loop: l}
 	g.SetNotifier(func(title, body string, open func()) { w.notified = append(w.notified, title+": "+body) })
 	t.Cleanup(g.Close)
-	w.session = uitest.Mount(g.Root(), paint2d.XYWH(0, 0, 1280, 760))
 	g.Start()
 	return w
 }
 
-// waitFor runs posted work and lays out until done holds.
+// waitFor runs posted work until done holds.
 func (thisRef *window) waitFor(what string, done func() bool) {
 	thisRef.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		thisRef.loop.run()
-		thisRef.session.Layout()
-		if done() {
-			return
-		}
-		if time.Now().After(deadline) {
-			thisRef.t.Fatalf("waited too long for %s: title %q, entries %q, channels %d, connection %s",
-				what, thisRef.gui.title.Text, thisRef.texts(), len(thisRef.gui.state.Channels), thisRef.gui.state.Connection.State)
-		}
-		time.Sleep(5 * time.Millisecond)
+	if !thisRef.session.Wait(done) {
+		thisRef.t.Fatalf("waited too long for %s: title %q, entries %q, channels %d, connection %s",
+			what, thisRef.gui.title.Text, thisRef.texts(), len(thisRef.gui.state.Channels), thisRef.gui.state.Connection.State)
 	}
 }
 

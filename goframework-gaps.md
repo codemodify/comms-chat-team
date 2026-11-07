@@ -39,56 +39,13 @@ Would fix it, as separate modules:
   on top of it (ID token validation, JWKS caching); vfs-source-remote-gdrive
   could move onto it.
 
-### 8. uitest has no stand-in for Application.Post
-
-desktop-ui-widgets' `uitest.Session` mounts a tree with no application, so
-nothing runs work posted to the UI thread. A view written as an
-application writes it, taking `Application.Post` to hand back what its
-goroutines read, cannot be driven in a test without the test supplying a
-queue of its own and running it between steps (comms-chat-team's
-internal/gui/gui_test.go, `loop`). terminal-ui's uitest has this built in:
-its `Driver.Wait` runs the work posted with `App.Do`. Found against
-44aadd3.
-
-Would fix it: a `Session.Post(func())` (or the Host offering one) with
-`Session.Wait(condition)` running what was posted until the condition
-holds, as terminal-ui's driver does, so a view takes the same `post`
-function in the application and in its tests.
-
-### 10. A text area keeps Up on its first line
-
-terminal-ui-text's `TextArea` takes Up even with the cursor on its first
-line, where it moves nothing, so a command on the area or above it never
-sees the key. A chat's composer offers Up in an empty composer to edit
-the last message sent (Slack, Zulip, Discord, Teams); comms-chat-team's
-TUI binds Ctrl+Up instead (internal/tui/tui.go, `composer.editLast`).
-Found against 44aadd3.
-
-Would fix it: the text area declining Up on its first line and Down on
-its last (its key going on to the commands, as a command's `Handle`
-returning false does), or an option for it.
-
-### 12. No MCP server
-
-AI agents speak the Model Context Protocol: JSON-RPC 2.0 over Streamable
-HTTP (or stdio), with `initialize`, `tools/list` and `tools/call`.
-app-spec already frames JSON-RPC 2.0 calls, describes an interface's
-methods and their types, and admits clients by token, yet nothing in
-goframework.io offers an interface as MCP tools. comms-chat-team writes
-the protocol by hand (internal/mcp: the handshake, the tool list with
-hand-written JSON schemas, the bearer token, the errors), over
-networking-http-server. Found against 6855516.
-
-Would fix it: an `app-mcp` module serving an interface's methods (or
-chosen ones, with descriptions) as MCP tools, their input schemas made
-from the argument types, over Streamable HTTP and stdio, admitting by
-the same `Admit` as clienthost; a plugin could then be offered to agents
-as it is to clients.
-
 ## Fixed
 
 | # | Gap | Fixed in | Change |
 | --- | --- | --- | --- |
+| 12 | No MCP server | not goframework's (the owner's decision) | an MCP server stays out of goframework.io: comms-chat-team keeps its own (internal/mcp, over networking-http-server) |
+| 10 | A text area kept Up on its first line | terminal-ui-text b6f394a, terminal-ui-widgets 415a46b | the TUI's composer binds `composer.editLast` to Up, as other chats do: the text area gives Up on at its start, the command declining while the composer holds text; Ctrl+Up gone (TestTUI presses Up) |
+| 8 | uitest had no stand-in for Application.Post | desktop-ui-widgets 9b4958e | the GUI test hands the GUI `Session.Post` and waits with `Session.Wait`: its own queue (`loop`) and polling gone |
 | 18 | The stub generator wrote no types for an API's events | app-plugin e3da22c, app-client-typescript 26bfe13 | clientapi declares its updates beside the API (`ClientEvents`, an `Update` per kind of `UpdateKinds`) and its go:generate passes `-events Client=ClientEvents`; the regenerated web/src/clientapi.ts has `Update`, `Notification`, the kinds' constants and `clientEvents`, which main.ts connects with, its hand-written `Update` and `updateKinds` gone |
 | 17 | A kept event's handler could not refuse it; a client could not tell it caught up | app-spec 411a3ea, app-plugin 1646560, app-client-typescript e59da12 | the client daemon takes each kind with `client.OnKept`, its handler returning the cache's error: an event it cannot write is had again after the wait on the same connection, nothing after it first; `Options.CaughtUp` says "online" once the backlog is handled (`Connected` keeps the server's stub, `Reload` says "syncing"); the daemon's broken, took, failed and its close-and-redial loop gone (TestEventTakenAgain); TestResyncAfterPruning checks the resync happened by the time it is online |
 | 16 | desktop-ui-widgets' Transcript gave a link clicked to no one | terminal-ui-widgets c5f8c42, desktop-ui-widgets d31027e | the GUI's transcript follows a link clicked (OpenLink for http, https and mailto, the pointing hand and the address as its tooltip over a link), its own link opening gone |
