@@ -141,3 +141,41 @@ func TestOverTheProtocol(t *testing.T) {
 		t.Fatalf("events after pruning: %v", err)
 	}
 }
+
+// A client without a token comes in to sign in, and may do nothing else.
+func TestSignInOverTheProtocol(t *testing.T) {
+	address, _, _, c := serve(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := c.ResetPassword(ctx, "bob", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "test", Version: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { connection.Close() })
+	signingIn := chatapi.NewServer(connection)
+	if _, err := signingIn.Snapshot(ctx); !errors.Is(err, chatapi.ErrForbidden) {
+		t.Fatalf("a snapshot without a token: %v", err)
+	}
+	var items []protocol.KeptEvent
+	if err := connection.Invoke(ctx, protocol.KeptAPI+".Follow", protocol.Cursor{}, &items); err == nil {
+		t.Fatalf("events followed without a token: %d", len(items))
+	}
+	if _, err := signingIn.SignIn(ctx, chatapi.SignIn{Handle: "bob", Password: "wrong horse"}); !errors.Is(err, chatapi.ErrSignIn) {
+		t.Fatalf("a wrong password: %v", err)
+	}
+	signedIn, err := signingIn.SignIn(ctx, chatapi.SignIn{Handle: "bob", Password: "correct horse", Device: "phone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, _, err := connect(t, address, signedIn.Token, make(chan chatapi.Event, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := bob.Snapshot(ctx)
+	if err != nil || snapshot.Me.Handle != "bob" {
+		t.Fatalf("signed in: %+v, %v", snapshot.Me, err)
+	}
+}

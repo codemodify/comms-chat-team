@@ -6,13 +6,16 @@
 //	comms-chat-team-server init --org Acme --handle ana --name "Ana Ionescu"
 //	comms-chat-team-server user add --handle bob --name "Bob" [--role admin|member|guest|bot]
 //	comms-chat-team-server token --handle bob --device desktop
+//	comms-chat-team-server user password --handle bob
 //	comms-chat-team-server serve
 //
 // Agents (a user with the bot role) reach the org over MCP at
 // http://127.0.0.1:7483/mcp, their device token as the bearer token.
 //
 // init, user add and token print the new device's token, once: give it to
-// that user's client daemon. Settings: comms-chat-team-server.json in the
+// that user's client daemon. Or set the user a password (user password),
+// with which their client daemon signs in (comms-chat-teamd setup
+// --handle), with two-step sign-in when they turn it on. Settings: comms-chat-team-server.json in the
 // user's config folder for "comms-chat-team-server" (or --config), and
 // COMMS_CHAT_TEAM_SERVER_* in the environment.
 package main
@@ -33,6 +36,7 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/bridges"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/mcp"
+	"github.com/codemodify/comms-chat-team/internal/prompt"
 	"github.com/codemodify/comms-chat-team/internal/server"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
@@ -120,6 +124,10 @@ type ReceiptsFlags struct {
 	Off bool `flagName:"off" flagDescription:"Switch them off in every channel (else on)"`
 }
 
+type PasswordFlags struct {
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
+}
+
 type TokenFlags struct {
 	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
 	Device string `flagName:"device" flagRequired:"true" flagDescription:"Names the device the token is for"`
@@ -135,7 +143,10 @@ func main() {
 func commands() (*cliflags.Command, error) {
 	root := &cliflags.Command{Name: Name, Description: "The comms-chat-team server daemon", Flags: &GlobalFlags{}, Handler: serve}
 	user := &cliflags.Command{Name: "user", Description: "Manage users"}
-	if err := user.AddCommand(&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token", Flags: &UserFlags{}, Handler: addUser}); err != nil {
+	if err := user.AddCommand(
+		&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token", Flags: &UserFlags{}, Handler: addUser},
+		&cliflags.Command{Name: "password", Description: "Set a user's password, asked for (or read from standard input), to sign in with", Flags: &PasswordFlags{}, Handler: setPassword},
+	); err != nil {
 		return nil, err
 	}
 	bridge := &cliflags.Command{Name: "bridge", Description: "Manage the bridges to other platforms"}
@@ -239,6 +250,21 @@ func orgReceipts(invocation *cliflags.Invocation) error {
 			return err
 		}
 		fmt.Printf("read receipts %s; client daemons connected now see it once they read the org again\n", map[bool]string{true: "off", false: "on"}[flags.Off])
+		return nil
+	})
+}
+
+func setPassword(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*PasswordFlags)
+	secret, err := prompt.NewSecret(fmt.Sprintf("New password for @%s: ", strings.TrimPrefix(flags.Handle, "@")))
+	if err != nil {
+		return err
+	}
+	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
+		if err := c.ResetPassword(ctx, flags.Handle, secret); err != nil {
+			return err
+		}
+		fmt.Printf("@%s's password set: comms-chat-teamd setup --server <address> --handle %s signs in with it\n", strings.TrimPrefix(flags.Handle, "@"), strings.TrimPrefix(flags.Handle, "@"))
 		return nil
 	})
 }

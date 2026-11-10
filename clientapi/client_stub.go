@@ -147,6 +147,26 @@ func (thisRef clientStub) Approve(ctx context.Context, in string) (chatapi.Messa
 	return out, err
 }
 
+func (thisRef clientStub) SetPassword(ctx context.Context, in chatapi.PasswordChange) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SetPassword", in, nil)
+}
+
+func (thisRef clientStub) StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error) {
+	var out chatapi.TwoStepKey
+	err := thisRef.caller.Invoke(ctx, clientAPI+".StartTwoStep", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) ConfirmTwoStep(ctx context.Context, in string) ([]string, error) {
+	var out []string
+	err := thisRef.caller.Invoke(ctx, clientAPI+".ConfirmTwoStep", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) StopTwoStep(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".StopTwoStep", in, nil)
+}
+
 func (thisRef clientStub) Search(ctx context.Context, in chatapi.SearchQuery) (chatapi.SearchResults, error) {
 	var out chatapi.SearchResults
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Search", in, &out)

@@ -1,9 +1,12 @@
 package core
 
 import (
+	"fmt"
+
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/codemodify/comms-chat-team/chatapi"
 	"strings"
 
 	"goframework.io/app-spec/protocol"
@@ -41,6 +44,10 @@ func (thisRef keptLog) Newest(ctx context.Context) (protocol.Cursor, error) {
 
 func (thisRef keptLog) Read(ctx context.Context, after uint64, limit int, reader string) ([]protocol.KeptEvent, uint64, error) {
 	user, device, _ := strings.Cut(reader, "/")
+	if user == "" || device == "" {
+		// A client signing in reads no events.
+		return nil, 0, fmt.Errorf("%w: %q reads no events", chatapi.ErrForbidden, reader)
+	}
 	var kept []protocol.KeptEvent
 	var through uint64
 	err := thisRef.core.view(ctx, func(t *datasql.Tx) error {

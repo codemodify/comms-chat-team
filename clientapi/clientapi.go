@@ -29,7 +29,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents Client
 
 // Version is the version of the Client API.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // Client is offered by the client daemon to the UIs.
 type Client interface {
@@ -80,6 +80,12 @@ type Client interface {
 	React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error)
 	// Approve sends an agent's message awaiting approval to the platform.
 	Approve(ctx context.Context, messageID string) (chatapi.Message, error)
+	// SetPassword, StartTwoStep, ConfirmTwoStep and StopTwoStep change how
+	// the user signs in (chatapi.Server's).
+	SetPassword(ctx context.Context, change chatapi.PasswordChange) error
+	StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error)
+	ConfirmTwoStep(ctx context.Context, code string) ([]string, error)
+	StopTwoStep(ctx context.Context, password string) error
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
 	// Upload and Download go to the server; ErrOffline while it is away.
 	Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error)

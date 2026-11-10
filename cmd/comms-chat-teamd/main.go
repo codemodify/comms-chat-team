@@ -4,6 +4,7 @@
 // desktop, web) over goframework.io's application protocol, on a Unix
 // socket and a loopback WebSocket that only this machine reaches.
 //
+//	comms-chat-teamd setup --server wss://chat.example.com/clients --handle ana
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --token <device token>
 //	comms-chat-teamd serve
 //
@@ -14,6 +15,12 @@
 //	comms-chat-teamd history --channel general [--read]
 //	comms-chat-teamd receipts [--off] [--channel general]
 //	comms-chat-teamd watch
+//	comms-chat-teamd password
+//	comms-chat-teamd two-step on|off
+//
+// setup --handle signs in with the user's password (and their authenticator
+// app's code, when two-step sign-in is on), asked for, for this device's
+// token; --token takes one the server's admin printed.
 //
 // Settings: comms-chat-teamd.json in the user's config folder for
 // "comms-chat-team" (or --config), and COMMS_CHAT_TEAMD_* in the
@@ -38,6 +45,7 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/attach"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
+	"github.com/codemodify/comms-chat-team/internal/prompt"
 	"github.com/codemodify/comms-chat-team/internal/webui"
 	app "goframework.io/app-as-service"
 	client "goframework.io/app-plugin/client"
@@ -45,6 +53,7 @@ import (
 	"goframework.io/app-spec/protocol"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // ws:// and wss://, both ways
 	"goframework.io/cliflags"
+	qrcode "goframework.io/codecs-image-qrcode"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
@@ -69,7 +78,9 @@ type GlobalFlags struct {
 
 type SetupFlags struct {
 	Server string `flagName:"server" flagRequired:"true" flagDescription:"The server daemon's address: wss://host/clients, ws://127.0.0.1:7480/clients, unix:///path"`
-	Token  string `flagName:"token" flagRequired:"true" flagDescription:"This device's token, from the server's admin"`
+	Handle string `flagName:"handle" flagDescription:"Sign in as this user, with their password, for this device's token"`
+	Device string `flagName:"device" flagDescription:"Names this device, signing in (the machine's name by default)"`
+	Token  string `flagName:"token" flagDescription:"This device's token, from the server's admin (instead of signing in)"`
 }
 
 type SendFlags struct {
@@ -116,9 +127,18 @@ func main() {
 
 func commands() (*cliflags.Command, error) {
 	root := &cliflags.Command{Name: Name, Description: "The comms-chat-team client daemon", Flags: &GlobalFlags{}, Handler: serve}
+	twoStep := &cliflags.Command{Name: "two-step", Description: "Two-step sign-in: a code of an authenticator app after the password"}
+	if err := twoStep.AddCommand(
+		&cliflags.Command{Name: "on", Description: "Turn it on: show the key for the app, check its code, print recovery codes", Handler: twoStepOn},
+		&cliflags.Command{Name: "off", Description: "Turn it off, given the password", Handler: twoStepOff},
+	); err != nil {
+		return nil, err
+	}
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Connect to the server and serve the UIs", Handler: serve},
-		&cliflags.Command{Name: "setup", Description: "Save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
+		&cliflags.Command{Name: "setup", Description: "Sign in (or take a token), and save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
+		&cliflags.Command{Name: "password", Description: "Set the user's password", Handler: changePassword},
+		twoStep,
 		&cliflags.Command{Name: "web", Description: "Print the web UI's link, with this machine's web token", Handler: printWeb},
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
@@ -153,7 +173,16 @@ func setup(invocation *cliflags.Invocation) error {
 	if _, err := config.Load(&saved, source.Open(file)); err != nil {
 		return err
 	}
-	saved.Server, saved.Token = flags.Server, flags.Token
+	token := flags.Token
+	switch {
+	case (token == "") == (flags.Handle == ""):
+		return errors.New("give --handle, to sign in, or --token")
+	case flags.Handle != "":
+		if token, err = signIn(flags.Server, current.TLS, flags.Handle, flags.Device); err != nil {
+			return err
+		}
+	}
+	saved.Server, saved.Token = flags.Server, token
 	data, err := config.Encode(saved)
 	if err != nil {
 		return err
@@ -165,6 +194,119 @@ func setup(invocation *cliflags.Invocation) error {
 		return err
 	}
 	fmt.Printf("saved to %s; the cache is %s\n", file, current.Cache)
+	return nil
+}
+
+// signIn signs in to the server as handle, asking for the password (and
+// the authenticator app's code when the server wants one), and returns
+// the new device's token.
+func signIn(server string, tls protocol.TLSFiles, handle, device string) (string, error) {
+	if device == "" {
+		device, _ = os.Hostname()
+	}
+	secret, err := prompt.Secret(fmt.Sprintf("Password for @%s: ", strings.TrimPrefix(handle, "@")))
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// No token: the server lets the connection sign in, and nothing else.
+	connection, err := client.Connect(ctx, client.Options{Address: server, Name: Name, Version: Version, TLS: tls})
+	if err != nil {
+		return "", fmt.Errorf("reaching the server at %s: %w", server, err)
+	}
+	defer connection.Close()
+	s := chatapi.NewServer(connection)
+	in := chatapi.SignIn{Handle: handle, Password: secret, Device: device}
+	signedIn, err := s.SignIn(ctx, in)
+	if errors.Is(err, chatapi.ErrCodeNeeded) {
+		if in.Code, err = prompt.Line("Code from the authenticator app (or a recovery code): "); err != nil {
+			return "", err
+		}
+		signedIn, err = s.SignIn(ctx, in)
+	}
+	if err != nil {
+		return "", brief(err)
+	}
+	fmt.Printf("signed in as @%s, this device as %q\n", signedIn.User.Handle, device)
+	return signedIn.Token, nil
+}
+
+// brief is the server's answer without the calls it went through:
+// "the password is not right", not "...Client.StopTwoStep: ...Server.StopTwoStep: chatapi: not allowed: ...".
+func brief(err error) error {
+	text := err.Error()
+	if i := strings.LastIndex(text, "chatapi: "); i >= 0 {
+		return errors.New(text[i+len("chatapi: "):])
+	}
+	return err
+}
+
+func changePassword(invocation *cliflags.Invocation) error {
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	current, err := prompt.Secret("Current password (none: Enter): ")
+	if err != nil {
+		return err
+	}
+	next, err := prompt.NewSecret("New password: ")
+	if err != nil {
+		return err
+	}
+	if err := c.SetPassword(context.Background(), chatapi.PasswordChange{Current: current, New: next}); err != nil {
+		return brief(err)
+	}
+	fmt.Println("password set")
+	return nil
+}
+
+func twoStepOn(invocation *cliflags.Invocation) error {
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	ctx := context.Background()
+	key, err := c.StartTwoStep(ctx)
+	if err != nil {
+		return brief(err)
+	}
+	if code, err := qrcode.Encode(key.URI, qrcode.Medium); err == nil {
+		fmt.Print(code.TextInverted())
+	}
+	fmt.Printf("Scan it with an authenticator app, or type in the key: %s\n", key.Secret)
+	code, err := prompt.Line("The code the app shows: ")
+	if err != nil {
+		return err
+	}
+	recovery, err := c.ConfirmTwoStep(ctx, code)
+	if err != nil {
+		return brief(err)
+	}
+	fmt.Println("Two-step sign-in is on. Recovery codes, each good once in place of a code (shown once: keep them somewhere safe):")
+	for _, code := range recovery {
+		fmt.Println("  " + code)
+	}
+	return nil
+}
+
+func twoStepOff(invocation *cliflags.Invocation) error {
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	secret, err := prompt.Secret("Password: ")
+	if err != nil {
+		return err
+	}
+	if err := c.StopTwoStep(context.Background(), secret); err != nil {
+		return brief(err)
+	}
+	fmt.Println("two-step sign-in is off")
 	return nil
 }
 

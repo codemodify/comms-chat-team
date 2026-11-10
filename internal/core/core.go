@@ -15,6 +15,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	password "goframework.io/auth-password"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -35,6 +36,9 @@ type Core struct {
 	blobs    vfs.FS
 	maxFile  int64
 
+	passwords *password.Hasher
+	tries     *tries
+
 	now func() time.Time
 }
 
@@ -52,6 +56,9 @@ type Options struct {
 	// any vfs FS); nil keeps none. MaxFile bounds a file (DefaultMaxFile).
 	Blobs   vfs.FS
 	MaxFile int64
+	// Passwords is how passwords are hashed: auth-password's policy, its
+	// defaults when zero (Argon2id, 64 MiB, 3 passes); tests make it cheap.
+	Passwords password.Policy
 }
 
 // Open opens the database at path, creating it, and brings its schema up
@@ -65,7 +72,13 @@ func Open(path string, options Options) (*Core, error) {
 	if err != nil {
 		return nil, fmt.Errorf("core: opening %s: %w", path, err)
 	}
-	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile}
+	passwords, err := password.New(options.Passwords)
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("core: %w", err)
+	}
+	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
+		passwords: passwords, tries: newTries()}
 	if core.maxFile <= 0 {
 		core.maxFile = DefaultMaxFile
 	}

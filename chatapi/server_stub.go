@@ -20,6 +20,32 @@ func NewServer(caller protocol.Caller) Server {
 
 type serverStub struct{ caller protocol.Caller }
 
+func (thisRef serverStub) SignIn(ctx context.Context, in SignIn) (SignedIn, error) {
+	var out SignedIn
+	err := thisRef.caller.Invoke(ctx, serverAPI+".SignIn", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) SetPassword(ctx context.Context, in PasswordChange) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SetPassword", in, nil)
+}
+
+func (thisRef serverStub) StartTwoStep(ctx context.Context) (TwoStepKey, error) {
+	var out TwoStepKey
+	err := thisRef.caller.Invoke(ctx, serverAPI+".StartTwoStep", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) ConfirmTwoStep(ctx context.Context, in string) ([]string, error) {
+	var out []string
+	err := thisRef.caller.Invoke(ctx, serverAPI+".ConfirmTwoStep", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) StopTwoStep(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".StopTwoStep", in, nil)
+}
+
 func (thisRef serverStub) Snapshot(ctx context.Context) (Snapshot, error) {
 	var out Snapshot
 	err := thisRef.caller.Invoke(ctx, serverAPI+".Snapshot", nil, &out)

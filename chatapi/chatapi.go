@@ -6,7 +6,7 @@
 //	go generate ./chatapi
 //
 // A client is admitted by its device token, which names the user and the
-// device. The server keeps its events (goframework.io's kept events: the
+// device. A client without one may only SignIn, for a token of its own. The server keeps its events (goframework.io's kept events: the
 // server's log is its database), each an Event named by its Kind: a client
 // taking them (OnEvent, for EventKinds) reads the org with Snapshot, follows
 // on from the snapshot's LastEventID, and after a disconnect gets every
@@ -26,11 +26,32 @@ import (
 //go:generate go run goframework.io/app-plugin/stub Server
 
 // Version is the version of the Server API.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // Server is offered by the server daemon to its clients. Every call acts
-// as the user the client's token names.
+// as the user the client's token names, but SignIn.
 type Server interface {
+	// SignIn proves a user with their password (and the code of their
+	// authenticator app, when they turned two-step sign-in on), and returns
+	// a token for a new device of theirs: the one call a client without a
+	// token may make. ErrSignIn for a wrong handle, password or code;
+	// ErrCodeNeeded when the password was right and a code is wanted;
+	// ErrTooManyTries while they come too fast.
+	SignIn(ctx context.Context, signIn SignIn) (SignedIn, error)
+	// SetPassword sets the user's password, given the current one when
+	// they have one.
+	SetPassword(ctx context.Context, change PasswordChange) error
+	// StartTwoStep begins turning two-step sign-in on: the key for the
+	// user's authenticator app, which ConfirmTwoStep turns on with a code
+	// from it. The user needs a password.
+	StartTwoStep(ctx context.Context) (TwoStepKey, error)
+	// ConfirmTwoStep turns two-step sign-in on, given a code of the key
+	// StartTwoStep gave, and returns recovery codes, each good once in
+	// place of a code: shown once.
+	ConfirmTwoStep(ctx context.Context, code string) ([]string, error)
+	// StopTwoStep turns two-step sign-in off, given the user's password.
+	StopTwoStep(ctx context.Context, password string) error
+
 	// Snapshot returns what the user sees of the org now, and the event the
 	// snapshot is current at.
 	Snapshot(ctx context.Context) (Snapshot, error)
@@ -155,6 +176,35 @@ type User struct {
 	Deactivated bool   `json:"deactivated,omitempty"`
 	// NoReceipts: the user sends no read receipts (and is shown none).
 	NoReceipts bool `json:"noReceipts,omitempty"`
+}
+
+// SignIn is a sign-in: a user's handle and password, the code their
+// authenticator app shows (or a recovery code) when they turned two-step
+// sign-in on, and the name of the device the token is for.
+type SignIn struct {
+	Handle   string `json:"handle"`
+	Password string `json:"password"`
+	Code     string `json:"code,omitempty"`
+	Device   string `json:"device"`
+}
+
+// SignedIn is a sign-in's answer: the new device's token, and the user.
+type SignedIn struct {
+	Token string `json:"token"`
+	User  User   `json:"user"`
+}
+
+// PasswordChange sets a password: Current is needed when there is one.
+type PasswordChange struct {
+	Current string `json:"current,omitempty"`
+	New     string `json:"new"`
+}
+
+// TwoStepKey is the key of an authenticator app: URI for its QR code
+// (otpauth://), Secret to type in instead.
+type TwoStepKey struct {
+	URI    string `json:"uri"`
+	Secret string `json:"secret"`
 }
 
 // Group holds channels. Channels need none.
@@ -527,6 +577,9 @@ var (
 	ErrTooLate       = errors.New("chatapi: the time to change this message is over")
 	ErrArchived      = errors.New("chatapi: the channel is archived")
 	ErrTooLarge      = errors.New("chatapi: the file is larger than the server takes")
+	ErrSignIn        = errors.New("chatapi: wrong handle, password or code")
+	ErrCodeNeeded    = errors.New("chatapi: the code of the user's authenticator app is needed")
+	ErrTooManyTries  = errors.New("chatapi: too many tries: wait a minute")
 )
 
 func init() {
@@ -538,5 +591,8 @@ func init() {
 		"chat.too-late":       ErrTooLate,
 		"chat.archived":       ErrArchived,
 		"chat.too-large":      ErrTooLarge,
+		"chat.sign-in":        ErrSignIn,
+		"chat.code-needed":    ErrCodeNeeded,
+		"chat.too-many-tries": ErrTooManyTries,
 	})
 }

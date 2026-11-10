@@ -57,10 +57,18 @@ func (thisRef *Wake) Follow(clients *clienthost.Clients) { thisRef.clients.Store
 // Identity is how a client's identity names its actor: "user/device".
 func Identity(actor core.Actor) string { return actor.UserID + "/" + actor.DeviceID }
 
+// SigningIn is the identity of a client that came without a token: it may
+// only SignIn.
+const SigningIn = "signing-in"
+
 // Admit returns clienthost's Admit for c: a client presenting a device's
-// token is that device's user.
+// token is that device's user; one presenting none comes in to sign in
+// (SigningIn), and nothing else.
 func Admit(c *core.Core) func(clienthost.Credentials) (string, error) {
 	return func(credentials clienthost.Credentials) (string, error) {
+		if credentials.Token == "" {
+			return SigningIn, nil
+		}
 		actor, err := c.Authenticate(context.Background(), credentials.Token)
 		if err != nil {
 			return "", err
@@ -94,6 +102,26 @@ func as[T any](thisRef *Server, ctx context.Context, do func(core.Actor) (T, err
 func asErr(thisRef *Server, ctx context.Context, do func(core.Actor) error) error {
 	_, err := as(thisRef, ctx, func(actor core.Actor) (struct{}, error) { return struct{}{}, do(actor) })
 	return err
+}
+
+func (thisRef *Server) SignIn(ctx context.Context, signIn chatapi.SignIn) (chatapi.SignedIn, error) {
+	return thisRef.core.SignIn(ctx, signIn)
+}
+
+func (thisRef *Server) SetPassword(ctx context.Context, change chatapi.PasswordChange) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.SetPassword(ctx, a, change) })
+}
+
+func (thisRef *Server) StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.TwoStepKey, error) { return thisRef.core.StartTwoStep(ctx, a) })
+}
+
+func (thisRef *Server) ConfirmTwoStep(ctx context.Context, code string) ([]string, error) {
+	return as(thisRef, ctx, func(a core.Actor) ([]string, error) { return thisRef.core.ConfirmTwoStep(ctx, a, code) })
+}
+
+func (thisRef *Server) StopTwoStep(ctx context.Context, password string) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.StopTwoStep(ctx, a, password) })
 }
 
 func (thisRef *Server) Snapshot(ctx context.Context) (chatapi.Snapshot, error) {
@@ -199,7 +227,8 @@ func (thisRef *Server) MarkRead(ctx context.Context, mark chatapi.ReadMark) erro
 // not a failure of the server), for logging.
 func IsClientError(err error) bool {
 	for _, known := range []error{chatapi.ErrNotFound, chatapi.ErrForbidden, chatapi.ErrInvalid, chatapi.ErrTopicRequired,
-		chatapi.ErrTooLate, chatapi.ErrArchived, protocol.ErrNotKept} {
+		chatapi.ErrTooLate, chatapi.ErrArchived, chatapi.ErrTooLarge, chatapi.ErrSignIn, chatapi.ErrCodeNeeded, chatapi.ErrTooManyTries,
+		protocol.ErrNotKept} {
 		if errors.Is(err, known) {
 			return true
 		}

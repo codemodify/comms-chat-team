@@ -24,7 +24,8 @@ func newOrg(t *testing.T) org {
 	t.Helper()
 	clock := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	appended := &atomic.Int64{}
-	core, err := Open(":memory:", Options{Now: func() time.Time { return clock }, Appended: func(id int64) { appended.Store(id) }})
+	core, err := Open(":memory:", Options{Now: func() time.Time { return clock }, Appended: func(id int64) { appended.Store(id) },
+		Passwords: cheapPasswords})
 	if err != nil {
 		t.Fatal(err)
 	}

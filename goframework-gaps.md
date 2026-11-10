@@ -39,6 +39,15 @@ Would fix it, as separate modules:
   on top of it (ID token validation, JWKS caching); vfs-source-remote-gdrive
   could move onto it.
 
+Built upstream (auth-password c65c6f3 on cryptography-kdf-argon2 b0d83b1,
+auth-totp c001490, auth-webauthn adac3b5, auth-oauth2 af04133, auth-oidc
+595d18d on cryptography-jose a253916; vfs-source-remote-gdrive on
+auth-oauth2, fadaf90). Adopted so far: auth-password and auth-totp, with
+terminal and codecs-image-qrcode (`SignIn` over the protocol for a client
+without a token, `user password`, `comms-chat-teamd setup --handle`,
+`password`, `two-step on|off`). Open until passkeys (auth-webauthn),
+"Sign in with" (auth-oidc) and the bridges' OAuth (auth-oauth2) are in.
+
 ## Fixed
 
 | # | Gap | Fixed in | Change |

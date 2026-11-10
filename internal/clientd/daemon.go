@@ -512,6 +512,24 @@ func (thisRef *Daemon) Search(ctx context.Context, query chatapi.SearchQuery) (c
 	return results, err
 }
 
+func (thisRef *Daemon) SetPassword(ctx context.Context, change chatapi.PasswordChange) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.SetPassword(ctx, change) })
+	return err
+}
+
+func (thisRef *Daemon) StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.TwoStepKey, error) { return s.StartTwoStep(ctx) })
+}
+
+func (thisRef *Daemon) ConfirmTwoStep(ctx context.Context, code string) ([]string, error) {
+	return call(thisRef, func(s chatapi.Server) ([]string, error) { return s.ConfirmTwoStep(ctx, code) })
+}
+
+func (thisRef *Daemon) StopTwoStep(ctx context.Context, password string) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.StopTwoStep(ctx, password) })
+	return err
+}
+
 func (thisRef *Daemon) OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error) {
 	return call(thisRef, func(s chatapi.Server) (chatapi.Channel, error) { return s.OpenDirect(ctx, userIDs) })
 }

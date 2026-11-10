@@ -71,6 +71,7 @@ SQLite is pure Go (`modernc.org/sqlite`): no cgo.
 ```sh
 bin/comms-chat-team-server init --org Acme --handle ana --name "Ana"   # prints ana's token
 bin/comms-chat-team-server user add --handle bob --name "Bob"         # prints bob's token
+bin/comms-chat-team-server user password --handle bob                 # or sets bob a password
 bin/comms-chat-team-server serve
 ```
 
@@ -89,9 +90,12 @@ user's config folder, or `--config`, and `COMMS_CHAT_TEAM_SERVER_*`:
 ```
 
 # running the client daemon
-With the token the server's admin printed for this device:
+Signed in with the user's password (asked for; with two-step sign-in on,
+the authenticator app's code after it), or with the token the server's
+admin printed for this device:
 
 ```sh
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --handle bob
 bin/comms-chat-teamd setup --server wss://chat.example.com/clients --token cct_…
 bin/comms-chat-teamd serve
 ```
@@ -111,6 +115,22 @@ bin/comms-chat-teamd history --channel general
 bin/comms-chat-teamd watch
 ```
 
+# signing in
+A user signs in with a password, and, once they turn it on, a code of an
+authenticator app (TOTP) after it: `two-step on` shows the app's key as a
+QR code and as text, checks a code from the app, and prints ten recovery
+codes, each good once in place of a code. Each sign-in gives the device a
+token of its own, which the client daemon keeps. The server keeps
+passwords as Argon2id hashes and recovery codes hashed one by one
+(goframework.io's auth-password and auth-totp), takes each code once, and
+slows a handle down after five wrong tries.
+
+```sh
+bin/comms-chat-teamd password       # the current one (if any), then the new one twice
+bin/comms-chat-teamd two-step on
+bin/comms-chat-teamd two-step off   # with the password
+```
+
 # search
 Every UI searches the messages its user may read (Ctrl+F): words, matched
 as a word's start, accents and case ignored, the newest first, the words
@@ -123,7 +143,7 @@ A Slack export (Slack's admin settings › Import/Export), the zip or its
 folder unpacked: users (matched by handle, or added), channels, messages at
 their times, threads, reactions, mentions; joins and the like left out. It
 can be run again: nothing is imported twice. The users added sign in once
-an admin gives them a token.
+an admin gives them a token or a password.
 
 ```sh
 bin/comms-chat-team-server import slack --from ~/Downloads/acme-slack-export.zip

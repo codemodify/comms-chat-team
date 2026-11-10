@@ -197,6 +197,11 @@ export interface Outgoing {
 	files?: string[] | null;
 }
 
+export interface PasswordChange {
+	current?: string;
+	new: string;
+}
+
 export interface Reaction {
 	messageId: string;
 	emoji: string;
@@ -285,6 +290,11 @@ export interface TopicUpdate {
 	resolved?: boolean | null;
 }
 
+export interface TwoStepKey {
+	uri: string;
+	secret: string;
+}
+
 export interface Update {
 	id: number;
 	kind: string;
@@ -306,11 +316,12 @@ export interface User {
 }
 
 export const ClientAPI = "github.com/codemodify/comms-chat-team/clientapi.Client";
-export const ClientVersion = "0.2.0";
+export const ClientVersion = "0.3.0";
 
 export interface Client {
 	AddMembers(input: Members, options?: CallOptions): Promise<void>;
 	Approve(input: string, options?: CallOptions): Promise<Message>;
+	ConfirmTwoStep(input: string, options?: CallOptions): Promise<string[] | null>;
 	CreateChannel(input: NewChannel, options?: CallOptions): Promise<Channel>;
 	CreateGroup(input: NewGroup, options?: CallOptions): Promise<Group>;
 	Delete(input: string, options?: CallOptions): Promise<void>;
@@ -330,7 +341,10 @@ export interface Client {
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
 	SendReceipts(input: boolean, options?: CallOptions): Promise<void>;
 	SetDraft(input: Draft, options?: CallOptions): Promise<void>;
+	SetPassword(input: PasswordChange, options?: CallOptions): Promise<void>;
+	StartTwoStep(options?: CallOptions): Promise<TwoStepKey>;
 	State(options?: CallOptions): Promise<State>;
+	StopTwoStep(input: string, options?: CallOptions): Promise<void>;
 	Topics(input: TopicQuery, options?: CallOptions): Promise<Topic[] | null>;
 	UpdateChannel(input: ChannelUpdate, options?: CallOptions): Promise<Channel>;
 	UpdateGroup(input: GroupUpdate, options?: CallOptions): Promise<Group>;
@@ -344,6 +358,7 @@ export function newClient(caller: Caller): Client {
 	return {
 		AddMembers: (input: Members, options?: CallOptions) => caller.call(ClientAPI + ".AddMembers", { value: input }, "none", options) as Promise<void>,
 		Approve: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Approve", { value: input }, "value", options) as Promise<Message>,
+		ConfirmTwoStep: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".ConfirmTwoStep", { value: input }, "value", options) as Promise<string[] | null>,
 		CreateChannel: (input: NewChannel, options?: CallOptions) => caller.call(ClientAPI + ".CreateChannel", { value: input }, "value", options) as Promise<Channel>,
 		CreateGroup: (input: NewGroup, options?: CallOptions) => caller.call(ClientAPI + ".CreateGroup", { value: input }, "value", options) as Promise<Group>,
 		Delete: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Delete", { value: input }, "none", options) as Promise<void>,
@@ -363,7 +378,10 @@ export function newClient(caller: Caller): Client {
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
 		SendReceipts: (input: boolean, options?: CallOptions) => caller.call(ClientAPI + ".SendReceipts", { value: input }, "none", options) as Promise<void>,
 		SetDraft: (input: Draft, options?: CallOptions) => caller.call(ClientAPI + ".SetDraft", { value: input }, "none", options) as Promise<void>,
+		SetPassword: (input: PasswordChange, options?: CallOptions) => caller.call(ClientAPI + ".SetPassword", { value: input }, "none", options) as Promise<void>,
+		StartTwoStep: (options?: CallOptions) => caller.call(ClientAPI + ".StartTwoStep", {}, "value", options) as Promise<TwoStepKey>,
 		State: (options?: CallOptions) => caller.call(ClientAPI + ".State", {}, "value", options) as Promise<State>,
+		StopTwoStep: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".StopTwoStep", { value: input }, "none", options) as Promise<void>,
 		Topics: (input: TopicQuery, options?: CallOptions) => caller.call(ClientAPI + ".Topics", { value: input }, "value", options) as Promise<Topic[] | null>,
 		UpdateChannel: (input: ChannelUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateChannel", { value: input }, "value", options) as Promise<Channel>,
 		UpdateGroup: (input: GroupUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateGroup", { value: input }, "value", options) as Promise<Group>,
@@ -401,6 +419,7 @@ export function clientEvents(handlers: { [Name in keyof ClientEvents]?: (payload
 export interface ClientImplementation {
 	AddMembers(input: Members, context: HandlerContext): Promise<void> | void;
 	Approve(input: string, context: HandlerContext): Promise<Message> | Message;
+	ConfirmTwoStep(input: string, context: HandlerContext): Promise<string[] | null> | string[] | null;
 	CreateChannel(input: NewChannel, context: HandlerContext): Promise<Channel> | Channel;
 	CreateGroup(input: NewGroup, context: HandlerContext): Promise<Group> | Group;
 	Delete(input: string, context: HandlerContext): Promise<void> | void;
@@ -420,7 +439,10 @@ export interface ClientImplementation {
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
 	SendReceipts(input: boolean, context: HandlerContext): Promise<void> | void;
 	SetDraft(input: Draft, context: HandlerContext): Promise<void> | void;
+	SetPassword(input: PasswordChange, context: HandlerContext): Promise<void> | void;
+	StartTwoStep(context: HandlerContext): Promise<TwoStepKey> | TwoStepKey;
 	State(context: HandlerContext): Promise<State> | State;
+	StopTwoStep(input: string, context: HandlerContext): Promise<void> | void;
 	Topics(input: TopicQuery, context: HandlerContext): Promise<Topic[] | null> | Topic[] | null;
 	UpdateChannel(input: ChannelUpdate, context: HandlerContext): Promise<Channel> | Channel;
 	UpdateGroup(input: GroupUpdate, context: HandlerContext): Promise<Group> | Group;
@@ -436,6 +458,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 		functions: {
 			AddMembers: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.AddMembers(input as Members, context) },
 			Approve: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Approve(input as string, context) },
+			ConfirmTwoStep: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.ConfirmTwoStep(input as string, context) },
 			CreateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateChannel(input as NewChannel, context) },
 			CreateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateGroup(input as NewGroup, context) },
 			Delete: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Delete(input as string, context) },
@@ -455,7 +478,10 @@ export function implementClient(implementation: ClientImplementation): Implement
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },
 			SendReceipts: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SendReceipts(input as boolean, context) },
 			SetDraft: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetDraft(input as Draft, context) },
+			SetPassword: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetPassword(input as PasswordChange, context) },
+			StartTwoStep: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.StartTwoStep(context) },
 			State: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.State(context) },
+			StopTwoStep: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.StopTwoStep(input as string, context) },
 			Topics: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Topics(input as TopicQuery, context) },
 			UpdateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateChannel(input as ChannelUpdate, context) },
 			UpdateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateGroup(input as GroupUpdate, context) },
