@@ -11,7 +11,7 @@ importers of Slack, Mattermost and Zulip exports, the bridges with connectors to
 agents over MCP; the other platforms' connectors come next. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
-goframework.io lacks for it in [goframework-gaps.md](goframework-gaps.md).
+goframework.io lacks for it in goframework's one ledger of app requests (`goframework.io/app-requests.md`).
 
 # processes
 | Program | What it does |
