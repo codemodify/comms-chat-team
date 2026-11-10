@@ -1,0 +1,158 @@
+package webui
+
+import (
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	httpserver "goframework.io/networking-http-server"
+)
+
+// The server answers to its own names only, and passes on only its own
+// page's WebSocket: a page of another site, open in the same browser, or
+// one whose name was pointed at this machine, cannot reach the daemon.
+func TestOnlyItsOwnPage(t *testing.T) {
+	handler, err := New(Config{
+		Daemon: "ws://127.0.0.1:1/clients", // nothing there: a request let through is a 502
+		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
+		Log:    func(string, ...any) {},
+		Listen: "127.0.0.1:7482",
+		Hosts:  []string{"chat.lan:7482"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, host, path, origin string
+		want                     int
+	}{
+		{"the page", "127.0.0.1:7482", "/", "", http.StatusOK},
+		{"the page by localhost", "localhost:7482", "/", "", http.StatusOK},
+		{"the page by [::1]", "[::1]:7482", "/", "", http.StatusOK},
+		{"the page by a name given", "chat.lan:7482", "/", "", http.StatusOK},
+		{"a rebound name", "evil.example:7482", "/", "", http.StatusMisdirectedRequest},
+		{"another port", "127.0.0.1:7483", "/", "", http.StatusMisdirectedRequest},
+		{"a rebound name's WebSocket", "evil.example:7482", "/clients", "http://evil.example:7482", http.StatusMisdirectedRequest},
+		{"another site's page", "127.0.0.1:7482", "/clients", "https://evil.example", http.StatusForbidden},
+		{"another port's page", "127.0.0.1:7482", "/clients", "http://127.0.0.1:8080", http.StatusForbidden},
+		{"another site's page by its own name", "127.0.0.1:7482", "/clients", "http://evil.example", http.StatusForbidden},
+		{"a sandboxed page", "127.0.0.1:7482", "/clients", "null", http.StatusForbidden},
+		{"its own page", "127.0.0.1:7482", "/clients", "http://127.0.0.1:7482", http.StatusBadGateway},
+		{"its own page by localhost", "127.0.0.1:7482", "/clients", "http://localhost:7482", http.StatusBadGateway},
+		{"its own page by a name given", "chat.lan:7482", "/clients", "http://chat.lan:7482", http.StatusBadGateway},
+		{"a program, no Origin", "127.0.0.1:7482", "/clients", "", http.StatusBadGateway},
+	} {
+		request := httptest.NewRequest(http.MethodGet, "http://"+c.host+c.path, nil)
+		if c.origin != "" {
+			request.Header.Set("Origin", c.origin)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != c.want {
+			t.Errorf("%s: %d, want %d", c.name, recorder.Code, c.want)
+		}
+	}
+}
+
+// The page is sent with its content's ETag and revalidated each time
+// (no-cache), so a browser gets a 304 while the page is the same and the
+// next build's page at once; every answer carries PagePolicy; a name the
+// server does not have is told so (R38).
+func TestThePage(t *testing.T) {
+	handler, err := New(Config{
+		Daemon: "ws://127.0.0.1:1/clients",
+		Page:   Files,
+		Log:    func(string, ...any) {},
+		Listen: "127.0.0.1:7482",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(host, path, etag string) *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodGet, "http://"+host+path, nil)
+		if etag != "" {
+			request.Header.Set("If-None-Match", etag)
+		}
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		return recorder
+	}
+	for path, kind := range map[string]string{"/": "text/html; charset=utf-8", "/app.js": "text/javascript; charset=utf-8"} {
+		first := get("127.0.0.1:7482", path, "")
+		etag := first.Header().Get("Etag")
+		if first.Code != http.StatusOK || etag == "" || first.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: %d, ETag %q, Cache-Control %q; want 200, an ETag, no-cache", path, first.Code, etag, first.Header().Get("Cache-Control"))
+		}
+		if got := first.Header().Get("Content-Type"); got != kind {
+			t.Errorf("%s: Content-Type %q, want %q", path, got, kind)
+		}
+		if got := first.Header().Get("Content-Security-Policy"); got != httpserver.PagePolicy {
+			t.Errorf("%s: Content-Security-Policy %q, want PagePolicy", path, got)
+		}
+		if got := first.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+			t.Errorf("%s: X-Content-Type-Options %q, want nosniff", path, got)
+		}
+		if again := get("127.0.0.1:7482", path, etag); again.Code != http.StatusNotModified {
+			t.Errorf("%s revalidated: %d, want 304", path, again.Code)
+		}
+	}
+	if got := get("127.0.0.1:7482", "/nothing", ""); got.Code != http.StatusNotFound {
+		t.Errorf("/nothing: %d, want 404", got.Code)
+	}
+	if got := get("evil.example:7482", "/", ""); got.Code != http.StatusMisdirectedRequest || strings.TrimSpace(got.Body.String()) != "Misdirected Request" {
+		t.Errorf("a rebound name: %d %q, want 421 Misdirected Request", got.Code, got.Body.String())
+	}
+}
+
+// The built page keeps to PagePolicy: no inline script (an inline style
+// is allowed), its one script its own app.js.
+func TestThePageHasNoInlineScript(t *testing.T) {
+	index, err := fsReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.ToLower(index)
+	for rest := text; ; {
+		at := strings.Index(rest, "<script")
+		if at < 0 {
+			break
+		}
+		tag := rest[at : at+strings.Index(rest[at:], ">")+1]
+		if !strings.Contains(tag, `src="app.js"`) || !strings.HasPrefix(rest[at+len(tag):], "</script>") {
+			t.Errorf("index.html: a script PagePolicy refuses: %s", tag)
+		}
+		rest = rest[at+len(tag):]
+	}
+	for _, handler := range []string{" onclick=", " onload=", " onerror=", " onsubmit=", " oninput=", " onchange=", "javascript:"} {
+		if strings.Contains(text, handler) {
+			t.Errorf("index.html: an inline handler PagePolicy refuses: %q", handler)
+		}
+	}
+}
+
+// A name that is not a Host value, or a server with no names, is an error,
+// not a panic or a server refusing everything.
+func TestNamesThatAreNot(t *testing.T) {
+	page := fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}}
+	for _, config := range []Config{
+		{Listen: "127.0.0.1:7482", Hosts: []string{"http://chat.lan:7482"}},
+		{Listen: "192.0.2.1:7482"},
+		{Listen: "127.0.0.1:7482", Daemon: "unix:///run/client.sock"},
+	} {
+		if config.Daemon == "" {
+			config.Daemon = "ws://127.0.0.1:1/clients"
+		}
+		config.Page, config.Log = page, func(string, ...any) {}
+		if _, err := New(config); err == nil {
+			t.Errorf("listen %q, hosts %q, daemon %q: no error", config.Listen, config.Hosts, config.Daemon)
+		}
+	}
+}
+
+func fsReadFile(name string) (string, error) {
+	data, err := fs.ReadFile(Files, name)
+	return string(data), err
+}

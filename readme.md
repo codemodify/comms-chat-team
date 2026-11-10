@@ -17,9 +17,9 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 | Program | What it does |
 | --- | --- |
 | `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
-| `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket and a loopback WebSocket |
+| `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket (the web UI's pages over a loopback WebSocket, through `comms-chat-team-wui`) |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
-| the web UI | a page the client daemon serves on the loopback interface, talking to it through goframework.io's TypeScript client; its link carries this machine's web token |
+| `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client, and its link carries this machine's web token |
 | `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
 
 # layout
@@ -38,9 +38,10 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 - `internal/tui/`: the terminal UI
 - `web/`: the web UI's page in TypeScript (`src/clientapi.ts` generated
   from clientapi by `go generate ./clientapi`), built by `web/build.sh`
-  (tsc, esbuild) into `internal/webui/frontend`, which the client daemon
+  (tsc, esbuild) into `internal/webui/frontend`, which the web UI
   embeds; the built files are kept, so `go build` needs no Node
-- `internal/webui/`: serves the page
+- `internal/webui/`: the web UI's server: the page, and its WebSocket
+  passed on to the client daemon
 - `internal/gui/`: the desktop UI
 - `bridgeapi/`: the connectors' API, `Account` (a session per bridge
   account); the stub is generated (`go generate ./bridgeapi`)
@@ -51,6 +52,7 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 - `cmd/comms-chat-teamd/`: the client daemon, and commands that talk to it
   as a UI does
 - `cmd/comms-chat-team-tui/`: the terminal UI
+- `cmd/comms-chat-team-wui/`: the web UI
 - `cmd/comms-chat-team/`: the desktop UI
 - `cmd/bridge-fake/`: the fake platform's connector, as a program
 
@@ -101,8 +103,8 @@ bin/comms-chat-teamd serve
 ```
 
 It listens for the UIs on a Unix socket in the user's runtime folder (and
-for the web UI's page on `ws://127.0.0.1:7482/clients`, the page's own
-port), and works offline from its cache: history
+for the web UI's pages on `ws://127.0.0.1:7481/clients`, which
+`comms-chat-team-wui` passes them on to), and works offline from its cache: history
 already read, and an outbox that sends when the server is back (once: each
 message carries its own ID). The same program talks to it:
 
@@ -361,19 +363,38 @@ has none. What is typed is kept as a draft per conversation, in the client
 daemon, while another is open.
 
 # the web UI
-The client daemon serves it on `127.0.0.1:7482`; its link carries this
-machine's web token, which the page keeps for the session and takes out
-of the address bar:
+`comms-chat-team-wui` serves it on `127.0.0.1:7482`, with the client
+daemon serving; its link carries this machine's web token, which the page
+keeps for the session and takes out of the address bar:
 
 ```sh
+bin/comms-chat-team-wui &
 bin/comms-chat-teamd web      # http://127.0.0.1:7482/#token=ccw_…
 ```
 
-The page's WebSocket (`ws://127.0.0.1:7482/clients`, beside the page:
-one origin) admits that token
-only, and only from the page's origin: other users of the machine, and
-other sites in the browser, are refused. `"web": "off"` in the settings
-serves no page. Enter sends, Shift+Enter starts a line, Ctrl+K switches
+The page's WebSocket (`/clients`, beside the page: one origin) goes on to
+the client daemon's `ws://127.0.0.1:7481/clients`, which admits that
+token only, and only from the page's origin: other users of the machine,
+and other sites in the browser, are refused. The web UI answers only to
+its own names (421 to any other: a site whose name was pointed at this
+machine) and passes on only its own page's WebSocket (403); the daemon
+checks the page's origin again. Both take their rule from the same
+settings, the client side's `comms-chat-teamd.json`, which the web UI
+reads as the other UIs do:
+
+```json
+{"wui": {"listen": "127.0.0.1:7482", "hosts": ["chat.lan:7482"]},
+ "webClients": "ws://127.0.0.1:7481/clients"}
+```
+
+`wui.hosts` adds names the page is reached by (a proxy's, a LAN name):
+the daemon's default `origins` are made from `wui.listen` and
+`wui.hosts`, so a name is given once (`origins`, when given, replaces
+that default whole). A web UI listening off the loopback interface must
+name itself in `wui.hosts`. `"web": "off"` in the settings turns the web
+UI off: the daemon takes no pages, and `comms-chat-team-wui` does not
+start (a `"web"` address from older settings is read as `wui.listen`).
+Enter sends, Shift+Enter starts a line, Ctrl+K switches
 channel, Ctrl+F (or the box above the channels) searches, Alt+Up and Alt+Down go through the channels, Alt+A to the next
 unread one, Escape leaves a thread or a topic; a message's "Reply in
 thread" starts a thread.

@@ -1,15 +1,18 @@
 // Package clientconf is the settings of the client side, which the client
 // daemon and the UIs share: the daemon reads where to serve the UIs, the
-// UIs read the same to find it.
+// UIs read the same to find it (comms-chat-team-wui, where it serves the
+// page and where the daemon takes the page's connection).
 package clientconf
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
 	"goframework.io/app-spec/protocol"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
+	httpserver "goframework.io/networking-http-server"
 	disk "goframework.io/vfs-source-disk"
 )
 
@@ -37,15 +40,32 @@ type Config struct {
 	// admitted as this user's: a Unix socket in the runtime folder by
 	// default.
 	Listen []string `json:"listen,omitempty"`
-	// Web is where the web UI's page is served (127.0.0.1:7482 by
-	// default; "off" serves none), with the WebSocket it connects to at
-	// /clients on the same port, admitted by the web token only; Origins
-	// are the pages' origins it takes (the page's own by default).
-	Web     string   `json:"web,omitempty"`
-	Origins []string `json:"origins,omitempty"`
-	// WebClients was the page's WebSocket's own address; it is the page's
-	// server's now, and this is read and left unused.
+	// Web is "off" for no web UI: the daemon then takes no web pages'
+	// connections, and comms-chat-team-wui does not start. It was where the
+	// daemon served the page before comms-chat-team-wui did: such an
+	// address is read as WUI.Listen when that is not given.
+	Web string `json:"web,omitempty"`
+	// WebClients is the daemon's WebSocket for the web UI's pages, which
+	// comms-chat-team-wui passes each page's connection on to:
+	// ws://127.0.0.1:7481/clients by default. It admits the web token
+	// only, from the pages of Origins.
 	WebClients string `json:"webClients,omitempty"`
+	// Origins are the web UI's pages' origins, which may connect: by
+	// default those of WUI's address and names (httpserver.OriginsOf), the
+	// rule comms-chat-team-wui keeps too.
+	Origins []string `json:"origins,omitempty"`
+	// WUI is where comms-chat-team-wui serves the page.
+	WUI WUI `json:"wui"`
+}
+
+// WUI is where comms-chat-team-wui serves the page.
+type WUI struct {
+	// Listen is its address: 127.0.0.1:7482 by default.
+	Listen string `json:"listen,omitempty"`
+	// Hosts are more names the page is reached by ("chat.lan:7482"),
+	// beyond Listen's and, on the loopback interface, localhost's: any
+	// other is refused, as a site pointed at this machine would be.
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // Loaded is the settings, with the defaults filled in, and where they are.
@@ -76,14 +96,35 @@ func Load(file string) (Loaded, error) {
 	if len(loaded.Listen) == 0 {
 		loaded.Listen = []string{"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "client.sock"))}
 	}
-	if loaded.Web == "" {
-		loaded.Web = "127.0.0.1:7482"
+	if loaded.WUI.Listen == "" {
+		loaded.WUI.Listen = "127.0.0.1:7482"
+		if loaded.Web != "" && loaded.Web != "off" { // the page's address, from before comms-chat-team-wui
+			loaded.WUI.Listen = loaded.Web
+		}
+	}
+	if loaded.WebClients == "" {
+		loaded.WebClients = "ws://127.0.0.1:7481/clients"
 	}
 	if len(loaded.Origins) == 0 && loaded.Web != "off" {
-		_, port, _ := strings.Cut(loaded.Web, ":")
-		loaded.Origins = []string{"http://127.0.0.1:" + port, "http://localhost:" + port}
+		origins, err := webOrigins(loaded.WUI)
+		if err != nil {
+			return loaded, err
+		}
+		loaded.Origins = origins
 	}
 	return loaded, nil
+}
+
+// webOrigins are the origins of the web UI's pages, given where
+// comms-chat-team-wui serves them: an error for a name that is not a Host
+// value (host[:port]).
+func webOrigins(wui WUI) (list []string, err error) {
+	defer func() { // OriginsOf panics on such a name
+		if problem := recover(); problem != nil {
+			list, err = nil, fmt.Errorf("the web UI's names (wui.listen %q, wui.hosts %q): %v", wui.Listen, wui.Hosts, problem)
+		}
+	}()
+	return httpserver.OriginsOf(wui.Listen, wui.Hosts...), nil
 }
 
 // DaemonAddress is where a UI on this machine reaches the daemon: its Unix
@@ -102,9 +143,10 @@ func (thisRef Loaded) DaemonAddress() string {
 // machine.
 func (thisRef Loaded) WebTokenFile() string { return filepath.Join(thisRef.Places.State, "web-token") }
 
-// WebURL is the web UI's link, with its token.
+// WebURL is the web UI's link, with its token: comms-chat-team-wui's
+// address.
 func (thisRef Loaded) WebURL(token string) string {
-	host := thisRef.Web
+	host := thisRef.WUI.Listen
 	if strings.HasPrefix(host, ":") {
 		host = "127.0.0.1" + host
 	}

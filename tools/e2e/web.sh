@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The web UI end to end: a server, ana's client daemon serving the page,
-# bob's sending, and headless Chromium driving ana's page (web_cdp.mjs).
+# The web UI end to end: a server, ana's client daemon and her web UI
+# (comms-chat-team-wui) serving the page, bob's sending, and headless Chromium driving ana's page (web_cdp.mjs).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../.." && pwd)
@@ -23,6 +23,7 @@ as ana bin/comms-chat-teamd setup --server "$SOCK" --token="$ANA" >/dev/null
 bob setup --server "$SOCK" --token="$BOB" >/dev/null
 as ana bin/comms-chat-teamd serve > "$ROOT/ana.log" 2>&1 & PIDS+=($!)
 as bob env COMMS_CHAT_TEAMD_WEB=off bin/comms-chat-teamd serve > "$ROOT/bob.log" 2>&1 & PIDS+=($!)
+as ana bin/comms-chat-team-wui > "$ROOT/ana-wui.log" 2>&1 & PIDS+=($!)
 sleep 2
 for c in general random; do as ana bin/comms-chat-teamd create-channel --name $c >/dev/null; done
 as ana bin/comms-chat-teamd create-channel --name support --topics required >/dev/null
@@ -41,7 +42,7 @@ export PLATFORM="$ROOT/platform"
 export IMAGE="$REPO/docs/screenshots/desktop.png"
 URL=$(as ana bin/comms-chat-teamd web)
 
-echo "-- the WebSocket refuses a wrong token, and a page of another origin:"
+echo "-- the WebSocket (through the web UI) refuses a wrong token, and a page of another origin:"
 node -e '
 const tries = [["wrong token", "ccw_wrong", "http://127.0.0.1:7482"], ["another origin", process.argv[1], "http://evil.example"]];
 for (const [what, token, origin] of tries) {

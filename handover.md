@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-09**, branch
+or any other), and for the owner. State as of **2026-11-10**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and `goframework-gaps.md`.
 
@@ -22,8 +22,8 @@ Zulip, Teams and Discord. A **server daemon** (`comms-chat-team-server`)
 holds the org in SQLite. A **client daemon** (`comms-chat-teamd`), one
 per user and machine, keeps a cache, an outbox and drafts, and serves
 three UIs: a **TUI** (`comms-chat-team-tui`), a **desktop GUI**
-(`comms-chat-team`) and a **web UI** (served on loopback by the client
-daemon). Connectors bridge channels to Mastodon, Bluesky and web feeds,
+(`comms-chat-team`) and a **web UI** (`comms-chat-team-wui`, which serves
+the page on loopback and passes its WebSocket on to the client daemon). Connectors bridge channels to Mastodon, Bluesky and web feeds,
 with a fake one for tests (`bridge-*`). Agents reach the org over MCP.
 It is built on the owner's own framework, goframework.io, in the local
 workspace `~/go/src/goframework.io`.
@@ -64,7 +64,9 @@ workspace `~/go/src/goframework.io`.
 | `internal/core` | the org: SQLite through data-sql, migrations in `schema.go` (11 so far), the kept event log (`kept.go`), search, imports, sign-in (`signin.go`) |
 | `internal/server` | `chatapi.Server` over core: `Admit` (device token, or none for `SignIn` only), `Wake`, `Kept` |
 | `internal/clientd` | the client daemon: cache (data-sql), outbox, drafts, the following of the server's kept events, its own kept updates for the UIs |
-| `internal/tui`, `internal/gui`, `web/` | the three UIs; `web/build.sh` bundles `web/src` into `internal/webui/frontend` (needs tsc and esbuild) |
+| `internal/tui`, `internal/gui`, `web/` | the three UIs; `web/build.sh` bundles `web/src` into `internal/webui/frontend` (needs tsc and esbuild, both local: it builds offline) |
+| `internal/webui` | `comms-chat-team-wui`'s server: the page (`httpserver.Page`), its WebSocket at `/clients` passed on to the daemon's `webClients` |
+| `internal/clientconf` | the client side's settings, which the daemon and all three UIs read: `wui` (listen, hosts), `webClients`, `origins` |
 | `internal/bridges` | the connectors' host and the connectors |
 | `internal/mcp` | the MCP server for agents (the app's own: goframework will not hold one) |
 | `internal/prompt` | asking for passwords and codes at the command line |
@@ -134,6 +136,36 @@ Done and committed (see `git log`):
   `comms-chat-team-server user password`, and `comms-chat-teamd setup
   --handle`, `password`, `two-step on|off`.
 - `goframework-gaps.md`: only #4 is Open; 17 entries are in Fixed.
+
+## The web UI as its own program (R30, R38; 2026-11-10, uncommitted)
+- `cmd/comms-chat-team-wui` serves the page, on networking-http-server's
+  helpers: `Hosts(LoopbackNames(wui.listen) + wui.hosts)` (421 to any
+  other name), `SecurityHeaders("")` (PagePolicy: the page has no inline
+  script, only an inline style, which PagePolicy allows; files shown from
+  blob: URLs, which its img-src allows), `Recover`, the page through
+  `Page` (no-cache with a content ETag, 304 on revalidation), and
+  `GET /clients` passed on to the daemon behind
+  `Origins(OriginsOf(wui.listen, wui.hosts...))`, the page's Origin and
+  its token subprotocol kept.
+- comms-chat-teamd no longer serves the page: its `webui.Handler` mount and
+  the page's HTTP listener are gone, and with them its own
+  `securityHeaders`. It takes the pages on a WebSocket of its own,
+  `webClients` (`ws://127.0.0.1:7481/clients` by default), admitting the
+  web token only, from `origins`, which default to
+  `OriginsOf(wui.listen, wui.hosts...)`: one rule for both sides, from
+  one file (clientconf, which the web UI reads as the other UIs do).
+- `web` is now only `"off"` (no web UI: the daemon takes no pages, the
+  web UI does not start); an address in it, from older settings, is read
+  as `wui.listen`. `comms-chat-teamd web` prints the web UI's link.
+- Tests: internal/webui's TestOnlyItsOwnPage, TestThePage,
+  TestThePageHasNoInlineScript, TestNamesThatAreNot,
+  TestOnlyThePagesOriginReachesTheDaemon (a wrong token refused by the
+  daemon too), TestTheDaemonChecksTheOriginToo; internal/clientconf's
+  TestTheDefaultOriginsAreTheWebUIs, TestTheSettingsBefore. Keep them.
+- `tools/e2e/web.sh` starts ana's `comms-chat-team-wui` beside her
+  daemon; it was not run in this session (it opens Chromium).
+- Run it: `comms-chat-teamd serve`, then `comms-chat-team-wui`, then
+  open the link `comms-chat-teamd web` prints.
 
 ## Next, in order
 1. **Encrypt the TOTP keys at rest.** `users.totp_key` and

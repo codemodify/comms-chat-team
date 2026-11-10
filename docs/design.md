@@ -27,8 +27,11 @@ decided. Open items are at the end.
   cache, the outbox, drafts and notifications, so the UIs open instantly,
   read history offline, and agree with each other.
 - **TUI, GUI and WUI** all connect to the client daemon only. They are
-  thin: no UI talks to the server directly. The WUI's page is served by
-  the client daemon on loopback (the commander-wui pattern).
+  thin: no UI talks to the server directly. The WUI is its own program,
+  `comms-chat-team-wui`, as every app of the suite has (the owner,
+  2026-11-09; ledger R30): it serves the page on loopback and passes the
+  page's WebSocket on to the client daemon (the commander-wui pattern).
+  Until 2026-11-10 the client daemon served the page itself.
 - **Transport is goframework.io's application protocol** (app.md):
   JSON-RPC 2.0 in its frames, with calls, events, sessions and streams, and
   APIs declared as Go interfaces with generated stubs.
@@ -231,8 +234,8 @@ last resort and is named here.
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.
-- Web UI: a TypeScript page served by the client daemon, talking to it
-  through app-client-typescript (commander-wui's layout: `web/` built into
+- Web UI: a TypeScript page served by `comms-chat-team-wui`, talking to
+  the client daemon through app-client-typescript, its WebSocket passed on (commander-wui's layout: `web/` built into
   an embedded frontend).
 - Terminal UI: goframework.io terminal-ui.
 
@@ -257,6 +260,7 @@ Each milestone builds, passes its tests and runs before the next starts.
    loopback WebSocket.
 3. **TUI** on terminal-ui. *Done 2026-11-03.*
 4. **WUI**: TypeScript page served by the client daemon. *Done 2026-11-03.*
+   Its own program, `comms-chat-team-wui`, since 2026-11-10 (R30, R38).
 5. **GUI** on desktop-ui. *Done 2026-11-03.*
 6. Search, files, notifications, permissions in depth, agents/MCP,
    bridges' core with a fake connector, importers. *Done 2026-11-03:*

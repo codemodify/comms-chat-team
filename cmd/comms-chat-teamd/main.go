@@ -1,8 +1,10 @@
 // Command comms-chat-teamd is the client daemon, one per user and machine:
 // it keeps the connection to the server daemon, a cache of what it was
 // told, the outbox and the drafts, and offers them to the UIs (terminal,
-// desktop, web) over goframework.io's application protocol, on a Unix
-// socket and a loopback WebSocket that only this machine reaches.
+// desktop, web) over goframework.io's application protocol: the terminal
+// and desktop UIs on a Unix socket only this user reaches, the web UI's
+// pages on a loopback WebSocket, which comms-chat-team-wui passes them on
+// to, admitting the web token only. comms-chat-team-wui serves the page.
 //
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --handle ana
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --token <device token>
@@ -31,8 +33,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -46,7 +46,6 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	"github.com/codemodify/comms-chat-team/internal/prompt"
-	"github.com/codemodify/comms-chat-team/internal/webui"
 	app "goframework.io/app-as-service"
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
@@ -57,7 +56,6 @@ import (
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
-	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 	randomx "goframework.io/xtend-random"
@@ -316,8 +314,7 @@ type daemon struct {
 	lock    *disk.Lock
 	client  *clientd.Daemon
 	clients *clienthost.Clients // the terminal and desktop UIs
-	web     *clienthost.Clients // the web UI's pages
-	page    *httpserver.Server
+	web     *clienthost.Clients // the web UI's pages, through comms-chat-team-wui
 }
 
 func serve(invocation *cliflags.Invocation) error {
@@ -380,27 +377,23 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		a.Log.Infof("serving the UIs at %s", address)
 	}
 	if settings.Web != "off" {
-		// The web UI: the page, and its WebSocket at /clients on the same
-		// loopback port (one origin), which every program on the machine
-		// reaches, so it admits the web token only, from the page's origin.
+		// The web UI's pages, which comms-chat-team-wui passes on: a
+		// WebSocket on the loopback interface, which every program on the
+		// machine reaches, so it admits the web token only, from the pages'
+		// origins.
 		token, err := webToken(thisRef.loaded)
 		if err != nil {
 			return err
 		}
 		thisRef.web = thisRef.client.Clients(clienthost.ClientsConfig{
-			Origins: settings.Origins, Tokens: map[string]string{token: "web"},
+			Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
 		})
-		clients := thisRef.web.Handler() // before Start, which takes no Listen without it
 		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
-			return err
+			return fmt.Errorf("serving the web UI's pages at %s: %w", settings.WebClients, err)
 		}
-		listener, err := net.Listen("tcp", settings.Web)
-		if err != nil {
-			return fmt.Errorf("serving the web UI at %s: %w", settings.Web, err)
+		for _, address := range thisRef.web.Addresses() {
+			a.Log.Infof("serving the web UI's pages at %s, through comms-chat-team-wui (%s web prints its link)", address, Name)
 		}
-		thisRef.page = &httpserver.Server{HTTP: &http.Server{Handler: webui.Handler(clients), ReadHeaderTimeout: 10 * time.Second}}
-		go thisRef.page.Serve(listener)
-		a.Log.Infof("serving the web UI at http://%s (%s web prints its link)", listener.Addr(), Name)
 	}
 	thisRef.client.Start()
 	started = true
@@ -408,9 +401,6 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 }
 
 func (thisRef *daemon) stopServing(ctx context.Context) {
-	if thisRef.page != nil {
-		thisRef.page.Shutdown(ctx)
-	}
 	if thisRef.web != nil {
 		thisRef.web.Stop(ctx)
 	}
