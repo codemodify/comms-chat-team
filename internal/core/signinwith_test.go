@@ -22,7 +22,7 @@ import (
 // fakeProvider is an OpenID Connect provider on loopback, for the tests
 // alone: it signs in whoever the test says (subject), at once, as a
 // browser that went through its pages would come back. auth-oidc ships no
-// test provider an application can import (ledger R76): this is the
+// test provider an application can import (ledger R77): this is the
 // smallest one, the code flow only.
 type fakeProvider struct {
 	server *httptest.Server

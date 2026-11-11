@@ -187,7 +187,7 @@ Done and committed (see `git log`):
    user set up without the command line, and is what makes **signing in
    with a passkey** reachable from a browser (the server takes it
    already).
-4. When R76 lands (a test OpenID provider and a test passkey
+4. When R77 lands (a test OpenID provider and a test passkey
    authenticator from the auth modules), drop the tests' own
    (`internal/core/signinwith_test.go`'s fakeProvider,
    `passkeys_test.go`'s authenticator).
@@ -270,7 +270,7 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
 - R33: nothing in comms-chat-team spells a `GOFRAMEWORK_DESKTOP_UI_*`
   name. R34: the one workaround with an open row, the every-theme import
   in `cmd/comms-chat-team/main.go`, carries `R28`.
-- Framework gap filed: **R76**, a test OpenID provider and a test passkey
+- Framework gap filed: **R77**, a test OpenID provider and a test passkey
   authenticator an application can import (both auth modules keep
   theirs in _test files).
 

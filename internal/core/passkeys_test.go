@@ -27,7 +27,7 @@ const (
 
 // authenticator is the tests' own passkey (ES256), answering as a browser
 // and an authenticator together would. auth-webauthn ships no test
-// authenticator an application can import (ledger R76): this is the
+// authenticator an application can import (ledger R77): this is the
 // smallest one, attestation "none".
 type authenticator struct {
 	key       *ecdsa.PrivateKey
