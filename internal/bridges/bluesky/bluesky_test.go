@@ -229,9 +229,21 @@ func TestBluesky(t *testing.T) {
 		p.chatLog = append(p.chatLog, map[string]any{"$type": "chat.bsky.convo.defs#logCreateMessage", "rev": "002", "convoId": "c1",
 			"message": map[string]any{"id": "m2", "text": "my invoice is wrong", "sentAt": "2026-11-03T09:11:00Z", "sender": map[string]string{"did": "did:plc:carol"}}})
 	}()
+	// One read asks for the posts, the notifications and the chat log one
+	// after another, so the change may land between them: one of the two
+	// then comes in the next batch, in either order. Read until both are in,
+	// as a client does.
 	live, err := a.Next(ctx, bridgeapi.NextRequest{Cursor: again.Cursor, Wait: 5 * time.Second})
+	for err == nil && len(live.Events) == 1 {
+		var more bridgeapi.Batch
+		more, err = a.Next(ctx, bridgeapi.NextRequest{Cursor: live.Cursor, Wait: 5 * time.Second})
+		live.Events, live.Cursor = append(live.Events, more.Events...), more.Cursor
+	}
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(live.Events) == 2 && strings.HasPrefix(kinds(live.Events[:1]), "dm:") {
+		live.Events[0], live.Events[1] = live.Events[1], live.Events[0]
 	}
 	if got := kinds(live.Events); got != "comment:r2 dm:dm:m2" {
 		t.Fatalf("read live: %s", got)
