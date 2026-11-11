@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-10**, branch
+or any other), and for the owner. State as of **2026-11-11**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and `goframework-gaps.md`.
 
@@ -173,31 +173,32 @@ Done and committed (see `git log`):
   open the link `comms-chat-teamd web` prints.
 
 ## Next, in order
-1. **Encrypt the TOTP keys at rest.** `users.totp_key` and
+1. **The owner's answers** to the questions in "Sign-in round,
+   2026-11-11" below; each default taken is the conservative one and
+   easy to change.
+2. **Encrypt the TOTP keys at rest.** `users.totp_key` and
    `totp_pending` hold otpauth:// URIs as they are. auth-totp leaves
    encryption to the application: AES-GCM under a key kept outside the
    database (a file beside the server's settings, made at `init`). If
    goframework has no small "seal with a key file" helper, file a gap.
-2. **"Sign in with" an OIDC provider** (auth-oidc on auth-oauth2):
-   `comms-chat-teamd setup --oidc <provider>` opens the browser and takes
-   the redirect on a loopback address (RFC 8252). The server's settings
-   name the providers. The server checks the ID token, matches or makes
-   the user by the email or subject the org allows, and returns a device
-   token as `SignIn` does.
-3. **OAuth for the bridges** (auth-oauth2 with PKCE and refresh, tokens
-   through its `Store`): Mastodon first, then the others in design D5.
-4. **Passkeys** (auth-webauthn) need the owner's decision first. A
-   passkey is bound to a web domain, so they fit a sign-in page served
-   by the server on its own domain, which does not exist yet. Ask the
-   owner before building it.
-5. Sign-in in the UIs: the TUI, GUI and web page use the token the
+3. Sign-in in the UIs: the TUI, GUI and web page use the token the
    daemon saved at setup and have no sign-in screen. A "not signed in"
    state with a sign-in form, through new clientapi calls, would let a
-   user set up without the command line.
-6. When 1 to 4 are in, move #4 to the Fixed table with the IDs in its
-   entry (auth-password c65c6f3, cryptography-kdf-argon2 b0d83b1,
-   auth-totp c001490, auth-webauthn adac3b5, auth-oauth2 af04133,
-   auth-oidc 595d18d, cryptography-jose a253916).
+   user set up without the command line, and is what makes **signing in
+   with a passkey** reachable from a browser (the server takes it
+   already).
+4. When R76 lands (a test OpenID provider and a test passkey
+   authenticator from the auth modules), drop the tests' own
+   (`internal/core/signinwith_test.go`'s fakeProvider,
+   `passkeys_test.go`'s authenticator).
+5. The bridges' refreshed tokens: bridgeapi carries no credentials back
+   to the server, so a token the Mastodon connector's Source renews
+   lives as long as the connector (Mastodon's tokens do not expire
+   unless revoked). docs/bridges.md's `Refresh` is the shape; needed
+   before X or LinkedIn, whose tokens expire.
+6. Run `tools/e2e/signin.sh` and `web.sh` where launching the daemons
+   and Chromium is allowed (not on the owner's host), with a passkey
+   added through Chromium's virtual authenticator.
 
 Later: the Discord and Teams importers; more connectors (Telegram, IRC,
 email); room mode and publish groups (design.md); emoji in the desktop UI
@@ -227,3 +228,75 @@ desktop-ui-text-complex has colour emoji to look at).
 
 ## goframework round, 2026-11-11 (R65, R66, R68)
 - b230a17: the transcript's new names (transcript.New, Entry, Span, Line, Text; R65). JetBrains Mono comes with desktop-ui-widgets/markdown, which the transcript imports (R66). Tones and muted text read at 4.5:1 on a selected entry and the field; the TUI keeps an author's colour on a selected entry (R68).
+
+## Sign-in round, 2026-11-11 (R18 adopted; R33, R34)
+Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
+595d18d, auth-oauth2 af04133, auth-webauthn adac3b5.
+- **"Sign in with"** (auth-oidc): `core/signinwith.go`. The server's
+  settings `signInWith` name the providers (name, issuer, clientId,
+  clientSecretFile, scopes), each discovered at its first use.
+  `chatapi.BeginSignInWith` (a client without a token may call it) takes
+  a loopback redirect only (`http://127.0.0.1|[::1]:PORT/PATH`) and keeps
+  the flow in memory (10 minutes; at most 1024 sign-ins begun at once,
+  `core/pending.go`). Token-less: `SignIn{With}` finishes it. Signed in:
+  `LinkSignInWith` links the account. The CLI's side is
+  `cmd/comms-chat-teamd/signinwith.go` (auth-oauth2's Loopback; it
+  prints the address, opens no browser): `setup --sign-in-with NAME`,
+  `sign-in-with link|unlink --provider NAME`, `sign-in-methods`.
+- **Passkeys** (auth-webauthn): `core/passkeys.go`, on when the settings
+  have `passkeys` (id, name, origins). `BeginPasskey` token-less is a
+  sign-in (discoverable), signed in a registration; `FinishPasskey`
+  registers; `SignIn{Passkey}` signs in; `RemovePasskey`. The web UI's
+  "+ passkey" (web/src/main.ts `addPasskey`) runs the registration with
+  the browser's JSON methods; the server checks the origin.
+- Schema 12: `linked_accounts` (issuer, subject), `users.passkey_handle`
+  (random), `passkeys` (auth-webauthn's Credential as JSON).
+- **Mastodon's OAuth** (auth-oauth2): `bridges/mastodon/authorize.go`.
+  `comms-chat-team-server bridge add --connector bridge-mastodon
+  --authorize`: an app registered on the instance for the exact
+  loopback redirect, its metadata discovered (written by hand when the
+  instance has none), the code grant with PKCE; credentials token,
+  clientId, clientSecret, oauth (the Token's JSON). The connector takes
+  its tokens from a Source (renewed near expiry; a 401 marks the token
+  with `Source.Invalidate`). Bluesky keeps its app password.
+- Tests (loopback fakes only, nothing real reached): core's
+  TestSignInWith, TestSignInWithChecks, TestSignInWithTwoStep,
+  TestPasskeys, TestPasskeysOff; server's TestSignInOverTheProtocol
+  (what a token-less client may and may not call); mastodon's
+  TestAuthorize, TestAuthorizeRefusesHTTP; comms-chat-teamd's
+  TestThroughBrowser. **Not checked in a real browser**: the page's
+  passkey ceremony (built offline with tsc and esbuild, never run), a
+  provider's own pages, a real Mastodon instance.
+- R33: nothing in comms-chat-team spells a `GOFRAMEWORK_DESKTOP_UI_*`
+  name. R34: the one workaround with an open row, the every-theme import
+  in `cmd/comms-chat-team/main.go`, carries `R28`.
+- Framework gap filed: **R76**, a test OpenID provider and a test passkey
+  authenticator an application can import (both auth modules keep
+  theirs in _test files).
+
+**Questions for the owner** (the default taken in brackets):
+1. Account matching for "Sign in with": [only an account the user linked
+   while signed in, by issuer and subject]. Or match a first sign-in by a
+   verified email, or make the user at a first sign-in?
+2. Which providers to suggest in the docs [none: the settings name
+   them; the readme's example is a company's Keycloak]?
+3. Two-step after a passkey or a provider: [the authenticator code is
+   still asked when two-step is on]. Should a passkey (user verification
+   required) or a provider's sign-in stand alone?
+4. Can passkeys replace passwords (an account without one, a password
+   removed once a passkey is added)? [Nothing changes: no password is
+   removed; a user who has none, signed in by an admin's token, may use
+   a passkey alone.]
+5. Adding a passkey or linking a provider from a signed-in device:
+   [allowed without asking the password again]. Ask for it?
+6. The passkeys' domain: [the settings say; the readme shows the web UI
+   of the user's machine at `http://localhost:7482`, RP ID `localhost`].
+   Or a sign-in page the server serves on its own domain, as the earlier
+   handover suggested?
+7. A passkey whose counter goes back: [the sign-in is refused]. Or only
+   warn (WebAuthn calls it a signal, not proof)?
+8. Bluesky's OAuth needs the client's metadata at a public https
+   address: [app passwords kept]. Publish one?
+9. `setup --sign-in-with` and `sign-in-with link` [print the address to
+   open]. Open the browser by themselves?
+
