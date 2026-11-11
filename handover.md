@@ -177,8 +177,8 @@ Done and committed (see `git log`):
    "Sign-in round" below.) Open from it: Bluesky's OAuth (a server with a
    public https address only); a passkey check from the command line or
    a sign-in page, for password-less accounts linking a provider or
-   setting a password (only the web UI's "+ passkey" runs one); adopt
-   R92 when the framework has its opener.
+   setting a password (only the web UI's "+ passkey" runs one). (R92
+   adopted 2026-11-12: see "R92 adopted" below.)
 2. **Encrypt the TOTP keys at rest.** `users.totp_key` and
    `totp_pending` hold otpauth:// URIs as they are. auth-totp leaves
    encryption to the application: AES-GCM under a key kept outside the
@@ -326,7 +326,8 @@ readme's "signing in"):
    as desktop-ui/platform's OpenURI, which links the toolkit and fonts
    (+2.45 MB, 16.02 to 18.47 MB stripped): the app keeps its own copy,
    tagged `R92`, the ledger's new row. Tests swap `openBrowser` for a
-   stub: none opens a browser.
+   stub: none opens a browser. (Since 2026-11-12 goframework's
+   system-open: see "R92 adopted".)
 - Tests: core's TestPasskeys (a passkey alone with two-step on),
   TestPasskeyReauth, TestRemovePassword, TestSignInWithLinkReauth;
   comms-chat-teamd's TestThroughBrowser (the stub browses),
@@ -337,3 +338,21 @@ readme's "signing in"):
 - chatapi changed shape (BeginPasskey takes a Reauth; RemovePassword,
   BeginPasskeyCheck new); `chatapi.Version` and `clientapi.Version` stay
   0.3.0, as in the R18 round. Bump them if older clients must be told.
+
+## R92 adopted, 2026-11-12 (goframework system-open 1e65d2b, desktop-ui 93485cd)
+- `cmd/comms-chat-teamd/browser.go` opens through goframework's
+  **system-open** (`open.URI(address, "https", "http")`: xdg-open, open,
+  or ShellExecuteW on Windows, never through a shell) and asks
+  `open.Possible()` whether a browser could show anything (not over SSH,
+  not without DISPLAY/WAYLAND_DISPLAY on Linux and the BSDs, not with
+  `GOFRAMEWORK_SYSTEM_OPEN=off`). The app's own copy and its display and
+  SSH checks are gone; `--no-browser` and `COMMS_CHAT_TEAM_NO_BROWSER`
+  stay (the app's own switches). The address is printed either way.
+- Size, stripped, CGO_ENABLED=0: linux/amd64 15,999,136 bytes with the
+  copy and with system-open alike (desktop-ui/platform's OpenURI would
+  be 18.47 MB); windows/amd64 16,360,448 to 16,257,024 (-103 kB:
+  ShellExecuteW in place of exec'ing rundll32); darwin/arm64 +64 bytes.
+- Tests: TestBrowserWanted stubs `openPossible`; the refused addresses
+  (`-a file`, `file:`, `mailto:`) are checked through system-open with
+  `GOFRAMEWORK_SYSTEM_OPEN=off`, so nothing opens. TestThroughBrowser
+  unchanged (its stub browses).

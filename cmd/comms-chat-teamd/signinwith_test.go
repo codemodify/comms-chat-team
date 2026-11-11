@@ -2,15 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	open "goframework.io/system-open"
 )
 
 // throughBrowser waits on this machine for the provider's answer, the
@@ -97,45 +98,38 @@ func TestThroughBrowser(t *testing.T) {
 	}
 }
 
-// A browser opens by itself only when the person did not say no and there
-// is a desktop to open it on.
+// A browser opens by itself only when the person did not say no and
+// system-open says one could show anything; only web addresses go to it.
 func TestBrowserWanted(t *testing.T) {
-	env := func(pairs ...string) func(string) string {
-		return func(name string) string {
-			for i := 0; i+1 < len(pairs); i += 2 {
-				if pairs[i] == name {
-					return pairs[i+1]
-				}
-			}
-			return ""
-		}
-	}
-	desktop := env("DISPLAY", ":0", "WAYLAND_DISPLAY", "wayland-0")
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		desktop = env()
-	}
-	if !browserWanted(false, desktop) {
+	defer func(was func() bool) { openPossible = was }(openPossible)
+	possible := true
+	openPossible = func() bool { return possible }
+	none := func(string) string { return "" }
+	if !browserWanted(false, none) {
 		t.Fatal("a desktop session: no browser")
 	}
-	if browserWanted(true, desktop) {
+	if browserWanted(true, none) {
 		t.Fatal("--no-browser: a browser")
 	}
 	if browserWanted(false, func(name string) string {
 		if name == NoBrowser {
 			return "1"
 		}
-		return desktop(name)
+		return ""
 	}) {
 		t.Fatal(NoBrowser + ": a browser")
 	}
-	headless := env()
-	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		headless = env("SSH_CONNECTION", "client 22 server 22")
-	}
-	if browserWanted(false, headless) {
+	possible = false
+	if browserWanted(false, none) {
 		t.Fatal("no display, or over SSH: a browser")
 	}
-	if openInBrowser("-a file") == nil || openInBrowser("file:///etc/passwd") == nil {
-		t.Fatal("not a web address taken")
+	t.Setenv(open.Env, "off") // were an address let through, nothing opens
+	for _, address := range []string{"-a file", "file:///etc/passwd", "mailto:someone@example.org"} {
+		if err := openBrowser(address); !errors.Is(err, open.ErrRefused) {
+			t.Fatalf("%q: %v", address, err)
+		}
+	}
+	if err := openBrowser("https://example.org/"); err != nil {
+		t.Fatal(err)
 	}
 }
