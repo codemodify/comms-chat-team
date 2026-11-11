@@ -12,7 +12,10 @@
 // Settings: "instance", the server's address (https://mastodon.social by
 // default); "poll", the seconds between polls (20). Credentials:
 // "token", an access token with the read and write scopes (Preferences ›
-// Development › New application).
+// Development › New application); or those Authorize gets through OAuth
+// (comms-chat-team-server bridge authorize): the token, the app's client
+// ("clientId", "clientSecret") and the token as auth-oauth2 keeps it
+// ("oauth"), renewed when it has a refresh token.
 package mastodon
 
 import (
@@ -49,12 +52,15 @@ func Definition() *plugin.Definition {
 func open(_ context.Context, params bridgeapi.Open) (bridgeapi.Account, error) {
 	a := &account{
 		instance: strings.TrimSuffix(firstOf(params.Settings["instance"], "https://mastodon.social"), "/"),
-		token:    params.Credentials["token"],
 		poll:     20 * time.Second,
 		http:     httpclient.Client(httpclient.AttemptTimeout(20*time.Second), httpclient.Timeout(time.Minute)),
 	}
-	if a.token == "" {
-		return nil, errors.New("bridge-mastodon: the account's credentials need an access token (token)")
+	if params.Credentials["token"] == "" && params.Credentials["oauth"] == "" {
+		return nil, errors.New("bridge-mastodon: the account's credentials need an access token (token), or an authorization (bridge authorize)")
+	}
+	var err error
+	if a.tokens, err = newTokens(a.instance, params.Credentials, a.http); err != nil {
+		return nil, err
 	}
 	if seconds, err := strconv.Atoi(params.Settings["poll"]); err == nil && seconds > 0 {
 		a.poll = time.Duration(seconds) * time.Second
@@ -64,9 +70,10 @@ func open(_ context.Context, params bridgeapi.Open) (bridgeapi.Account, error) {
 
 // account is one Mastodon account.
 type account struct {
-	instance, token string
-	poll            time.Duration
-	http            *http.Client
+	instance string
+	tokens   tokens
+	poll     time.Duration
+	http     *http.Client
 
 	lock     sync.Mutex
 	me       *person
@@ -124,7 +131,11 @@ func (thisRef *account) call(ctx context.Context, path string, query url.Values,
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+thisRef.token)
+	token, err := thisRef.tokens.token(ctx)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Authorization", "Bearer "+token)
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -134,6 +145,9 @@ func (thisRef *account) call(ctx context.Context, path string, query url.Values,
 	data, _, err := httpclient.Do(thisRef.http, request, 8<<20)
 	var refused *httpclient.StatusError
 	if errors.As(err, &refused) {
+		if refused.Response.StatusCode == http.StatusUnauthorized {
+			thisRef.tokens.refused(token)
+		}
 		answer := &apiError{Status: refused.Response.StatusCode}
 		var document bytes.Buffer
 		document.ReadFrom(refused.Response.Body)

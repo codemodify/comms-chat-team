@@ -359,7 +359,9 @@ function drawSidebar(): void {
 	$("org").replaceChildren(state.known ? state.org.name : "comms-chat-team",
 		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state,
 			state.known ? h("button", { class: "receipts", title: "Read receipts: who saw what. Click to switch.", onclick: () => void toggleReceipts() },
-				state.me.noReceipts ? "receipts off" : "receipts on") : null));
+				state.me.noReceipts ? "receipts off" : "receipts on") : null,
+			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
+				"+ passkey") : null));
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
 	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -473,6 +475,25 @@ async function toggleReceipts(): Promise<void> {
 		await client.SendReceipts(send);
 		toast(send ? "Read receipts on: people see what you read, you see what they read." : "Read receipts off: you send none, and see none.");
 	} catch (error) { toast("Not switched: " + reason(error)); }
+}
+
+// addPasskey registers a passkey for the user (WebAuthn, in this browser):
+// the server's options, the browser's credential, back to the server. The
+// server checks the page's origin is one its settings name.
+async function addPasskey(): Promise<void> {
+	if (!window.PublicKeyCredential || !PublicKeyCredential.parseCreationOptionsFromJSON) {
+		toast("This browser has no passkeys (WebAuthn's JSON methods).");
+		return;
+	}
+	try {
+		const start = await client.BeginPasskey();
+		const options = PublicKeyCredential.parseCreationOptionsFromJSON(JSON.parse(start.options));
+		const credential = await navigator.credentials.create({ publicKey: options });
+		if (!(credential instanceof PublicKeyCredential)) throw new Error("no passkey made");
+		const name = prompt("A name for this passkey:", "passkey") ?? "passkey";
+		const added = await client.FinishPasskey({ ceremony: start.ceremony, response: JSON.stringify(credential.toJSON()), name });
+		toast(`Passkey "${added.name}" added.`);
+	} catch (error) { toast("No passkey added: " + reason(error)); }
 }
 
 // richText is a message's Markdown as the client daemon rendered it (safe:

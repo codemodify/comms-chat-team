@@ -58,7 +58,7 @@ func (thisRef *Wake) Follow(clients *clienthost.Clients) { thisRef.clients.Store
 func Identity(actor core.Actor) string { return actor.UserID + "/" + actor.DeviceID }
 
 // SigningIn is the identity of a client that came without a token: it may
-// only SignIn.
+// only SignIn (and begin a provider's or a passkey's sign-in for it).
 const SigningIn = "signing-in"
 
 // Admit returns clienthost's Admit for c: a client presenting a device's
@@ -122,6 +122,52 @@ func (thisRef *Server) ConfirmTwoStep(ctx context.Context, code string) ([]strin
 
 func (thisRef *Server) StopTwoStep(ctx context.Context, password string) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.StopTwoStep(ctx, a, password) })
+}
+
+func (thisRef *Server) SignInMethods(ctx context.Context) (chatapi.SignInMethods, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.SignInMethods, error) { return thisRef.core.SignInMethods(ctx, a) })
+}
+
+// signingIn says whether the calling client came without a token, to sign
+// in.
+func signingIn(ctx context.Context) bool {
+	client := clienthost.ClientOf(ctx)
+	return client != nil && client.Identity() == SigningIn
+}
+
+// beginning runs begin for a client signing in (no actor), else as the
+// calling client's actor.
+func beginning[T any](thisRef *Server, ctx context.Context, begin func(*core.Actor) (T, error)) (T, error) {
+	if signingIn(ctx) {
+		return begin(nil)
+	}
+	return as(thisRef, ctx, func(a core.Actor) (T, error) { return begin(&a) })
+}
+
+func (thisRef *Server) BeginSignInWith(ctx context.Context, begin chatapi.SignInWithBegin) (chatapi.SignInWithStart, error) {
+	return beginning(thisRef, ctx, func(a *core.Actor) (chatapi.SignInWithStart, error) {
+		return thisRef.core.BeginSignInWith(ctx, a, begin)
+	})
+}
+
+func (thisRef *Server) LinkSignInWith(ctx context.Context, answer chatapi.SignInWithAnswer) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.LinkSignInWith(ctx, a, answer) })
+}
+
+func (thisRef *Server) UnlinkSignInWith(ctx context.Context, provider string) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.UnlinkSignInWith(ctx, a, provider) })
+}
+
+func (thisRef *Server) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
+	return beginning(thisRef, ctx, func(a *core.Actor) (chatapi.PasskeyStart, error) { return thisRef.core.BeginPasskey(ctx, a) })
+}
+
+func (thisRef *Server) FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.Passkey, error) { return thisRef.core.FinishPasskey(ctx, a, answer) })
+}
+
+func (thisRef *Server) RemovePasskey(ctx context.Context, id string) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.RemovePasskey(ctx, a, id) })
 }
 
 func (thisRef *Server) Snapshot(ctx context.Context) (chatapi.Snapshot, error) {

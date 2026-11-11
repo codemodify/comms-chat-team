@@ -49,6 +49,14 @@ func (thisRef *tries) allow(name string) bool {
 	return thisRef.limiter(name).Tokens() >= 1 && thisRef.all.Allow()
 }
 
+// server says whether the server takes a try now, of a sign-in that names
+// no handle (a provider's, a passkey's).
+func (thisRef *tries) server() bool {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	return thisRef.all.Allow()
+}
+
 // failed counts a failed try of name's.
 func (thisRef *tries) failed(name string) {
 	thisRef.lock.Lock()
@@ -91,6 +99,14 @@ func secretsOf(ctx context.Context, q querier, userID string) (secrets, error) {
 // code (or a recovery code) when two-step sign-in is on, and adds a device
 // of theirs, returning its token.
 func (thisRef *Core) SignIn(ctx context.Context, in chatapi.SignIn) (chatapi.SignedIn, error) {
+	switch {
+	case in.With != nil && in.Passkey != nil:
+		return chatapi.SignedIn{}, invalid("a provider's sign-in or a passkey's, not both")
+	case in.With != nil:
+		return thisRef.signInWith(ctx, in)
+	case in.Passkey != nil:
+		return thisRef.signInWithPasskey(ctx, in)
+	}
 	handle := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(in.Handle), "@"))
 	if !thisRef.tries.allow(handle) {
 		return chatapi.SignedIn{}, chatapi.ErrTooManyTries
@@ -143,6 +159,50 @@ func (thisRef *Core) signIn(ctx context.Context, handle string, in chatapi.SignI
 				}
 			}
 		}
+		token, err = t.addDevice(ctx, user.ID, in.Device)
+		return err
+	})
+	if err != nil {
+		return chatapi.SignedIn{}, err
+	}
+	return chatapi.SignedIn{Token: token, User: user}, nil
+}
+
+// admit finishes the sign-in of the user a provider or a passkey proved:
+// refused when they are deactivated; then their two-step code, when it is
+// on (asked for with ErrCodeNeeded, once codeNeeded kept the proof for
+// the sign-in that brings it); then a device of theirs.
+func (thisRef *Core) admit(ctx context.Context, userID string, in chatapi.SignIn, codeNeeded func(chatapi.User) error) (chatapi.SignedIn, error) {
+	user, err := userByID(ctx, thisRef.db, userID)
+	if errors.Is(err, chatapi.ErrNotFound) || (err == nil && user.Deactivated) {
+		return chatapi.SignedIn{}, chatapi.ErrSignIn
+	}
+	if err != nil {
+		return chatapi.SignedIn{}, err
+	}
+	s, err := secretsOf(ctx, thisRef.db, user.ID)
+	if err != nil {
+		return chatapi.SignedIn{}, err
+	}
+	if s.key != "" {
+		if strings.TrimSpace(in.Code) == "" {
+			if err := codeNeeded(user); err != nil {
+				return chatapi.SignedIn{}, err
+			}
+			return chatapi.SignedIn{}, chatapi.ErrCodeNeeded
+		}
+		if !thisRef.tries.allow("user:" + user.ID) {
+			return chatapi.SignedIn{}, chatapi.ErrTooManyTries
+		}
+		if err := thisRef.useCode(ctx, user.ID, s, in.Code); err != nil {
+			if errors.Is(err, chatapi.ErrSignIn) {
+				thisRef.tries.failed("user:" + user.ID)
+			}
+			return chatapi.SignedIn{}, err
+		}
+	}
+	var token string
+	err = thisRef.update(ctx, func(t *tx) error {
 		token, err = t.addDevice(ctx, user.ID, in.Device)
 		return err
 	})

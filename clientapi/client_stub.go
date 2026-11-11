@@ -167,6 +167,42 @@ func (thisRef clientStub) StopTwoStep(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, clientAPI+".StopTwoStep", in, nil)
 }
 
+func (thisRef clientStub) SignInMethods(ctx context.Context) (chatapi.SignInMethods, error) {
+	var out chatapi.SignInMethods
+	err := thisRef.caller.Invoke(ctx, clientAPI+".SignInMethods", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) BeginSignInWith(ctx context.Context, in chatapi.SignInWithBegin) (chatapi.SignInWithStart, error) {
+	var out chatapi.SignInWithStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginSignInWith", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) LinkSignInWith(ctx context.Context, in chatapi.SignInWithAnswer) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".LinkSignInWith", in, nil)
+}
+
+func (thisRef clientStub) UnlinkSignInWith(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".UnlinkSignInWith", in, nil)
+}
+
+func (thisRef clientStub) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
+	var out chatapi.PasskeyStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginPasskey", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) FinishPasskey(ctx context.Context, in chatapi.PasskeyAnswer) (chatapi.Passkey, error) {
+	var out chatapi.Passkey
+	err := thisRef.caller.Invoke(ctx, clientAPI+".FinishPasskey", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RemovePasskey(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RemovePasskey", in, nil)
+}
+
 func (thisRef clientStub) Search(ctx context.Context, in chatapi.SearchQuery) (chatapi.SearchResults, error) {
 	var out chatapi.SearchResults
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Search", in, &out)

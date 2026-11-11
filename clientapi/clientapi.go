@@ -86,6 +86,18 @@ type Client interface {
 	StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error)
 	ConfirmTwoStep(ctx context.Context, code string) ([]string, error)
 	StopTwoStep(ctx context.Context, password string) error
+	// SignInMethods, BeginSignInWith, LinkSignInWith, UnlinkSignInWith,
+	// BeginPasskey, FinishPasskey and RemovePasskey are chatapi.Server's
+	// too. The daemon is signed in, so a provider's flow begun through it
+	// links the user's account there, and a passkey's ceremony registers
+	// a passkey (the web page runs it: a passkey needs a browser).
+	SignInMethods(ctx context.Context) (chatapi.SignInMethods, error)
+	BeginSignInWith(ctx context.Context, begin chatapi.SignInWithBegin) (chatapi.SignInWithStart, error)
+	LinkSignInWith(ctx context.Context, answer chatapi.SignInWithAnswer) error
+	UnlinkSignInWith(ctx context.Context, provider string) error
+	BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error)
+	FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error)
+	RemovePasskey(ctx context.Context, id string) error
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)
 	// Upload and Download go to the server; ErrOffline while it is away.
 	Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error)

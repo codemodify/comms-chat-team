@@ -79,6 +79,7 @@ type SetupFlags struct {
 	Handle string `flagName:"handle" flagDescription:"Sign in as this user, with their password, for this device's token"`
 	Device string `flagName:"device" flagDescription:"Names this device, signing in (the machine's name by default)"`
 	Token  string `flagName:"token" flagDescription:"This device's token, from the server's admin (instead of signing in)"`
+	With   string `flagName:"sign-in-with" flagDescription:"Sign in through this provider the server offers, in a browser on this machine (your account there linked first)"`
 }
 
 type SendFlags struct {
@@ -132,11 +133,27 @@ func commands() (*cliflags.Command, error) {
 	); err != nil {
 		return nil, err
 	}
+	signInWith := &cliflags.Command{Name: "sign-in-with", Description: "Sign in through a provider the server offers (OpenID Connect), once your account there is linked"}
+	if err := signInWith.AddCommand(
+		&cliflags.Command{Name: "link", Description: "Link your account at the provider: sign in there in a browser on this machine", Flags: &ProviderFlags{}, Handler: linkProvider},
+		&cliflags.Command{Name: "unlink", Description: "Unlink your account at the provider", Flags: &ProviderFlags{}, Handler: unlinkProvider},
+	); err != nil {
+		return nil, err
+	}
+	passkey := &cliflags.Command{Name: "passkey", Description: "Passkeys: added in the web UI (a passkey needs a browser), listed by sign-in-methods"}
+	if err := passkey.AddCommand(
+		&cliflags.Command{Name: "remove", Description: "Remove one of your passkeys", Flags: &PasskeyFlags{}, Handler: removePasskey},
+	); err != nil {
+		return nil, err
+	}
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Connect to the server and serve the UIs", Handler: serve},
 		&cliflags.Command{Name: "setup", Description: "Sign in (or take a token), and save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
 		&cliflags.Command{Name: "password", Description: "Set the user's password", Handler: changePassword},
 		twoStep,
+		signInWith,
+		passkey,
+		&cliflags.Command{Name: "sign-in-methods", Description: "List how you may sign in: password, two-step, providers, passkeys", Handler: signInMethods},
 		&cliflags.Command{Name: "web", Description: "Print the web UI's link, with this machine's web token", Handler: printWeb},
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
@@ -172,11 +189,21 @@ func setup(invocation *cliflags.Invocation) error {
 		return err
 	}
 	token := flags.Token
+	given := 0
+	for _, flag := range []string{flags.Token, flags.Handle, flags.With} {
+		if flag != "" {
+			given++
+		}
+	}
 	switch {
-	case (token == "") == (flags.Handle == ""):
-		return errors.New("give --handle, to sign in, or --token")
+	case given != 1:
+		return errors.New("give one of --handle, to sign in with a password, --sign-in-with, through a provider, or --token")
 	case flags.Handle != "":
 		if token, err = signIn(flags.Server, current.TLS, flags.Handle, flags.Device); err != nil {
+			return err
+		}
+	case flags.With != "":
+		if token, err = signInWith(flags.Server, current.TLS, flags.With, flags.Device); err != nil {
 			return err
 		}
 	}

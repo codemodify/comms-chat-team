@@ -34,6 +34,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/bridges"
+	"github.com/codemodify/comms-chat-team/internal/bridges/mastodon"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/mcp"
 	"github.com/codemodify/comms-chat-team/internal/prompt"
@@ -86,6 +87,42 @@ type Config struct {
 	// Protocol, http://ADDRESS/mcp, each with its bot's device token;
 	// 127.0.0.1:7483 by default, "off" for none.
 	MCP string `json:"mcp,omitempty"`
+	// SignInWith are the OpenID Connect providers users may sign in
+	// through, once each linked their account at one (comms-chat-teamd
+	// sign-in-with link); none by default. No account is matched by its
+	// email, and none is made at a first sign-in.
+	SignInWith []ProviderSettings `json:"signInWith,omitempty"`
+	// Passkeys set passkeys up (WebAuthn): the domain they are bound to,
+	// and the origins of the pages that add and use them; none by default.
+	Passkeys *core.PasskeySettings `json:"passkeys,omitempty"`
+}
+
+// ProviderSettings are a provider users sign in through: the name users
+// know it by, its issuer, and this server's client there (its secret in a
+// file of its own, not in the settings).
+type ProviderSettings struct {
+	Name             string   `json:"name"`
+	Issuer           string   `json:"issuer"`
+	ClientID         string   `json:"clientId"`
+	ClientSecretFile string   `json:"clientSecretFile,omitempty"`
+	Scopes           []string `json:"scopes,omitempty"`
+}
+
+// providers reads the providers' secrets.
+func providers(settings Config) ([]core.Provider, error) {
+	var list []core.Provider
+	for _, p := range settings.SignInWith {
+		provider := core.Provider{Name: p.Name, Issuer: p.Issuer, ClientID: p.ClientID, Scopes: p.Scopes}
+		if p.ClientSecretFile != "" {
+			secret, err := disk.ReadFile(p.ClientSecretFile)
+			if err != nil {
+				return nil, fmt.Errorf("the sign-in provider %q's secret: %w", p.Name, err)
+			}
+			provider.ClientSecret = strings.TrimSpace(string(secret))
+		}
+		list = append(list, provider)
+	}
+	return list, nil
 }
 
 type GlobalFlags struct {
@@ -114,6 +151,9 @@ type BridgeFlags struct {
 	// users see and shells keep.
 	Credentials string `flagName:"credentials-file" flagDescription:"A file of the account's credentials, a key=value a line (identifier=…, password=…)"`
 	Public      bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes (else internal unless sent as public)"`
+	// Authorize gets the credentials through the platform's OAuth, in a
+	// browser on this machine, instead of a file.
+	Authorize bool `flagName:"authorize" flagDescription:"Authorize the account in a browser on this machine (OAuth; bridge-mastodon), instead of a credentials file"`
 }
 
 type ImportFlags struct {
@@ -300,6 +340,22 @@ func addBridge(invocation *cliflags.Invocation) error {
 			if key, value, found := strings.Cut(line, "="); found && !strings.HasPrefix(line, "#") {
 				credentials[strings.TrimSpace(key)] = strings.TrimSpace(value)
 			}
+		}
+	}
+	if flags.Authorize {
+		if flags.Connector != mastodon.Name {
+			return fmt.Errorf("--authorize is for %s; give the others a credentials file", mastodon.Name)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		authorized, err := mastodon.Authorize(ctx, settings["instance"], func(address string) {
+			fmt.Printf("Open this address in a browser, on this machine, and allow the app there:\n  %s\n", address)
+		})
+		if err != nil {
+			return err
+		}
+		for key, value := range authorized {
+			credentials[key] = value
 		}
 	}
 	return withCore(invocation, func(ctx context.Context, c *core.Core) error {
@@ -552,11 +608,15 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	if thisRef.blobs, err = disk.Open(settings.Files); err != nil {
 		return err
 	}
+	signInWith, err := providers(settings)
+	if err != nil {
+		return err
+	}
 	if thisRef.core, err = open(settings, core.Options{Appended: thisRef.wake.Appended, Blobs: thisRef.blobs, MaxFile: settings.MaxFileMiB << 20, Outbound: func() {
 		if thisRef.bridges != nil {
 			thisRef.bridges.Wake()
 		}
-	}}); err != nil {
+	}, SignInWith: signInWith, Passkeys: settings.Passkeys}); err != nil {
 		return err
 	}
 	thisRef.bridges = bridges.New(thisRef.core, bridges.PluginOpener{Named: func(name string) protocol.Opener { return thisRef.plugins.Named(name) }}, a.Log.Warningf)

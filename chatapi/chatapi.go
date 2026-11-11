@@ -6,7 +6,8 @@
 //	go generate ./chatapi
 //
 // A client is admitted by its device token, which names the user and the
-// device. A client without one may only SignIn, for a token of its own. The server keeps its events (goframework.io's kept events: the
+// device. A client without one may only SignIn, for a token of its own
+// (and begin a provider's or a passkey's sign-in for it). The server keeps its events (goframework.io's kept events: the
 // server's log is its database), each an Event named by its Kind: a client
 // taking them (OnEvent, for EventKinds) reads the org with Snapshot, follows
 // on from the snapshot's LastEventID, and after a disconnect gets every
@@ -51,6 +52,36 @@ type Server interface {
 	ConfirmTwoStep(ctx context.Context, code string) ([]string, error)
 	// StopTwoStep turns two-step sign-in off, given the user's password.
 	StopTwoStep(ctx context.Context, password string) error
+	// SignInMethods tells how the user may sign in: password, two-step,
+	// the providers the server offers and those linked, passkeys.
+	SignInMethods(ctx context.Context) (SignInMethods, error)
+
+	// BeginSignInWith begins signing in through one of the server's OpenID
+	// Connect providers (its settings name them): the address the browser
+	// opens, which comes back to the redirect, a loopback address of the
+	// client's machine (RFC 8252). A client without a token may call it,
+	// to sign in (SignIn's With, then); a signed-in one links the
+	// provider's account to the user (LinkSignInWith). Only an account
+	// linked so signs in: none is matched by its email.
+	BeginSignInWith(ctx context.Context, begin SignInWithBegin) (SignInWithStart, error)
+	// LinkSignInWith links the account the provider's answer names to the
+	// user, for later sign-ins; ErrForbidden when it is another user's.
+	LinkSignInWith(ctx context.Context, answer SignInWithAnswer) error
+	// UnlinkSignInWith forgets the user's account at a provider, by the
+	// provider's name.
+	UnlinkSignInWith(ctx context.Context, provider string) error
+
+	// BeginPasskey begins a passkey's ceremony (WebAuthn), its options
+	// for the browser: a client without a token signs in with one (SignIn's
+	// Passkey, then); a signed-in one registers a new one
+	// (FinishPasskey). ErrInvalid when the server's settings set up no
+	// passkeys.
+	BeginPasskey(ctx context.Context) (PasskeyStart, error)
+	// FinishPasskey registers the passkey the browser made for the
+	// ceremony BeginPasskey began.
+	FinishPasskey(ctx context.Context, answer PasskeyAnswer) (Passkey, error)
+	// RemovePasskey removes one of the user's passkeys, by its ID.
+	RemovePasskey(ctx context.Context, id string) error
 
 	// Snapshot returns what the user sees of the org now, and the event the
 	// snapshot is current at.
@@ -181,11 +212,86 @@ type User struct {
 // SignIn is a sign-in: a user's handle and password, the code their
 // authenticator app shows (or a recovery code) when they turned two-step
 // sign-in on, and the name of the device the token is for.
+//
+// With a provider's answer (With) or a passkey's (Passkey), the handle and
+// password are not used: the provider's account, or the passkey, names
+// the user. The code is still wanted when two-step sign-in is on; after
+// ErrCodeNeeded, the same sign-in again with With's State alone (the
+// provider's answer is good once) and the code finishes it, within five
+// minutes.
 type SignIn struct {
-	Handle   string `json:"handle"`
-	Password string `json:"password"`
-	Code     string `json:"code,omitempty"`
-	Device   string `json:"device"`
+	Handle   string            `json:"handle,omitempty"`
+	Password string            `json:"password,omitempty"`
+	Code     string            `json:"code,omitempty"`
+	Device   string            `json:"device"`
+	With     *SignInWithAnswer `json:"with,omitempty"`
+	Passkey  *PasskeyAnswer    `json:"passkey,omitempty"`
+}
+
+// SignInWithBegin begins a sign-in through a provider: its name, as the
+// server's settings call it, and the redirect the browser comes back to,
+// http://127.0.0.1:PORT/PATH.
+type SignInWithBegin struct {
+	Provider    string `json:"provider"`
+	RedirectURL string `json:"redirectUrl"`
+}
+
+// SignInWithStart is where the browser goes (URL), and the state its
+// return carries, which the redirect's listener waits for.
+type SignInWithStart struct {
+	URL   string `json:"url"`
+	State string `json:"state"`
+}
+
+// SignInWithAnswer is the browser's return to the redirect: the flow's
+// state and the query the provider sent.
+type SignInWithAnswer struct {
+	State string              `json:"state"`
+	Query map[string][]string `json:"query,omitempty"`
+}
+
+// PasskeyStart is a passkey ceremony begun: its ID, and its options as
+// WebAuthn's JSON, for the browser's
+// PublicKeyCredential.parseCreationOptionsFromJSON (a registration) or
+// parseRequestOptionsFromJSON (a sign-in).
+type PasskeyStart struct {
+	Ceremony string `json:"ceremony"`
+	Options  string `json:"options"`
+}
+
+// PasskeyAnswer is the browser's answer to a ceremony: the credential's
+// toJSON(), as text; Name names a new passkey for the user's list.
+type PasskeyAnswer struct {
+	Ceremony string `json:"ceremony"`
+	Response string `json:"response"`
+	Name     string `json:"name,omitempty"`
+}
+
+// Passkey is one of the user's passkeys.
+type Passkey struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Added    time.Time `json:"added"`
+	LastUsed time.Time `json:"lastUsed,omitzero"`
+}
+
+// LinkedAccount is the user's account at a provider, which signs them in.
+type LinkedAccount struct {
+	Provider string    `json:"provider"`
+	Added    time.Time `json:"added"`
+}
+
+// SignInMethods are how a user may sign in.
+type SignInMethods struct {
+	Password bool `json:"password,omitempty"`
+	TwoStep  bool `json:"twoStep,omitempty"`
+	// Providers are those the server offers; Linked the user's accounts
+	// at them.
+	Providers []string        `json:"providers,omitempty"`
+	Linked    []LinkedAccount `json:"linked,omitempty"`
+	// PasskeysOn: the server's settings set passkeys up.
+	PasskeysOn bool      `json:"passkeysOn,omitempty"`
+	Passkeys   []Passkey `json:"passkeys,omitempty"`
 }
 
 // SignedIn is a sign-in's answer: the new device's token, and the user.

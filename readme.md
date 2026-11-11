@@ -131,6 +131,41 @@ slows a handle down after five wrong tries.
 bin/comms-chat-teamd password       # the current one (if any), then the new one twice
 bin/comms-chat-teamd two-step on
 bin/comms-chat-teamd two-step off   # with the password
+bin/comms-chat-teamd sign-in-methods
+```
+
+**Sign in with a provider** (OpenID Connect: a company's Keycloak,
+Google, Microsoft and so on; goframework.io's auth-oidc). The server's
+settings name the providers; a user links their account at one while
+signed in, then signs in through it. Only a linked account signs in: none
+is matched by its email, and none is made at a first sign-in. The
+browser comes back to a port of the user's machine (RFC 8252), so the
+provider's client takes `http://127.0.0.1` redirects on any port. With
+two-step sign-in on, the authenticator app's code is still asked.
+
+```json
+"signInWith": [{"name": "Acme SSO", "issuer": "https://sso.example.com/realms/acme",
+                "clientId": "chat", "clientSecretFile": "/etc/comms-chat-team/sso-secret"}]
+```
+```sh
+bin/comms-chat-teamd sign-in-with link --provider "Acme SSO"     # prints the address to open in a browser here
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --sign-in-with "Acme SSO"
+bin/comms-chat-teamd sign-in-with unlink --provider "Acme SSO"
+```
+
+**Passkeys** (WebAuthn; auth-webauthn), when the server's settings set
+them up. A passkey is bound to a domain, and its ceremonies run in a
+browser: the web UI's "+ passkey" adds one, at an origin the settings
+name. For the web UI of the user's own machine that is
+`http://localhost:PORT` (a passkey takes no IP address: open the web UI
+by `localhost`, not `127.0.0.1`). User verification is required (a PIN or
+a fingerprint), and with two-step sign-in on the code is still asked.
+`passkey remove --id ID` removes one. Signing in with a passkey needs a
+sign-in page, which the UIs do not have yet: the server takes it
+(`SignIn` with a passkey's answer).
+
+```json
+"passkeys": {"id": "localhost", "name": "Acme chat", "origins": ["http://localhost:7482"]}
 ```
 
 # search
@@ -220,7 +255,14 @@ name (`connectors`). The real platforms come one at a time
   mentions who it answers, as Mastodon's apps do, and a send is made once
   however often it is retried (Idempotency-Key). Settings `instance`
   (https://mastodon.social) and `poll`; credentials `token=`, an access
-  token with the read and write scopes (Preferences › Development).
+  token with the read and write scopes (Preferences › Development), or
+  `--authorize`: an app registered on the instance and the account
+  authorized in a browser on the machine the command runs on (OAuth with
+  PKCE, goframework.io's auth-oauth2):
+
+  ```sh
+  bin/comms-chat-team-server bridge add --channel social --connector bridge-mastodon --settings instance=https://mastodon.social --authorize
+  ```
 - `bridge-feed`: a web feed (RSS 2.0, RSS 1.0, Atom), read-only: each
   entry a topic, its summary and link the first message. It asks every
   15 minutes (`poll`, in seconds) with the validators it was last given,

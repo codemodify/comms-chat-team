@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	password "goframework.io/auth-password"
+	webauthn "goframework.io/auth-webauthn"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -38,6 +39,13 @@ type Core struct {
 
 	passwords *password.Hasher
 	tries     *tries
+	// providers are the OpenID Connect providers users sign in through,
+	// flows the sign-ins begun at them; party is passkeys' relying party
+	// (nil: none), ceremonies their ceremonies begun.
+	providers  *providers
+	flows      pending[withFlow]
+	party      *webauthn.Party
+	ceremonies pending[passkeyCeremony]
 
 	now func() time.Time
 }
@@ -59,6 +67,11 @@ type Options struct {
 	// Passwords is how passwords are hashed: auth-password's policy, its
 	// defaults when zero (Argon2id, 64 MiB, 3 passes); tests make it cheap.
 	Passwords password.Policy
+	// SignInWith are the OpenID Connect providers users may sign in
+	// through, once each linked their account at one; none by default.
+	SignInWith []Provider
+	// Passkeys set passkeys up; nil: none.
+	Passkeys *PasskeySettings
 }
 
 // Open opens the database at path, creating it, and brings its schema up
@@ -77,8 +90,18 @@ func Open(path string, options Options) (*Core, error) {
 		db.Close()
 		return nil, fmt.Errorf("core: %w", err)
 	}
+	providers, err := newProviders(options.SignInWith)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	party, err := newParty(options.Passkeys)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
-		passwords: passwords, tries: newTries()}
+		passwords: passwords, tries: newTries(), providers: providers, party: party}
 	if core.maxFile <= 0 {
 		core.maxFile = DefaultMaxFile
 	}

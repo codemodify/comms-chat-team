@@ -163,6 +163,25 @@ func TestSignInOverTheProtocol(t *testing.T) {
 	if err := connection.Invoke(ctx, protocol.KeptAPI+".Follow", protocol.Cursor{}, &items); err == nil {
 		t.Fatalf("events followed without a token: %d", len(items))
 	}
+	// It may begin a passkey's or a provider's sign-in (here none is set
+	// up), and nothing else of theirs.
+	if _, err := signingIn.BeginPasskey(ctx); !errors.Is(err, chatapi.ErrInvalid) {
+		t.Fatalf("a passkey's sign-in begun without a token: %v", err)
+	}
+	if _, err := signingIn.BeginSignInWith(ctx, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: "http://127.0.0.1:4000/cb"}); !errors.Is(err, chatapi.ErrNotFound) {
+		t.Fatalf("a provider's sign-in begun without a token: %v", err)
+	}
+	for name, call := range map[string]func() error{
+		"LinkSignInWith":   func() error { return signingIn.LinkSignInWith(ctx, chatapi.SignInWithAnswer{State: "x"}) },
+		"UnlinkSignInWith": func() error { return signingIn.UnlinkSignInWith(ctx, "Example") },
+		"FinishPasskey":    func() error { _, err := signingIn.FinishPasskey(ctx, chatapi.PasskeyAnswer{Ceremony: "x"}); return err },
+		"RemovePasskey":    func() error { return signingIn.RemovePasskey(ctx, "x") },
+		"SignInMethods":    func() error { _, err := signingIn.SignInMethods(ctx); return err },
+	} {
+		if err := call(); !errors.Is(err, chatapi.ErrForbidden) {
+			t.Errorf("%s without a token: %v", name, err)
+		}
+	}
 	if _, err := signingIn.SignIn(ctx, chatapi.SignIn{Handle: "bob", Password: "wrong horse"}); !errors.Is(err, chatapi.ErrSignIn) {
 		t.Fatalf("a wrong password: %v", err)
 	}
@@ -177,5 +196,8 @@ func TestSignInOverTheProtocol(t *testing.T) {
 	snapshot, err := bob.Snapshot(ctx)
 	if err != nil || snapshot.Me.Handle != "bob" {
 		t.Fatalf("signed in: %+v, %v", snapshot.Me, err)
+	}
+	if methods, err := bob.SignInMethods(ctx); err != nil || !methods.Password || methods.PasskeysOn {
+		t.Fatalf("bob's sign-in methods: %+v, %v", methods, err)
 	}
 }

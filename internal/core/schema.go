@@ -304,6 +304,37 @@ ALTER TABLE users ADD COLUMN totp_step INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN recovery TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN totp_pending TEXT NOT NULL DEFAULT '';
 `,
+
+	// 12: signing in through a provider (OpenID Connect) and with
+	// passkeys. A linked account is its issuer and subject (never its
+	// email), the provider's name as the settings said it when linked. A
+	// user's passkey handle is random (WebAuthn's user.id, nothing
+	// personal), made at their first passkey; each passkey is
+	// auth-webauthn's Credential as JSON, by its credential ID.
+	`
+CREATE TABLE linked_accounts (
+	issuer    TEXT NOT NULL,
+	subject   TEXT NOT NULL,
+	user_id   TEXT NOT NULL REFERENCES users(id),
+	provider  TEXT NOT NULL,
+	added     INTEGER NOT NULL,
+	PRIMARY KEY (issuer, subject)
+);
+CREATE INDEX linked_accounts_user ON linked_accounts(user_id);
+
+ALTER TABLE users ADD COLUMN passkey_handle BLOB;
+CREATE UNIQUE INDEX users_passkey_handle ON users(passkey_handle) WHERE passkey_handle IS NOT NULL;
+
+CREATE TABLE passkeys (
+	id          BLOB PRIMARY KEY,
+	user_id     TEXT NOT NULL REFERENCES users(id),
+	name        TEXT NOT NULL,
+	credential  TEXT NOT NULL,
+	added       INTEGER NOT NULL,
+	last_used   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX passkeys_user ON passkeys(user_id);
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

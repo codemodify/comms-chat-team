@@ -530,6 +530,37 @@ func (thisRef *Daemon) StopTwoStep(ctx context.Context, password string) error {
 	return err
 }
 
+func (thisRef *Daemon) SignInMethods(ctx context.Context) (chatapi.SignInMethods, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.SignInMethods, error) { return s.SignInMethods(ctx) })
+}
+
+func (thisRef *Daemon) BeginSignInWith(ctx context.Context, begin chatapi.SignInWithBegin) (chatapi.SignInWithStart, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.SignInWithStart, error) { return s.BeginSignInWith(ctx, begin) })
+}
+
+func (thisRef *Daemon) LinkSignInWith(ctx context.Context, answer chatapi.SignInWithAnswer) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.LinkSignInWith(ctx, answer) })
+	return err
+}
+
+func (thisRef *Daemon) UnlinkSignInWith(ctx context.Context, provider string) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.UnlinkSignInWith(ctx, provider) })
+	return err
+}
+
+func (thisRef *Daemon) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.PasskeyStart, error) { return s.BeginPasskey(ctx) })
+}
+
+func (thisRef *Daemon) FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.Passkey, error) { return s.FinishPasskey(ctx, answer) })
+}
+
+func (thisRef *Daemon) RemovePasskey(ctx context.Context, id string) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.RemovePasskey(ctx, id) })
+	return err
+}
+
 func (thisRef *Daemon) OpenDirect(ctx context.Context, userIDs []string) (chatapi.Channel, error) {
 	return call(thisRef, func(s chatapi.Server) (chatapi.Channel, error) { return s.OpenDirect(ctx, userIDs) })
 }

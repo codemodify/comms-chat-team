@@ -46,6 +46,42 @@ func (thisRef serverStub) StopTwoStep(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".StopTwoStep", in, nil)
 }
 
+func (thisRef serverStub) SignInMethods(ctx context.Context) (SignInMethods, error) {
+	var out SignInMethods
+	err := thisRef.caller.Invoke(ctx, serverAPI+".SignInMethods", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) BeginSignInWith(ctx context.Context, in SignInWithBegin) (SignInWithStart, error) {
+	var out SignInWithStart
+	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginSignInWith", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) LinkSignInWith(ctx context.Context, in SignInWithAnswer) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".LinkSignInWith", in, nil)
+}
+
+func (thisRef serverStub) UnlinkSignInWith(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".UnlinkSignInWith", in, nil)
+}
+
+func (thisRef serverStub) BeginPasskey(ctx context.Context) (PasskeyStart, error) {
+	var out PasskeyStart
+	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginPasskey", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) FinishPasskey(ctx context.Context, in PasskeyAnswer) (Passkey, error) {
+	var out Passkey
+	err := thisRef.caller.Invoke(ctx, serverAPI+".FinishPasskey", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RemovePasskey(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RemovePasskey", in, nil)
+}
+
 func (thisRef serverStub) Snapshot(ctx context.Context) (Snapshot, error) {
 	var out Snapshot
 	err := thisRef.caller.Invoke(ctx, serverAPI+".Snapshot", nil, &out)

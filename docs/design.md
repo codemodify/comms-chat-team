@@ -228,7 +228,7 @@ last resort and is named here.
 | Human-readable sizes and times | `xtend-fmt` | |
 | Database | none: gap #2 | `modernc.org/sqlite` (third-party) until then |
 | Full-text search | none: gap #3 | SQLite FTS5 through the database |
-| Passwords, TOTP, WebAuthn, OAuth 2.0 / OIDC | none: gap #4 | needed for sign-in and for every bridge |
+| Passwords, TOTP, WebAuthn, OAuth 2.0 / OIDC | `auth-password`, `auth-totp`, `auth-webauthn`, `auth-oidc`, `auth-oauth2` (gap #4, ledger R18) | sign-in (password, two-step, passkeys, "Sign in with"); the Mastodon bridge's OAuth |
 | Platform SDKs (Telegram, Discord, Bluesky, ...) | none, and not framework material | per bridge plugin; third-party or written in the plugin |
 
 ### Settled by goframework.io and the sibling projects

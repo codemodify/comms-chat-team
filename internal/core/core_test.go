@@ -22,10 +22,17 @@ type org struct {
 
 func newOrg(t *testing.T) org {
 	t.Helper()
+	return newOrgWith(t, Options{})
+}
+
+// newOrgWith is newOrg with options (the clock, events and passwords
+// being the test's).
+func newOrgWith(t *testing.T, options Options) org {
+	t.Helper()
 	clock := time.Date(2026, 11, 3, 9, 0, 0, 0, time.UTC)
 	appended := &atomic.Int64{}
-	core, err := Open(":memory:", Options{Now: func() time.Time { return clock }, Appended: func(id int64) { appended.Store(id) },
-		Passwords: cheapPasswords})
+	options.Now, options.Appended, options.Passwords = func() time.Time { return clock }, func(id int64) { appended.Store(id) }, cheapPasswords
+	core, err := Open(":memory:", options)
 	if err != nil {
 		t.Fatal(err)
 	}
