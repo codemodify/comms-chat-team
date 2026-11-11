@@ -44,7 +44,7 @@ type messagePane struct {
 }
 
 func newMessagePane() *messagePane {
-	pane := &messagePane{Transcript: transcript.NewTranscript()}
+	pane := &messagePane{Transcript: transcript.New()}
 	pane.SetMarkdownBreaks(true) // a message's lines as they were typed
 	for _, action := range []struct{ name, title, key string }{
 		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"}, {"save", "Save files", "s"},
@@ -64,7 +64,7 @@ func newMessagePane() *messagePane {
 // setItems replaces what the pane shows; it stays where it was scrolled,
 // on the message it was.
 func (thisRef *messagePane) setItems(items []item) {
-	entries := make([]transcript.TranscriptEntry, len(items))
+	entries := make([]transcript.Entry, len(items))
 	for i, it := range items {
 		entries[i] = entryOf(it)
 	}
@@ -73,24 +73,24 @@ func (thisRef *messagePane) setItems(items []item) {
 
 // entryOf is an item as the transcript's entry: "15:04 @handle ‹tag›" its
 // header, the text beside it and under it, IRC-like, its note under that.
-func entryOf(it item) transcript.TranscriptEntry {
-	entry := transcript.TranscriptEntry{Key: it.id}
+func entryOf(it item) transcript.Entry {
+	entry := transcript.Entry{Key: it.id}
 	if it.time != "" || it.author != "" {
-		entry.Header = append(entry.Header, transcript.TranscriptSpan{Text: it.time + " ", Tone: widgets.ToneMuted},
-			transcript.TranscriptSpan{Text: it.author + " ", Tone: widgets.ToneAccent, Bold: true})
+		entry.Header = append(entry.Header, transcript.Span{Text: it.time + " ", Tone: widgets.ToneMuted},
+			transcript.Span{Text: it.author + " ", Tone: widgets.ToneAccent, Bold: true})
 		entry.Indent = cells.Width(it.time+" ") + cells.Width(it.author+" ")
 	}
 	if it.tag != "" {
-		entry.Header = append(entry.Header, transcript.TranscriptSpan{Text: "‹" + it.tag + "› ", Tone: widgets.ToneMuted})
+		entry.Header = append(entry.Header, transcript.Span{Text: "‹" + it.tag + "› ", Tone: widgets.ToneMuted})
 	}
 	if it.suffix != "" {
-		entry.Header = append(entry.Header, transcript.TranscriptSpan{Text: it.suffix + " ", Tone: widgets.ToneMuted})
+		entry.Header = append(entry.Header, transcript.Span{Text: it.suffix + " ", Tone: widgets.ToneMuted})
 	}
 	if it.markdown {
 		entry.Markdown = it.text
-		entry.MarkdownStyle = transcript.TranscriptSpan{Tone: it.tone, Bold: it.bold}
+		entry.MarkdownStyle = transcript.Span{Tone: it.tone, Bold: it.bold}
 	} else {
-		entry.Body = transcript.TranscriptText(it.text, it.tone)
+		entry.Body = transcript.Text(it.text, it.tone)
 		for i := range entry.Body {
 			for j := range entry.Body[i].Spans {
 				entry.Body[i].Spans[j].Bold = it.bold
@@ -102,7 +102,7 @@ func entryOf(it item) transcript.TranscriptEntry {
 		if it.noteBad {
 			tone = widgets.ToneDanger
 		}
-		entry.Notes = transcript.TranscriptText(it.note, tone)
+		entry.Notes = transcript.Text(it.note, tone)
 	}
 	return entry
 }

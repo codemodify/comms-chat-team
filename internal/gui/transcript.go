@@ -53,7 +53,7 @@ const (
 )
 
 func newTranscript() *transcript {
-	t := &transcript{Transcript: wtranscript.NewTranscript(), byKey: map[string]entry{}}
+	t := &transcript{Transcript: wtranscript.New(), byKey: map[string]entry{}}
 	t.HeaderAbove = true
 	t.MarkdownBreaks = true // a message's lines as they were typed
 	t.Gutter = markWidth + markGap + avatarSize + avatarGap
@@ -64,7 +64,7 @@ func newTranscript() *transcript {
 func (thisRef *transcript) setEntries(entries []entry, empty string) {
 	thisRef.entries, thisRef.Empty = entries, empty
 	clear(thisRef.byKey)
-	shown := make([]wtranscript.TranscriptEntry, 0, len(entries))
+	shown := make([]wtranscript.Entry, 0, len(entries))
 	for i, e := range entries {
 		shown = append(shown, thisRef.entryOf(e, i == 0))
 		if key := keyOf(e); key != "" {
@@ -83,8 +83,8 @@ func keyOf(e entry) string {
 
 // entryOf is an entry as the Transcript shows it: its header (name, meta,
 // tag, "(edited)") above its text, its notes under it.
-func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.TranscriptEntry {
-	shown := wtranscript.TranscriptEntry{Key: keyOf(e), Space: rowGap}
+func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.Entry {
+	shown := wtranscript.Entry{Key: keyOf(e), Space: rowGap}
 	if first {
 		shown.Space = 0
 	}
@@ -95,12 +95,12 @@ func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.TranscriptEn
 			notes = append(notes, strings.TrimSpace(e.suffix))
 		}
 	} else if e.author != "" {
-		shown.Header = []wtranscript.TranscriptSpan{{Text: e.author, Bold: true}, {Text: "  " + e.meta, Tone: widgets.ToneMuted}}
+		shown.Header = []wtranscript.Span{{Text: e.author, Bold: true}, {Text: "  " + e.meta, Tone: widgets.ToneMuted}}
 		if e.tag != "" {
-			shown.Header = append(shown.Header, wtranscript.TranscriptSpan{Text: "  ‹" + e.tag + "›", Tone: widgets.ToneMuted})
+			shown.Header = append(shown.Header, wtranscript.Span{Text: "  ‹" + e.tag + "›", Tone: widgets.ToneMuted})
 		}
 		if e.suffix != "" {
-			shown.Header = append(shown.Header, wtranscript.TranscriptSpan{Text: e.suffix, Tone: widgets.ToneMuted})
+			shown.Header = append(shown.Header, wtranscript.Span{Text: e.suffix, Tone: widgets.ToneMuted})
 		}
 	}
 	tone := widgets.ToneNormal
@@ -108,9 +108,9 @@ func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.TranscriptEn
 		tone = widgets.ToneMuted
 	}
 	if e.markdown {
-		shown.Markdown, shown.MarkdownStyle = e.text, wtranscript.TranscriptSpan{Tone: tone}
+		shown.Markdown, shown.MarkdownStyle = e.text, wtranscript.Span{Tone: tone}
 	} else if e.text != "" {
-		shown.Body = wtranscript.TranscriptText(e.text, tone)
+		shown.Body = wtranscript.Text(e.text, tone)
 	}
 	if e.note != "" {
 		notes = append(notes, e.note)
@@ -120,10 +120,10 @@ func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.TranscriptEn
 		noteTone = widgets.ToneDanger
 	}
 	for _, note := range notes {
-		shown.Notes = append(shown.Notes, wtranscript.TranscriptText(note, noteTone)...)
+		shown.Notes = append(shown.Notes, wtranscript.Text(note, noteTone)...)
 	}
 	if e.root {
-		shown.Notes = append(shown.Notes, wtranscript.TranscriptLine{}) // room for the rule under it
+		shown.Notes = append(shown.Notes, wtranscript.Line{}) // room for the rule under it
 	}
 	return shown
 }
@@ -131,7 +131,7 @@ func (thisRef *transcript) entryOf(e entry, first bool) wtranscript.TranscriptEn
 // paintEntry draws beside an entry's text: a mention's mark down its
 // side, the author's avatar by the header, a rule under a thread's first
 // message.
-func (thisRef *transcript) paintEntry(ctx *paint2d.Context, shown wtranscript.TranscriptEntry, box paint2d.Rect, _ bool) {
+func (thisRef *transcript) paintEntry(ctx *paint2d.Context, shown wtranscript.Entry, box paint2d.Rect, _ bool) {
 	e, ok := thisRef.byKey[shown.Key]
 	if !ok {
 		return
