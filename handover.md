@@ -157,6 +157,11 @@ Done and committed (see `git log`):
 - `web` is now only `"off"` (no web UI: the daemon takes no pages, the
   web UI does not start); an address in it, from older settings, is read
   as `wui.listen`. `comms-chat-teamd web` prints the web UI's link.
+- R47: comms-chat-team-wui's proxy sets the Forwarded header for each
+  browser (networking-http-server's `Forward`), and the daemon's
+  `webClients` take it from the loopback interface (clienthost's
+  `Proxies`), so `Client.Address` is the browser's, comms-chat-team-wui's
+  in `Via`. Nothing reads it yet; it is there for logs and limits.
 - Tests: internal/webui's TestOnlyItsOwnPage, TestThePage,
   TestThePageHasNoInlineScript, TestNamesThatAreNot,
   TestOnlyThePagesOriginReachesTheDaemon (a wrong token refused by the

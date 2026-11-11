@@ -380,13 +380,14 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		// The web UI's pages, which comms-chat-team-wui passes on: a
 		// WebSocket on the loopback interface, which every program on the
 		// machine reaches, so it admits the web token only, from the pages'
-		// origins.
+		// origins; comms-chat-team-wui says where each browser is (R47).
 		token, err := webToken(thisRef.loaded)
 		if err != nil {
 			return err
 		}
 		thisRef.web = thisRef.client.Clients(clienthost.ClientsConfig{
 			Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
+			Proxies: clienthost.Proxies{Trusted: []string{clienthost.Loopback}},
 		})
 		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
 			return fmt.Errorf("serving the web UI's pages at %s: %w", settings.WebClients, err)

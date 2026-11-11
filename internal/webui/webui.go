@@ -15,7 +15,10 @@
 // refused, 403 (httpserver.Origins, given httpserver.OriginsOf of the same
 // names). The page's Origin goes on to the daemon, which checks it again
 // against the origins it lists (clientconf's Origins, made by OriginsOf
-// from the same address and names). Ledger R30, R38.
+// from the same address and names). The daemon is told each browser's
+// address (httpserver.Forward: the Forwarded header, whatever the browser
+// sent replaced), which it takes from this machine alone. Ledger R30,
+// R38, R47.
 package webui
 
 import (
@@ -92,15 +95,18 @@ func New(config Config) (handler http.Handler, err error) {
 // and its token (in Sec-WebSocket-Protocol) as the browser sent them, so
 // that the daemon's own checks (its Origins: the same origins by default;
 // the web token) refuse what Origins let through by mistake, 403 or 401,
-// which comes back to the browser as it is.
+// which comes back to the browser as it is; and with the browser's address
+// in Forwarded, browsers coming to this server directly.
 func proxy(target *url.URL, log func(string, ...any)) http.Handler {
 	upstream := *target
 	upstream.Scheme = map[string]string{"ws": "http", "wss": "https"}[target.Scheme]
+	forward := httpserver.Forward(httpserver.Proxies{})
 	return &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			request.Out.URL.Scheme, request.Out.URL.Host, request.Out.URL.Path = upstream.Scheme, upstream.Host, upstream.Path
 			request.Out.URL.RawPath = ""
 			request.Out.Host = upstream.Host
+			forward(request.Out, request.In)
 		},
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
