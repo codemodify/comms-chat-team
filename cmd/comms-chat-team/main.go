@@ -22,9 +22,9 @@ import (
 	client "goframework.io/app-plugin/client"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
 	ui "goframework.io/desktop-ui"
-	_ "goframework.io/desktop-ui-platform-all" // Wayland and X11, Win32 or AppKit
-	_ "goframework.io/desktop-ui-text-complex" // shaping, right-to-left text, colour emoji, font fallback
-	_ "goframework.io/desktop-ui-themes-all"   // every look the person may have chosen; R28: themes on demand would drop the engines not used
+	_ "goframework.io/desktop-ui-platform-all"   // Wayland and X11, Win32 or AppKit
+	_ "goframework.io/desktop-ui-text-complex"   // shaping, right-to-left text, colour emoji, font fallback
+	_ "goframework.io/desktop-ui-themes-desktop" // the looks of the desktop it runs on; any other pack look.json names shows as the nearest of them
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )

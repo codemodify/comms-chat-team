@@ -268,7 +268,14 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
   provider's own pages, a real Mastodon instance.
 - R33: nothing in comms-chat-team spells a `GOFRAMEWORK_DESKTOP_UI_*`
   name. R34: the one workaround with an open row, the every-theme import
-  in `cmd/comms-chat-team/main.go`, carries `R28`.
+  in `cmd/comms-chat-team/main.go`, carried `R28`.
+- R28 (2026-11-11, closed): the GUI imports `desktop-ui-themes-desktop`
+  (Adwaita and Breeze on Linux and the BSDs, Fluent on Windows, macos on
+  macOS) in place of `desktop-ui-themes-all`. A look.json naming any
+  other pack shows the nearest pack the build has
+  (`style.NearestThemePack`), and desktop-ui logs that once (diag, area
+  `theme`). The GUI went from 26.08 to 19.42 MB, stripped, linux/amd64,
+  CGO_ENABLED=0. Checked: vet on 4 systems, `go test -race ./...`.
 - Framework gap filed: **R77**, a test OpenID provider and a test passkey
   authenticator an application can import (both auth modules keep
   theirs in _test files). Adopted 2026-11-11: `internal/core`'s

@@ -204,7 +204,7 @@ last resort and is named here.
 | TUI | `terminal-ui`, `-widgets`, `-text` | |
 | TUI over SSH or in a browser from the client daemon | `terminal-ui-serve-ssh`, `terminal-ui-serve-web`, `networking-ssh-server` | a client daemon on a server box serves its TUI to `ssh` |
 | Inline images in the TUI | `terminal` (graphics) | |
-| Desktop GUI | `desktop-ui`, `-widgets`, `-platform-all`, `-themes-all`, `-text-complex` | as comms-mail |
+| Desktop GUI | `desktop-ui`, `-widgets`, `-platform-all`, `-themes-desktop`, `-text-complex` | the desktop's looks; any other pack look.json names shows as the nearest of them |
 | Composer with formatting | `desktop-ui-richtext` | |
 | Thread/members panels | `desktop-ui-dock` | |
 | Tray, desktop notifications | `desktop-ui-platform-freedesktop` (and per OS) | |
