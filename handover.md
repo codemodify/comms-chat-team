@@ -356,3 +356,6 @@ readme's "signing in"):
   (`-a file`, `file:`, `mailto:`) are checked through system-open with
   `GOFRAMEWORK_SYSTEM_OPEN=off`, so nothing opens. TestThroughBrowser
   unchanged (its stub browses).
+
+## R93 adopted, 2026-11-12 (goframework app-spec fcff154, app-plugin 0d0a3ed)
+- chatapi's, clientapi's and bridgeapi's stubs regenerated with their method tables (protocol.RegisterMethods) and drift tests; stripped linux/amd64: comms-chat-teamd 16.00 -> 14.59 MB, comms-chat-team-server 18.58 -> 16.92, bridge-feed 8.81 -> 7.68; no <ReflectMethod> in -dumpdep. TestBluesky (internal/bridges/bluesky:237, "read live: dm:dm:m2") fails with and without this change: left for the app.

@@ -20,6 +20,51 @@ func NewServer(caller protocol.Caller) Server {
 
 type serverStub struct{ caller protocol.Caller }
 
+// Server's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Server](
+		protocol.Method{Name: "AddMembers", Func: Server.AddMembers},
+		protocol.Method{Name: "Approve", Func: Server.Approve},
+		protocol.Method{Name: "BeginPasskey", Func: Server.BeginPasskey},
+		protocol.Method{Name: "BeginPasskeyCheck", Func: Server.BeginPasskeyCheck},
+		protocol.Method{Name: "BeginSignInWith", Func: Server.BeginSignInWith},
+		protocol.Method{Name: "ConfirmTwoStep", Func: Server.ConfirmTwoStep},
+		protocol.Method{Name: "CreateChannel", Func: Server.CreateChannel},
+		protocol.Method{Name: "CreateGroup", Func: Server.CreateGroup},
+		protocol.Method{Name: "Delete", Func: Server.Delete},
+		protocol.Method{Name: "Download", Func: Server.Download},
+		protocol.Method{Name: "Edit", Func: Server.Edit},
+		protocol.Method{Name: "EditHistory", Func: Server.EditHistory},
+		protocol.Method{Name: "FinishPasskey", Func: Server.FinishPasskey},
+		protocol.Method{Name: "History", Func: Server.History},
+		protocol.Method{Name: "JoinChannel", Func: Server.JoinChannel},
+		protocol.Method{Name: "LeaveChannel", Func: Server.LeaveChannel},
+		protocol.Method{Name: "LinkSignInWith", Func: Server.LinkSignInWith},
+		protocol.Method{Name: "MarkRead", Func: Server.MarkRead},
+		protocol.Method{Name: "OpenDirect", Func: Server.OpenDirect},
+		protocol.Method{Name: "React", Func: Server.React},
+		protocol.Method{Name: "Receipts", Func: Server.Receipts},
+		protocol.Method{Name: "RemovePasskey", Func: Server.RemovePasskey},
+		protocol.Method{Name: "RemovePassword", Func: Server.RemovePassword},
+		protocol.Method{Name: "Search", Func: Server.Search},
+		protocol.Method{Name: "Send", Func: Server.Send},
+		protocol.Method{Name: "SendReceipts", Func: Server.SendReceipts},
+		protocol.Method{Name: "SetPassword", Func: Server.SetPassword},
+		protocol.Method{Name: "SignIn", Func: Server.SignIn},
+		protocol.Method{Name: "SignInMethods", Func: Server.SignInMethods},
+		protocol.Method{Name: "Snapshot", Func: Server.Snapshot},
+		protocol.Method{Name: "StartTwoStep", Func: Server.StartTwoStep},
+		protocol.Method{Name: "StopTwoStep", Func: Server.StopTwoStep},
+		protocol.Method{Name: "Topics", Func: Server.Topics},
+		protocol.Method{Name: "UnlinkSignInWith", Func: Server.UnlinkSignInWith},
+		protocol.Method{Name: "UpdateChannel", Func: Server.UpdateChannel},
+		protocol.Method{Name: "UpdateGroup", Func: Server.UpdateGroup},
+		protocol.Method{Name: "UpdateTopic", Func: Server.UpdateTopic},
+		protocol.Method{Name: "Upload", Func: Server.Upload},
+	)
+}
+
 func (thisRef serverStub) SignIn(ctx context.Context, in SignIn) (SignedIn, error) {
 	var out SignedIn
 	err := thisRef.caller.Invoke(ctx, serverAPI+".SignIn", in, &out)

@@ -19,6 +19,17 @@ func NewAccount(caller protocol.Caller) Account {
 
 type accountStub struct{ caller protocol.Caller }
 
+// Account's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Account](
+		protocol.Method{Name: "Describe", Func: Account.Describe},
+		protocol.Method{Name: "Next", Func: Account.Next},
+		protocol.Method{Name: "Publish", Func: Account.Publish},
+		protocol.Method{Name: "Reply", Func: Account.Reply},
+	)
+}
+
 func (thisRef accountStub) Describe(ctx context.Context) (Capabilities, error) {
 	var out Capabilities
 	err := thisRef.caller.Invoke(ctx, accountAPI+".Describe", nil, &out)

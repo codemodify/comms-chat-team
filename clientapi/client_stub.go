@@ -21,6 +21,53 @@ func NewClient(caller protocol.Caller) Client {
 
 type clientStub struct{ caller protocol.Caller }
 
+// Client's method table, from which protocol's Implement, Sessions and
+// Describe take its methods.
+func init() {
+	protocol.RegisterMethods[Client](
+		protocol.Method{Name: "AddMembers", Func: Client.AddMembers},
+		protocol.Method{Name: "Approve", Func: Client.Approve},
+		protocol.Method{Name: "BeginPasskey", Func: Client.BeginPasskey},
+		protocol.Method{Name: "BeginPasskeyCheck", Func: Client.BeginPasskeyCheck},
+		protocol.Method{Name: "BeginSignInWith", Func: Client.BeginSignInWith},
+		protocol.Method{Name: "ConfirmTwoStep", Func: Client.ConfirmTwoStep},
+		protocol.Method{Name: "CreateChannel", Func: Client.CreateChannel},
+		protocol.Method{Name: "CreateGroup", Func: Client.CreateGroup},
+		protocol.Method{Name: "Delete", Func: Client.Delete},
+		protocol.Method{Name: "Discard", Func: Client.Discard},
+		protocol.Method{Name: "Download", Func: Client.Download},
+		protocol.Method{Name: "Edit", Func: Client.Edit},
+		protocol.Method{Name: "EditHistory", Func: Client.EditHistory},
+		protocol.Method{Name: "FinishPasskey", Func: Client.FinishPasskey},
+		protocol.Method{Name: "History", Func: Client.History},
+		protocol.Method{Name: "JoinChannel", Func: Client.JoinChannel},
+		protocol.Method{Name: "LeaveChannel", Func: Client.LeaveChannel},
+		protocol.Method{Name: "LinkSignInWith", Func: Client.LinkSignInWith},
+		protocol.Method{Name: "MarkRead", Func: Client.MarkRead},
+		protocol.Method{Name: "OpenDirect", Func: Client.OpenDirect},
+		protocol.Method{Name: "React", Func: Client.React},
+		protocol.Method{Name: "Receipts", Func: Client.Receipts},
+		protocol.Method{Name: "RemovePasskey", Func: Client.RemovePasskey},
+		protocol.Method{Name: "RemovePassword", Func: Client.RemovePassword},
+		protocol.Method{Name: "Retry", Func: Client.Retry},
+		protocol.Method{Name: "Search", Func: Client.Search},
+		protocol.Method{Name: "Send", Func: Client.Send},
+		protocol.Method{Name: "SendReceipts", Func: Client.SendReceipts},
+		protocol.Method{Name: "SetDraft", Func: Client.SetDraft},
+		protocol.Method{Name: "SetPassword", Func: Client.SetPassword},
+		protocol.Method{Name: "SignInMethods", Func: Client.SignInMethods},
+		protocol.Method{Name: "StartTwoStep", Func: Client.StartTwoStep},
+		protocol.Method{Name: "State", Func: Client.State},
+		protocol.Method{Name: "StopTwoStep", Func: Client.StopTwoStep},
+		protocol.Method{Name: "Topics", Func: Client.Topics},
+		protocol.Method{Name: "UnlinkSignInWith", Func: Client.UnlinkSignInWith},
+		protocol.Method{Name: "UpdateChannel", Func: Client.UpdateChannel},
+		protocol.Method{Name: "UpdateGroup", Func: Client.UpdateGroup},
+		protocol.Method{Name: "UpdateTopic", Func: Client.UpdateTopic},
+		protocol.Method{Name: "Upload", Func: Client.Upload},
+	)
+}
+
 func (thisRef clientStub) State(ctx context.Context) (State, error) {
 	var out State
 	err := thisRef.caller.Invoke(ctx, clientAPI+".State", nil, &out)
