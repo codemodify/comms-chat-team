@@ -231,6 +231,32 @@ last resort and is named here.
 | Passwords, TOTP, WebAuthn, OAuth 2.0 / OIDC | `auth-password`, `auth-totp`, `auth-webauthn`, `auth-oidc`, `auth-oauth2` (gap #4, ledger R18) | sign-in (password, two-step, passkeys, "Sign in with"); the Mastodon bridge's OAuth |
 | Platform SDKs (Telegram, Discord, Bluesky, ...) | none, and not framework material | per bridge plugin; third-party or written in the plugin |
 
+### D15. Sign-in (the owner, 2026-11-12)
+- "Sign in with" a provider matches only an account the user linked
+  while signed in, by issuer and subject: no match by email, no account
+  made at a first sign-in.
+- The providers shown in the readme: Google and a self-hosted Keycloak
+  (OpenID Connect), and GitHub, which is OAuth 2.0 only and so comes in
+  through a broker (Keycloak's or Dex's GitHub identity provider).
+- A passkey (user verification required) is two steps on its own: no
+  two-step code after it. A provider's sign-in still asks the code.
+- A user may remove their password once they hold two passkeys; an
+  account never ends with no password and fewer than two passkeys (the
+  server refuses the removal of the password or of a passkey that would
+  leave it so).
+- Adding a passkey, linking a provider, and setting a password on an
+  account without one ask the user to prove it is them again
+  (`chatapi.Reauth`): the password, or, with none, one of their passkeys
+  (`BeginPasskeyCheck`).
+- The passkeys' domain (RP ID) comes from the settings; changing it
+  invalidates every passkey.
+- A passkey whose counter goes back is refused.
+- Bluesky: both its OAuth (only for a server with a public https
+  address, for the client's metadata; not built yet) and app passwords.
+- The command line opens the default browser for a provider's sign-in
+  and prints the address too; `--no-browser`,
+  `COMMS_CHAT_TEAM_NO_BROWSER`, SSH or no display open none.
+
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.

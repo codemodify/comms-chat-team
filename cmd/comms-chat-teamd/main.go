@@ -17,7 +17,7 @@
 //	comms-chat-teamd history --channel general [--read]
 //	comms-chat-teamd receipts [--off] [--channel general]
 //	comms-chat-teamd watch
-//	comms-chat-teamd password
+//	comms-chat-teamd password [remove]
 //	comms-chat-teamd two-step on|off
 //
 // setup --handle signs in with the user's password (and their authenticator
@@ -75,11 +75,12 @@ type GlobalFlags struct {
 }
 
 type SetupFlags struct {
-	Server string `flagName:"server" flagRequired:"true" flagDescription:"The server daemon's address: wss://host/clients, ws://127.0.0.1:7480/clients, unix:///path"`
-	Handle string `flagName:"handle" flagDescription:"Sign in as this user, with their password, for this device's token"`
-	Device string `flagName:"device" flagDescription:"Names this device, signing in (the machine's name by default)"`
-	Token  string `flagName:"token" flagDescription:"This device's token, from the server's admin (instead of signing in)"`
-	With   string `flagName:"sign-in-with" flagDescription:"Sign in through this provider the server offers, in a browser on this machine (your account there linked first)"`
+	Server    string `flagName:"server" flagRequired:"true" flagDescription:"The server daemon's address: wss://host/clients, ws://127.0.0.1:7480/clients, unix:///path"`
+	Handle    string `flagName:"handle" flagDescription:"Sign in as this user, with their password, for this device's token"`
+	Device    string `flagName:"device" flagDescription:"Names this device, signing in (the machine's name by default)"`
+	Token     string `flagName:"token" flagDescription:"This device's token, from the server's admin (instead of signing in)"`
+	With      string `flagName:"sign-in-with" flagDescription:"Sign in through this provider the server offers, in a browser on this machine (your account there linked first)"`
+	NoBrowser bool   `flagName:"no-browser" flagDescription:"With --sign-in-with: print the address to open, and open no browser (as over SSH)"`
 }
 
 type SendFlags struct {
@@ -135,7 +136,7 @@ func commands() (*cliflags.Command, error) {
 	}
 	signInWith := &cliflags.Command{Name: "sign-in-with", Description: "Sign in through a provider the server offers (OpenID Connect), once your account there is linked"}
 	if err := signInWith.AddCommand(
-		&cliflags.Command{Name: "link", Description: "Link your account at the provider: sign in there in a browser on this machine", Flags: &ProviderFlags{}, Handler: linkProvider},
+		&cliflags.Command{Name: "link", Description: "Link your account at the provider (your password asked first): sign in there in a browser on this machine", Flags: &LinkFlags{}, Handler: linkProvider},
 		&cliflags.Command{Name: "unlink", Description: "Unlink your account at the provider", Flags: &ProviderFlags{}, Handler: unlinkProvider},
 	); err != nil {
 		return nil, err
@@ -146,10 +147,16 @@ func commands() (*cliflags.Command, error) {
 	); err != nil {
 		return nil, err
 	}
+	password := &cliflags.Command{Name: "password", Description: "Set the user's password", Handler: changePassword}
+	if err := password.AddCommand(
+		&cliflags.Command{Name: "remove", Description: "Remove your password, given it: sign in with your passkeys (two at least) from then on", Handler: removePassword},
+	); err != nil {
+		return nil, err
+	}
 	err := root.AddCommand(
 		&cliflags.Command{Name: "serve", Description: "Connect to the server and serve the UIs", Handler: serve},
 		&cliflags.Command{Name: "setup", Description: "Sign in (or take a token), and save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
-		&cliflags.Command{Name: "password", Description: "Set the user's password", Handler: changePassword},
+		password,
 		twoStep,
 		signInWith,
 		passkey,
@@ -203,7 +210,7 @@ func setup(invocation *cliflags.Invocation) error {
 			return err
 		}
 	case flags.With != "":
-		if token, err = signInWith(flags.Server, current.TLS, flags.With, flags.Device); err != nil {
+		if token, err = signInWith(flags.Server, current.TLS, flags.With, flags.Device, wantBrowser(flags.NoBrowser)); err != nil {
 			return err
 		}
 	}
@@ -285,6 +292,23 @@ func changePassword(invocation *cliflags.Invocation) error {
 		return brief(err)
 	}
 	fmt.Println("password set")
+	return nil
+}
+
+func removePassword(invocation *cliflags.Invocation) error {
+	c, done, err := connect(invocation)
+	if err != nil {
+		return err
+	}
+	defer done()
+	secret, err := prompt.Secret("Your password: ")
+	if err != nil {
+		return err
+	}
+	if err := c.RemovePassword(context.Background(), secret); err != nil {
+		return brief(err)
+	}
+	fmt.Println("password removed: sign in with a passkey from now on")
 	return nil
 }
 

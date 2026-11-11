@@ -80,22 +80,25 @@ type Client interface {
 	React(ctx context.Context, reaction chatapi.Reaction) (chatapi.Message, error)
 	// Approve sends an agent's message awaiting approval to the platform.
 	Approve(ctx context.Context, messageID string) (chatapi.Message, error)
-	// SetPassword, StartTwoStep, ConfirmTwoStep and StopTwoStep change how
-	// the user signs in (chatapi.Server's).
+	// SetPassword, RemovePassword, StartTwoStep, ConfirmTwoStep and
+	// StopTwoStep change how the user signs in (chatapi.Server's).
 	SetPassword(ctx context.Context, change chatapi.PasswordChange) error
+	RemovePassword(ctx context.Context, password string) error
 	StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error)
 	ConfirmTwoStep(ctx context.Context, code string) ([]string, error)
 	StopTwoStep(ctx context.Context, password string) error
 	// SignInMethods, BeginSignInWith, LinkSignInWith, UnlinkSignInWith,
-	// BeginPasskey, FinishPasskey and RemovePasskey are chatapi.Server's
-	// too. The daemon is signed in, so a provider's flow begun through it
-	// links the user's account there, and a passkey's ceremony registers
-	// a passkey (the web page runs it: a passkey needs a browser).
+	// BeginPasskey, BeginPasskeyCheck, FinishPasskey and RemovePasskey are
+	// chatapi.Server's too. The daemon is signed in, so a provider's flow
+	// begun through it links the user's account there, and a passkey's
+	// ceremony registers a passkey (the web page runs it: a passkey needs
+	// a browser), each once the user proved it is them (chatapi.Reauth).
 	SignInMethods(ctx context.Context) (chatapi.SignInMethods, error)
 	BeginSignInWith(ctx context.Context, begin chatapi.SignInWithBegin) (chatapi.SignInWithStart, error)
 	LinkSignInWith(ctx context.Context, answer chatapi.SignInWithAnswer) error
 	UnlinkSignInWith(ctx context.Context, provider string) error
-	BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error)
+	BeginPasskey(ctx context.Context, reauth chatapi.Reauth) (chatapi.PasskeyStart, error)
+	BeginPasskeyCheck(ctx context.Context) (chatapi.PasskeyStart, error)
 	FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error)
 	RemovePasskey(ctx context.Context, id string) error
 	Search(ctx context.Context, query chatapi.SearchQuery) (chatapi.SearchResults, error)

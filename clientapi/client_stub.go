@@ -151,6 +151,10 @@ func (thisRef clientStub) SetPassword(ctx context.Context, in chatapi.PasswordCh
 	return thisRef.caller.Invoke(ctx, clientAPI+".SetPassword", in, nil)
 }
 
+func (thisRef clientStub) RemovePassword(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RemovePassword", in, nil)
+}
+
 func (thisRef clientStub) StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error) {
 	var out chatapi.TwoStepKey
 	err := thisRef.caller.Invoke(ctx, clientAPI+".StartTwoStep", nil, &out)
@@ -187,9 +191,15 @@ func (thisRef clientStub) UnlinkSignInWith(ctx context.Context, in string) error
 	return thisRef.caller.Invoke(ctx, clientAPI+".UnlinkSignInWith", in, nil)
 }
 
-func (thisRef clientStub) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
+func (thisRef clientStub) BeginPasskey(ctx context.Context, in chatapi.Reauth) (chatapi.PasskeyStart, error) {
 	var out chatapi.PasskeyStart
-	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginPasskey", nil, &out)
+	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginPasskey", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) BeginPasskeyCheck(ctx context.Context) (chatapi.PasskeyStart, error) {
+	var out chatapi.PasskeyStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginPasskeyCheck", nil, &out)
 	return out, err
 }
 

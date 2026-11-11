@@ -165,18 +165,20 @@ func TestSignInOverTheProtocol(t *testing.T) {
 	}
 	// It may begin a passkey's or a provider's sign-in (here none is set
 	// up), and nothing else of theirs.
-	if _, err := signingIn.BeginPasskey(ctx); !errors.Is(err, chatapi.ErrInvalid) {
+	if _, err := signingIn.BeginPasskey(ctx, chatapi.Reauth{}); !errors.Is(err, chatapi.ErrInvalid) {
 		t.Fatalf("a passkey's sign-in begun without a token: %v", err)
 	}
 	if _, err := signingIn.BeginSignInWith(ctx, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: "http://127.0.0.1:4000/cb"}); !errors.Is(err, chatapi.ErrNotFound) {
 		t.Fatalf("a provider's sign-in begun without a token: %v", err)
 	}
 	for name, call := range map[string]func() error{
-		"LinkSignInWith":   func() error { return signingIn.LinkSignInWith(ctx, chatapi.SignInWithAnswer{State: "x"}) },
-		"UnlinkSignInWith": func() error { return signingIn.UnlinkSignInWith(ctx, "Example") },
-		"FinishPasskey":    func() error { _, err := signingIn.FinishPasskey(ctx, chatapi.PasskeyAnswer{Ceremony: "x"}); return err },
-		"RemovePasskey":    func() error { return signingIn.RemovePasskey(ctx, "x") },
-		"SignInMethods":    func() error { _, err := signingIn.SignInMethods(ctx); return err },
+		"LinkSignInWith":    func() error { return signingIn.LinkSignInWith(ctx, chatapi.SignInWithAnswer{State: "x"}) },
+		"UnlinkSignInWith":  func() error { return signingIn.UnlinkSignInWith(ctx, "Example") },
+		"FinishPasskey":     func() error { _, err := signingIn.FinishPasskey(ctx, chatapi.PasskeyAnswer{Ceremony: "x"}); return err },
+		"RemovePasskey":     func() error { return signingIn.RemovePasskey(ctx, "x") },
+		"RemovePassword":    func() error { return signingIn.RemovePassword(ctx, "x") },
+		"BeginPasskeyCheck": func() error { _, err := signingIn.BeginPasskeyCheck(ctx); return err },
+		"SignInMethods":     func() error { _, err := signingIn.SignInMethods(ctx); return err },
 	} {
 		if err := call(); !errors.Is(err, chatapi.ErrForbidden) {
 			t.Errorf("%s without a token: %v", name, err)

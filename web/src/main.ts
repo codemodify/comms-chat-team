@@ -4,7 +4,7 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	clientEvents, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Receipt, type State, type Topic, type Update,
+	clientEvents, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Reauth, type Receipt, type State, type Topic, type Update,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
@@ -477,16 +477,36 @@ async function toggleReceipts(): Promise<void> {
 	} catch (error) { toast("Not switched: " + reason(error)); }
 }
 
-// addPasskey registers a passkey for the user (WebAuthn, in this browser):
-// the server's options, the browser's credential, back to the server. The
-// server checks the page's origin is one its settings name.
+// proveItIsYou is what the server wants before a change to how the user
+// signs in: their password, or, when they have none, one of their passkeys
+// (a check over their own); undefined when they cancelled.
+async function proveItIsYou(why: string): Promise<Reauth | undefined> {
+	const methods = await client.SignInMethods();
+	if (methods.password) {
+		const password = await askSecret(why, "Your password");
+		return password === "" ? undefined : { password };
+	}
+	if ((methods.passkeys ?? []).length === 0) return {};
+	const check = await client.BeginPasskeyCheck();
+	const options = PublicKeyCredential.parseRequestOptionsFromJSON(JSON.parse(check.options));
+	const credential = await navigator.credentials.get({ publicKey: options });
+	if (!(credential instanceof PublicKeyCredential)) throw new Error("no passkey answered");
+	return { passkey: { ceremony: check.ceremony, response: JSON.stringify(credential.toJSON()) } };
+}
+
+// addPasskey registers a passkey for the user (WebAuthn, in this browser),
+// once they proved it is them: the server's options, the browser's
+// credential, back to the server. The server checks the page's origin is
+// one its settings name.
 async function addPasskey(): Promise<void> {
 	if (!window.PublicKeyCredential || !PublicKeyCredential.parseCreationOptionsFromJSON) {
 		toast("This browser has no passkeys (WebAuthn's JSON methods).");
 		return;
 	}
 	try {
-		const start = await client.BeginPasskey();
+		const reauth = await proveItIsYou("Add a passkey");
+		if (!reauth) return;
+		const start = await client.BeginPasskey(reauth);
 		const options = PublicKeyCredential.parseCreationOptionsFromJSON(JSON.parse(start.options));
 		const credential = await navigator.credentials.create({ publicKey: options });
 		if (!(credential instanceof PublicKeyCredential)) throw new Error("no passkey made");
@@ -752,6 +772,19 @@ function ask(title: string, placeholder: string, value = ""): Promise<string> {
 		const done = (value: string) => { if (!answered) { answered = true; resolve(value.trim()); } box.close(); };
 		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
 		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Start", primary: true, run: () => done(input.value) }]);
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
+		input.focus();
+	});
+}
+
+// askSecret asks for a password, as typed (not trimmed); "" when cancelled.
+function askSecret(title: string, placeholder: string): Promise<string> {
+	return new Promise((resolve) => {
+		const input = h("input", { type: "password", placeholder, autocomplete: "current-password" });
+		let answered = false;
+		const done = (value: string) => { if (!answered) { answered = true; resolve(value); } box.close(); };
+		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
+		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Continue", primary: true, run: () => done(input.value) }]);
 		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
 		input.focus();
 	});

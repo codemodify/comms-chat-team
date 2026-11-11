@@ -106,7 +106,8 @@ func loopbackRedirect(address string) error {
 }
 
 // BeginSignInWith begins a sign-in through a provider: for a client
-// signing in (actor nil), or for actor to link their account at it.
+// signing in (actor nil), or for actor to link their account at it, once
+// begin's Reauth proved it is them.
 func (thisRef *Core) BeginSignInWith(ctx context.Context, actor *Actor, begin chatapi.SignInWithBegin) (chatapi.SignInWithStart, error) {
 	if actor == nil && !thisRef.tries.server() {
 		return chatapi.SignInWithStart{}, chatapi.ErrTooManyTries
@@ -117,6 +118,15 @@ func (thisRef *Core) BeginSignInWith(ctx context.Context, actor *Actor, begin ch
 	settings, provider, err := thisRef.providers.get(ctx, strings.TrimSpace(begin.Provider))
 	if err != nil {
 		return chatapi.SignInWithStart{}, err
+	}
+	if actor != nil {
+		reauth := chatapi.Reauth{}
+		if begin.Reauth != nil {
+			reauth = *begin.Reauth
+		}
+		if err := thisRef.reauthenticate(ctx, *actor, reauth); err != nil {
+			return chatapi.SignInWithStart{}, err
+		}
 	}
 	login := provider.Login(oidc.Client{ID: settings.ClientID, Secret: settings.ClientSecret, RedirectURL: begin.RedirectURL, Scopes: settings.Scopes})
 	flow, err := login.Begin(ctx)

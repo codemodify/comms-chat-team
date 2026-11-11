@@ -512,6 +512,11 @@ func (thisRef *Daemon) Search(ctx context.Context, query chatapi.SearchQuery) (c
 	return results, err
 }
 
+func (thisRef *Daemon) RemovePassword(ctx context.Context, password string) error {
+	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.RemovePassword(ctx, password) })
+	return err
+}
+
 func (thisRef *Daemon) SetPassword(ctx context.Context, change chatapi.PasswordChange) error {
 	_, err := call(thisRef, func(s chatapi.Server) (struct{}, error) { return struct{}{}, s.SetPassword(ctx, change) })
 	return err
@@ -548,8 +553,12 @@ func (thisRef *Daemon) UnlinkSignInWith(ctx context.Context, provider string) er
 	return err
 }
 
-func (thisRef *Daemon) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
-	return call(thisRef, func(s chatapi.Server) (chatapi.PasskeyStart, error) { return s.BeginPasskey(ctx) })
+func (thisRef *Daemon) BeginPasskey(ctx context.Context, reauth chatapi.Reauth) (chatapi.PasskeyStart, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.PasskeyStart, error) { return s.BeginPasskey(ctx, reauth) })
+}
+
+func (thisRef *Daemon) BeginPasskeyCheck(ctx context.Context) (chatapi.PasskeyStart, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.PasskeyStart, error) { return s.BeginPasskeyCheck(ctx) })
 }
 
 func (thisRef *Daemon) FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error) {

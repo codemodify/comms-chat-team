@@ -40,8 +40,14 @@ type Server interface {
 	// ErrTooManyTries while they come too fast.
 	SignIn(ctx context.Context, signIn SignIn) (SignedIn, error)
 	// SetPassword sets the user's password, given the current one when
-	// they have one.
+	// they have one; a user who has none but has passkeys proves it is
+	// them with one of them (PasswordChange's Passkey).
 	SetPassword(ctx context.Context, change PasswordChange) error
+	// RemovePassword removes the user's password, given it: they then sign
+	// in with their passkeys (or a linked provider). Refused (ErrInvalid)
+	// unless they hold two passkeys at least, so that one lost still
+	// leaves a way in.
+	RemovePassword(ctx context.Context, password string) error
 	// StartTwoStep begins turning two-step sign-in on: the key for the
 	// user's authenticator app, which ConfirmTwoStep turns on with a code
 	// from it. The user needs a password.
@@ -61,8 +67,9 @@ type Server interface {
 	// opens, which comes back to the redirect, a loopback address of the
 	// client's machine (RFC 8252). A client without a token may call it,
 	// to sign in (SignIn's With, then); a signed-in one links the
-	// provider's account to the user (LinkSignInWith). Only an account
-	// linked so signs in: none is matched by its email.
+	// provider's account to the user (LinkSignInWith), and proves it is
+	// them first (SignInWithBegin's Reauth). Only an account linked so
+	// signs in: none is matched by its email.
 	BeginSignInWith(ctx context.Context, begin SignInWithBegin) (SignInWithStart, error)
 	// LinkSignInWith links the account the provider's answer names to the
 	// user, for later sign-ins; ErrForbidden when it is another user's.
@@ -73,14 +80,21 @@ type Server interface {
 
 	// BeginPasskey begins a passkey's ceremony (WebAuthn), its options
 	// for the browser: a client without a token signs in with one (SignIn's
-	// Passkey, then); a signed-in one registers a new one
-	// (FinishPasskey). ErrInvalid when the server's settings set up no
+	// Passkey, then; reauth is not used); a signed-in one registers a new
+	// one (FinishPasskey), once reauth proved it is the user (ErrForbidden
+	// otherwise). ErrInvalid when the server's settings set up no
 	// passkeys.
-	BeginPasskey(ctx context.Context) (PasskeyStart, error)
+	BeginPasskey(ctx context.Context, reauth Reauth) (PasskeyStart, error)
+	// BeginPasskeyCheck begins a ceremony over the signed-in user's own
+	// passkeys, whose answer proves it is them (Reauth's Passkey): for a
+	// user who has no password.
+	BeginPasskeyCheck(ctx context.Context) (PasskeyStart, error)
 	// FinishPasskey registers the passkey the browser made for the
 	// ceremony BeginPasskey began.
 	FinishPasskey(ctx context.Context, answer PasskeyAnswer) (Passkey, error)
-	// RemovePasskey removes one of the user's passkeys, by its ID.
+	// RemovePasskey removes one of the user's passkeys, by its ID. Refused
+	// (ErrInvalid) when the user has no password and fewer than two
+	// passkeys would be left.
 	RemovePasskey(ctx context.Context, id string) error
 
 	// Snapshot returns what the user sees of the org now, and the event the
@@ -215,7 +229,9 @@ type User struct {
 //
 // With a provider's answer (With) or a passkey's (Passkey), the handle and
 // password are not used: the provider's account, or the passkey, names
-// the user. The code is still wanted when two-step sign-in is on; after
+// the user. A passkey is two steps on its own (something the user has,
+// verified with a PIN or a fingerprint): no code is asked after it. After
+// a provider the code is still wanted when two-step sign-in is on; after
 // ErrCodeNeeded, the same sign-in again with With's State alone (the
 // provider's answer is good once) and the code finishes it, within five
 // minutes.
@@ -234,6 +250,18 @@ type SignIn struct {
 type SignInWithBegin struct {
 	Provider    string `json:"provider"`
 	RedirectURL string `json:"redirectUrl"`
+	// Reauth proves it is the user, linking an account while signed in.
+	Reauth *Reauth `json:"reauth,omitempty"`
+}
+
+// Reauth proves again that it is the signed-in user, before a change to
+// how they sign in: their password, or, for a user who has none, the
+// answer of one of their passkeys to a ceremony BeginPasskeyCheck began.
+// A user who has neither (made by an admin, signed in by the admin's
+// token) has nothing to prove it with, and needs none.
+type Reauth struct {
+	Password string         `json:"password,omitempty"`
+	Passkey  *PasskeyAnswer `json:"passkey,omitempty"`
 }
 
 // SignInWithStart is where the browser goes (URL), and the state its
@@ -300,10 +328,13 @@ type SignedIn struct {
 	User  User   `json:"user"`
 }
 
-// PasswordChange sets a password: Current is needed when there is one.
+// PasswordChange sets a password: Current is needed when there is one;
+// with none, Passkey, a passkey's answer to a ceremony BeginPasskeyCheck
+// began, is needed when the user has passkeys.
 type PasswordChange struct {
-	Current string `json:"current,omitempty"`
-	New     string `json:"new"`
+	Current string         `json:"current,omitempty"`
+	New     string         `json:"new"`
+	Passkey *PasskeyAnswer `json:"passkey,omitempty"`
 }
 
 // TwoStepKey is the key of an authenticator app: URI for its QR code

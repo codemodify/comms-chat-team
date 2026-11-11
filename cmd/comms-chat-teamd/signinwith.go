@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/prompt"
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/protocol"
@@ -20,6 +21,11 @@ type ProviderFlags struct {
 	Provider string `flagName:"provider" flagRequired:"true" flagDescription:"The provider, as the server's settings name it (sign-in-methods lists them)"`
 }
 
+type LinkFlags struct {
+	Provider  string `flagName:"provider" flagRequired:"true" flagDescription:"The provider, as the server's settings name it (sign-in-methods lists them)"`
+	NoBrowser bool   `flagName:"no-browser" flagDescription:"Print the address to open, and open no browser (as over SSH)"`
+}
+
 type PasskeyFlags struct {
 	ID string `flagName:"id" flagRequired:"true" flagDescription:"The passkey's ID, as sign-in-methods lists it"`
 }
@@ -29,8 +35,9 @@ const browserTime = 10 * time.Minute
 
 // throughBrowser runs a provider's flow in the person's browser: a redirect
 // to a port of this machine (RFC 8252, auth-oauth2's Loopback), the flow
-// begun with it, its address printed to open, and the browser's return.
-func throughBrowser(ctx context.Context, begin func(redirect string) (chatapi.SignInWithStart, error)) (chatapi.SignInWithAnswer, error) {
+// begun with it, its address printed, and opened in the default browser
+// when open says so, and the browser's return.
+func throughBrowser(ctx context.Context, open bool, begin func(redirect string) (chatapi.SignInWithStart, error)) (chatapi.SignInWithAnswer, error) {
 	loopback, err := oauth2.NewLoopback("/signed-in")
 	if err != nil {
 		return chatapi.SignInWithAnswer{}, err
@@ -40,7 +47,17 @@ func throughBrowser(ctx context.Context, begin func(redirect string) (chatapi.Si
 	if err != nil {
 		return chatapi.SignInWithAnswer{}, brief(err)
 	}
-	fmt.Printf("Open this address in a browser, on this machine, and sign in there:\n  %s\n", start.URL)
+	opened := false
+	if open {
+		if err := openBrowser(start.URL); err == nil {
+			opened = true
+		}
+	}
+	if opened {
+		fmt.Printf("Sign in in the browser just opened. If none opened, open this address in a browser on this machine:\n  %s\n", start.URL)
+	} else {
+		fmt.Printf("Open this address in a browser, on this machine, and sign in there:\n  %s\n", start.URL)
+	}
 	query, err := loopback.Wait(ctx, &oauth2.Flow{State: start.State})
 	if err != nil {
 		return chatapi.SignInWithAnswer{}, fmt.Errorf("waiting for the browser: %w", err)
@@ -54,7 +71,7 @@ func throughBrowser(ctx context.Context, begin func(redirect string) (chatapi.Si
 // signInWith signs in to the server through provider (and the
 // authenticator app's code when the server wants one), and returns the new
 // device's token.
-func signInWith(server string, tls protocol.TLSFiles, provider, device string) (string, error) {
+func signInWith(server string, tls protocol.TLSFiles, provider, device string, open bool) (string, error) {
 	if device == "" {
 		device, _ = os.Hostname()
 	}
@@ -67,7 +84,7 @@ func signInWith(server string, tls protocol.TLSFiles, provider, device string) (
 	}
 	defer connection.Close()
 	s := chatapi.NewServer(connection)
-	answer, err := throughBrowser(ctx, func(redirect string) (chatapi.SignInWithStart, error) {
+	answer, err := throughBrowser(ctx, open, func(redirect string) (chatapi.SignInWithStart, error) {
 		return s.BeginSignInWith(ctx, chatapi.SignInWithBegin{Provider: provider, RedirectURL: redirect})
 	})
 	if err != nil {
@@ -92,7 +109,8 @@ func signInWith(server string, tls protocol.TLSFiles, provider, device string) (
 }
 
 func linkProvider(invocation *cliflags.Invocation) error {
-	provider := invocation.Flags.(*ProviderFlags).Provider
+	flags := invocation.Flags.(*LinkFlags)
+	provider := flags.Provider
 	c, done, err := connect(invocation)
 	if err != nil {
 		return err
@@ -100,8 +118,13 @@ func linkProvider(invocation *cliflags.Invocation) error {
 	defer done()
 	ctx, cancel := context.WithTimeout(context.Background(), browserTime+time.Minute)
 	defer cancel()
-	answer, err := throughBrowser(ctx, func(redirect string) (chatapi.SignInWithStart, error) {
-		return c.BeginSignInWith(ctx, chatapi.SignInWithBegin{Provider: provider, RedirectURL: redirect})
+	// Linking is a new way in: the server wants proof it is the user.
+	reauth, err := reauthenticate(ctx, c)
+	if err != nil {
+		return err
+	}
+	answer, err := throughBrowser(ctx, wantBrowser(flags.NoBrowser), func(redirect string) (chatapi.SignInWithStart, error) {
+		return c.BeginSignInWith(ctx, chatapi.SignInWithBegin{Provider: provider, RedirectURL: redirect, Reauth: reauth})
 	})
 	if err != nil {
 		return err
@@ -111,6 +134,27 @@ func linkProvider(invocation *cliflags.Invocation) error {
 	}
 	fmt.Printf("linked: you may sign in through %s (setup --sign-in-with %q)\n", provider, provider)
 	return nil
+}
+
+// reauthenticate asks the user's password, which the server wants before a
+// change to how they sign in. A user who has none proves it with a
+// passkey, which only a browser can use: not from here.
+func reauthenticate(ctx context.Context, c clientapi.Client) (*chatapi.Reauth, error) {
+	methods, err := c.SignInMethods(ctx)
+	if err != nil {
+		return nil, brief(err)
+	}
+	switch {
+	case methods.Password:
+		secret, err := prompt.Secret("Your password: ")
+		if err != nil {
+			return nil, err
+		}
+		return &chatapi.Reauth{Password: secret}, nil
+	case len(methods.Passkeys) > 0:
+		return nil, errors.New("you have no password: the server wants one of your passkeys first, which only a browser can use (not this command)")
+	}
+	return &chatapi.Reauth{}, nil
 }
 
 func unlinkProvider(invocation *cliflags.Invocation) error {

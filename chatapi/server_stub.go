@@ -30,6 +30,10 @@ func (thisRef serverStub) SetPassword(ctx context.Context, in PasswordChange) er
 	return thisRef.caller.Invoke(ctx, serverAPI+".SetPassword", in, nil)
 }
 
+func (thisRef serverStub) RemovePassword(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RemovePassword", in, nil)
+}
+
 func (thisRef serverStub) StartTwoStep(ctx context.Context) (TwoStepKey, error) {
 	var out TwoStepKey
 	err := thisRef.caller.Invoke(ctx, serverAPI+".StartTwoStep", nil, &out)
@@ -66,9 +70,15 @@ func (thisRef serverStub) UnlinkSignInWith(ctx context.Context, in string) error
 	return thisRef.caller.Invoke(ctx, serverAPI+".UnlinkSignInWith", in, nil)
 }
 
-func (thisRef serverStub) BeginPasskey(ctx context.Context) (PasskeyStart, error) {
+func (thisRef serverStub) BeginPasskey(ctx context.Context, in Reauth) (PasskeyStart, error) {
 	var out PasskeyStart
-	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginPasskey", nil, &out)
+	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginPasskey", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) BeginPasskeyCheck(ctx context.Context) (PasskeyStart, error) {
+	var out PasskeyStart
+	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginPasskeyCheck", nil, &out)
 	return out, err
 }
 

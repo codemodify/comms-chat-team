@@ -120,6 +120,10 @@ func (thisRef *Server) ConfirmTwoStep(ctx context.Context, code string) ([]strin
 	return as(thisRef, ctx, func(a core.Actor) ([]string, error) { return thisRef.core.ConfirmTwoStep(ctx, a, code) })
 }
 
+func (thisRef *Server) RemovePassword(ctx context.Context, password string) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.RemovePassword(ctx, a, password) })
+}
+
 func (thisRef *Server) StopTwoStep(ctx context.Context, password string) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.StopTwoStep(ctx, a, password) })
 }
@@ -158,8 +162,12 @@ func (thisRef *Server) UnlinkSignInWith(ctx context.Context, provider string) er
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.UnlinkSignInWith(ctx, a, provider) })
 }
 
-func (thisRef *Server) BeginPasskey(ctx context.Context) (chatapi.PasskeyStart, error) {
-	return beginning(thisRef, ctx, func(a *core.Actor) (chatapi.PasskeyStart, error) { return thisRef.core.BeginPasskey(ctx, a) })
+func (thisRef *Server) BeginPasskey(ctx context.Context, reauth chatapi.Reauth) (chatapi.PasskeyStart, error) {
+	return beginning(thisRef, ctx, func(a *core.Actor) (chatapi.PasskeyStart, error) { return thisRef.core.BeginPasskey(ctx, a, reauth) })
+}
+
+func (thisRef *Server) BeginPasskeyCheck(ctx context.Context) (chatapi.PasskeyStart, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.PasskeyStart, error) { return thisRef.core.BeginPasskeyCheck(ctx, a) })
 }
 
 func (thisRef *Server) FinishPasskey(ctx context.Context, answer chatapi.PasskeyAnswer) (chatapi.Passkey, error) {

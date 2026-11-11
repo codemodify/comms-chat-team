@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-11**, branch
+or any other), and for the owner. State as of **2026-11-12**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and `goframework-gaps.md`.
 
@@ -173,9 +173,12 @@ Done and committed (see `git log`):
   open the link `comms-chat-teamd web` prints.
 
 ## Next, in order
-1. **The owner's answers** to the questions in "Sign-in round,
-   2026-11-11" below; each default taken is the conservative one and
-   easy to change.
+1. (Done 2026-11-12: the owner answered the nine sign-in questions; see
+   "Sign-in round" below.) Open from it: Bluesky's OAuth (a server with a
+   public https address only); a passkey check from the command line or
+   a sign-in page, for password-less accounts linking a provider or
+   setting a password (only the web UI's "+ passkey" runs one); adopt
+   R92 when the framework has its opener.
 2. **Encrypt the TOTP keys at rest.** `users.totp_key` and
    `totp_pending` hold otpauth:// URIs as they are. auth-totp leaves
    encryption to the application: AES-GCM under a key kept outside the
@@ -240,7 +243,7 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
   `core/pending.go`). Token-less: `SignIn{With}` finishes it. Signed in:
   `LinkSignInWith` links the account. The CLI's side is
   `cmd/comms-chat-teamd/signinwith.go` (auth-oauth2's Loopback; it
-  prints the address, opens no browser): `setup --sign-in-with NAME`,
+  prints the address and, since 2026-11-12, opens the browser): `setup --sign-in-with NAME`,
   `sign-in-with link|unlink --provider NAME`, `sign-in-methods`.
 - **Passkeys** (auth-webauthn): `core/passkeys.go`, on when the settings
   have `passkeys` (id, name, origins). `BeginPasskey` token-less is a
@@ -286,29 +289,51 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
   windows, darwin, freebsd. (The Mastodon fake's OAuth side stays the
   tests' own: no oauth2test yet.)
 
-**Questions for the owner** (the default taken in brackets):
-1. Account matching for "Sign in with": [only an account the user linked
-   while signed in, by issuer and subject]. Or match a first sign-in by a
-   verified email, or make the user at a first sign-in?
-2. Which providers to suggest in the docs [none: the settings name
-   them; the readme's example is a company's Keycloak]?
-3. Two-step after a passkey or a provider: [the authenticator code is
-   still asked when two-step is on]. Should a passkey (user verification
-   required) or a provider's sign-in stand alone?
-4. Can passkeys replace passwords (an account without one, a password
-   removed once a passkey is added)? [Nothing changes: no password is
-   removed; a user who has none, signed in by an admin's token, may use
-   a passkey alone.]
-5. Adding a passkey or linking a provider from a signed-in device:
-   [allowed without asking the password again]. Ask for it?
-6. The passkeys' domain: [the settings say; the readme shows the web UI
-   of the user's machine at `http://localhost:7482`, RP ID `localhost`].
-   Or a sign-in page the server serves on its own domain, as the earlier
-   handover suggested?
-7. A passkey whose counter goes back: [the sign-in is refused]. Or only
-   warn (WebAuthn calls it a signal, not proof)?
-8. Bluesky's OAuth needs the client's metadata at a public https
-   address: [app passwords kept]. Publish one?
-9. `setup --sign-in-with` and `sign-in-with link` [print the address to
-   open]. Open the browser by themselves?
-
+**The owner's answers (2026-11-12), now decisions** (design.md D15; the
+readme's "signing in"):
+1. "Sign in with": link-first stays. Only an account linked while signed
+   in signs in, by issuer and subject; no email match, no account made.
+2. The docs show Google and a self-hosted Keycloak (OpenID Connect), and
+   GitHub, which is OAuth 2.0 only (no ID token, no discovery): it comes
+   in through a broker (Keycloak's or Dex's GitHub identity provider), not
+   named in `signInWith` itself. None tried against the real provider.
+3. A passkey (UV required) is two steps on its own: no code after it
+   (`admit`'s codeNeeded nil). A provider still asks the code.
+4. `RemovePassword` (CLI `password remove`) needs the password and two
+   passkeys at least (`core.MinPasskeys`). An account never ends with no
+   password and fewer than two passkeys: `RemovePasskey` refuses (in its
+   transaction) a removal that would leave it so. Two-step stays as it
+   was; turning it off needs a password set again.
+5. Re-authentication (`chatapi.Reauth`, `core.reauthenticate`): adding a
+   passkey (`BeginPasskey(ctx, reauth)`), linking a provider
+   (`SignInWithBegin.Reauth`) and setting a password on a password-less
+   account (`PasswordChange.Passkey`) want the password; with none, a
+   passkey's answer to `BeginPasskeyCheck` (a login ceremony over the
+   user's own passkeys, good once, for that user only). A user with
+   neither (admin-made, token only) is not asked. The web UI's
+   "+ passkey" asks (a password field, or the browser's passkey prompt);
+   the CLI's `sign-in-with link` asks the password, and refuses a
+   password-less account (it cannot run a passkey).
+6. RP ID from the settings, as before; the readme says changing it
+   invalidates every passkey.
+7. A counter gone back is refused, for sign-ins and for checks; documented.
+8. Bluesky keeps both: app passwords (built, any server) and OAuth (only
+   for a server with a public https address; **not built**). Documented.
+9. The CLI opens the default browser and prints the address
+   (`cmd/comms-chat-teamd/browser.go`). Not when `--no-browser`
+   (setup, sign-in-with link), `COMMS_CHAT_TEAM_NO_BROWSER`, SSH, or no
+   DISPLAY/WAYLAND_DISPLAY on Linux and the BSDs. goframework has it only
+   as desktop-ui/platform's OpenURI, which links the toolkit and fonts
+   (+2.45 MB, 16.02 to 18.47 MB stripped): the app keeps its own copy,
+   tagged `R92`, the ledger's new row. Tests swap `openBrowser` for a
+   stub: none opens a browser.
+- Tests: core's TestPasskeys (a passkey alone with two-step on),
+  TestPasskeyReauth, TestRemovePassword, TestSignInWithLinkReauth;
+  comms-chat-teamd's TestThroughBrowser (the stub browses),
+  TestBrowserWanted; server's token-less list has RemovePassword and
+  BeginPasskeyCheck. 6 mutations of the new rules caught (a seventh
+  survived: the ceremony's `check` flag duplicated userID plus the login
+  kind, and was removed).
+- chatapi changed shape (BeginPasskey takes a Reauth; RemovePassword,
+  BeginPasskeyCheck new); `chatapi.Version` and `clientapi.Version` stay
+  0.3.0, as in the R18 round. Bump them if older clients must be told.

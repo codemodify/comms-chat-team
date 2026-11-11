@@ -174,3 +174,47 @@ func turnTwoStepOn(t *testing.T, o org) totp.Key {
 	}
 	return key
 }
+
+// Linking a provider asks the password again; with none, one of the
+// user's passkeys (the owner's decision, 2026-11-12).
+func TestSignInWithLinkReauth(t *testing.T) {
+	provider := oidctest.New(t, oidctest.Settings{ClientID: "chat", ClientSecret: "not a secret"})
+	o := newOrgWith(t, Options{SignInWith: []Provider{{Name: "Example", Issuer: provider.Issuer, ClientID: provider.ClientID, ClientSecret: provider.ClientSecret}},
+		Passkeys: &PasskeySettings{ID: testRPID, Name: "Acme", Origins: []string{testOrigin}}})
+	ctx := context.Background()
+	provider.As("subject-ana")
+	if err := o.core.ResetPassword(ctx, "ana", "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	begin := func(reauth *chatapi.Reauth) (chatapi.SignInWithStart, error) {
+		return o.core.BeginSignInWith(ctx, &o.owner, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: redirect, Reauth: reauth})
+	}
+	for name, reauth := range map[string]*chatapi.Reauth{"none": nil, "empty": {}, "wrong": {Password: "wrong horse"}} {
+		if _, err := begin(reauth); !errors.Is(err, chatapi.ErrForbidden) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	start := must[chatapi.SignInWithStart](t)(begin(&chatapi.Reauth{Password: "correct horse"}))
+	if err := o.core.LinkSignInWith(ctx, o.owner, browse(t, start)); err != nil {
+		t.Fatal(err)
+	}
+	// A client signing in proves nothing first: the provider does.
+	start = must[chatapi.SignInWithStart](t)(o.core.BeginSignInWith(ctx, nil, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: redirect}))
+	if _, err := o.core.SignIn(ctx, chatapi.SignIn{Device: "phone", With: ptr(browse(t, start))}); err != nil {
+		t.Fatal(err)
+	}
+
+	// No password: a passkey of hers.
+	ana := chatapi.Reauth{Password: "correct horse"}
+	addPasskey(t, o, o.owner, ana)
+	second := addPasskey(t, o, o.owner, ana)
+	if err := o.core.RemovePassword(ctx, o.owner, "correct horse"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := begin(&ana); !errors.Is(err, chatapi.ErrForbidden) {
+		t.Fatalf("the old password: %v", err)
+	}
+	if _, err := begin(ptr(check(t, o, o.owner, second))); err != nil {
+		t.Fatalf("a passkey's check: %v", err)
+	}
+}

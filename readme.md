@@ -134,38 +134,105 @@ bin/comms-chat-teamd two-step off   # with the password
 bin/comms-chat-teamd sign-in-methods
 ```
 
-**Sign in with a provider** (OpenID Connect: a company's Keycloak,
-Google, Microsoft and so on; goframework.io's auth-oidc). The server's
-settings name the providers; a user links their account at one while
-signed in, then signs in through it. Only a linked account signs in: none
-is matched by its email, and none is made at a first sign-in. The
-browser comes back to a port of the user's machine (RFC 8252), so the
-provider's client takes `http://127.0.0.1` redirects on any port. With
-two-step sign-in on, the authenticator app's code is still asked.
+**Sign in with a provider** (OpenID Connect; goframework.io's auth-oidc).
+The server's settings name the providers; a user links their account at
+one while signed in, then signs in through it. Only a linked account
+signs in, matched by the provider's issuer and subject: none is matched
+by its email, and none is made at a first sign-in (decided, the owner,
+2026-11-12). Linking asks for the password again (with no password, one
+of the user's passkeys: see below). The browser comes back to a port of
+the user's machine (RFC 8252), so the provider's client takes
+`http://127.0.0.1` redirects on any port. With two-step sign-in on, the
+authenticator app's code is still asked after the provider.
 
-```json
-"signInWith": [{"name": "Acme SSO", "issuer": "https://sso.example.com/realms/acme",
-                "clientId": "chat", "clientSecretFile": "/etc/comms-chat-team/sso-secret"}]
-```
+The command line opens the default browser by itself and prints the
+address too, to open by hand (from another machine's session, say). It
+opens none with `--no-browser`, with `COMMS_CHAT_TEAM_NO_BROWSER` set, over
+SSH, or without a display (no `DISPLAY` or `WAYLAND_DISPLAY` on Linux and
+the BSDs).
+
 ```sh
-bin/comms-chat-teamd sign-in-with link --provider "Acme SSO"     # prints the address to open in a browser here
-bin/comms-chat-teamd setup --server wss://chat.example.com/clients --sign-in-with "Acme SSO"
-bin/comms-chat-teamd sign-in-with unlink --provider "Acme SSO"
+bin/comms-chat-teamd sign-in-with link --provider Google        # the password, then the browser
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --sign-in-with Google
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --sign-in-with Google --no-browser
+bin/comms-chat-teamd sign-in-with unlink --provider Google
 ```
+
+Three providers, worked through (the shapes below follow each provider's
+documentation; none was tried against the real provider here, only
+against a test provider on loopback):
+
+- **Google** (OpenID Connect). In Google Cloud's console, APIs & Services
+  › Credentials › Create OAuth client ID, type *Desktop app*: Google takes
+  loopback redirects on any port for that type. Its client secret goes in
+  a file only the server reads.
+
+  ```json
+  "signInWith": [{"name": "Google", "issuer": "https://accounts.google.com",
+                  "clientId": "1234-abc.apps.googleusercontent.com",
+                  "clientSecretFile": "/etc/comms-chat-team/google-secret"}]
+  ```
+- **A self-hosted Keycloak** (OpenID Connect). A client in the realm with
+  client authentication on and the standard flow; valid redirect URI
+  `http://127.0.0.1/*`, the port left out (the command line takes a free
+  port each time; RFC 8252 section 7.3 says the server ignores it: check
+  that your Keycloak version does). The issuer is the realm's address.
+
+  ```json
+  "signInWith": [{"name": "Acme SSO", "issuer": "https://sso.example.com/realms/acme",
+                  "clientId": "chat", "clientSecretFile": "/etc/comms-chat-team/sso-secret"}]
+  ```
+- **GitHub** is not OpenID Connect for signing people in: it is OAuth 2.0
+  with an API of its own for who the user is, no ID token and no
+  discovery document. The server signs in through OpenID Connect only, so
+  GitHub is not named in `signInWith` directly. It works through a broker
+  that is OpenID Connect towards the server and signs in at GitHub: add
+  GitHub as an identity provider in the Keycloak above (Identity
+  providers › GitHub, a GitHub OAuth app whose callback is Keycloak's),
+  and the "Acme SSO" entry signs GitHub's users in. Dex does the same.
 
 **Passkeys** (WebAuthn; auth-webauthn), when the server's settings set
-them up. A passkey is bound to a domain, and its ceremonies run in a
-browser: the web UI's "+ passkey" adds one, at an origin the settings
-name. For the web UI of the user's own machine that is
-`http://localhost:PORT` (a passkey takes no IP address: open the web UI
-by `localhost`, not `127.0.0.1`). User verification is required (a PIN or
-a fingerprint), and with two-step sign-in on the code is still asked.
-`passkey remove --id ID` removes one. Signing in with a passkey needs a
-sign-in page, which the UIs do not have yet: the server takes it
-(`SignIn` with a passkey's answer).
+them up. A passkey is bound to a domain (the settings' `id`, WebAuthn's
+RP ID), and its ceremonies run in a browser: the web UI's "+ passkey"
+adds one, at an origin the settings name, once the user gave their
+password again (with no password, one of their passkeys). For the web UI
+of the user's own machine that is `http://localhost:PORT` (a passkey
+takes no IP address: open the web UI by `localhost`, not `127.0.0.1`).
 
 ```json
 "passkeys": {"id": "localhost", "name": "Acme chat", "origins": ["http://localhost:7482"]}
+```
+
+- **Changing `id` invalidates every passkey made under the old one**:
+  each is bound to its RP ID by the authenticator, and signs in nowhere
+  else. Users then sign in another way and add their passkeys again.
+- User verification is required (a PIN or a fingerprint), so a passkey is
+  two steps on its own: with two-step sign-in on, **no code is asked after
+  a passkey** (a password or a provider still asks it).
+- A passkey whose counter goes back (the authenticator says it was used
+  fewer times than the server saw: perhaps a copy of it) is **refused**,
+  for signing in and for proving it is the user. Remove it and add it
+  again.
+- **Without a password.** A user who holds two passkeys at least may
+  remove their password (`password remove`, given it). From then on they
+  sign in with a passkey (or a linked provider). The server never lets
+  an account end up with no password and fewer than two passkeys:
+  removing the password with fewer is refused, and so is removing a
+  passkey that would leave one. Adding a passkey, linking a provider or
+  setting a password again then wants one of their passkeys in place of
+  the password, which needs a browser (the web UI asks for it when
+  adding a passkey; the command line cannot). Two-step sign-in, if on,
+  stays on (a provider's sign-in still asks the code); turning it off
+  needs a password set again. A user an admin made without a password,
+  signed in by the admin's token, has nothing to prove it with, and is
+  not asked.
+- `passkey remove --id ID` removes one; `sign-in-methods` lists them.
+  Signing in with a passkey needs a sign-in page, which the UIs do not
+  have yet: the server takes it (`SignIn` with a passkey's answer).
+
+```sh
+bin/comms-chat-teamd password remove     # two passkeys at least first
+bin/comms-chat-teamd passkey remove --id ID
 ```
 
 # search
@@ -250,6 +317,15 @@ name (`connectors`). The real platforms come one at a time
   printf 'identifier=acme.bsky.social\npassword=xxxx-xxxx-xxxx-xxxx\n' > bsky.credentials
   bin/comms-chat-team-server bridge add --channel bluesky --connector bridge-bluesky --credentials-file bsky.credentials
   ```
+
+  Bluesky has two ways in, and both are kept (decided, the owner,
+  2026-11-12). An **app password** (Settings › Privacy and security › App
+  passwords) works for any server, reachable from the internet or not:
+  it is what the connector takes today. **Bluesky's OAuth** signs the
+  account in without a password the server keeps, but Bluesky fetches
+  the client's metadata from a public https address, so it applies only
+  to a server with one (its own domain and certificate); it is not built
+  yet. A server on a private network uses an app password.
 - `bridge-mastodon`: a Mastodon account (or GoToSocial's, Akkoma's,
   Pleroma's): the same, a private ("direct") thread a topic; a reply
   mentions who it answers, as Mastodon's apps do, and a send is made once

@@ -171,7 +171,8 @@ func (thisRef *Core) signIn(ctx context.Context, handle string, in chatapi.SignI
 // admit finishes the sign-in of the user a provider or a passkey proved:
 // refused when they are deactivated; then their two-step code, when it is
 // on (asked for with ErrCodeNeeded, once codeNeeded kept the proof for
-// the sign-in that brings it); then a device of theirs.
+// the sign-in that brings it), unless codeNeeded is nil (a passkey, two
+// steps on its own); then a device of theirs.
 func (thisRef *Core) admit(ctx context.Context, userID string, in chatapi.SignIn, codeNeeded func(chatapi.User) error) (chatapi.SignedIn, error) {
 	user, err := userByID(ctx, thisRef.db, userID)
 	if errors.Is(err, chatapi.ErrNotFound) || (err == nil && user.Deactivated) {
@@ -184,7 +185,7 @@ func (thisRef *Core) admit(ctx context.Context, userID string, in chatapi.SignIn
 	if err != nil {
 		return chatapi.SignedIn{}, err
 	}
-	if s.key != "" {
+	if s.key != "" && codeNeeded != nil {
 		if strings.TrimSpace(in.Code) == "" {
 			if err := codeNeeded(user); err != nil {
 				return chatapi.SignedIn{}, err
@@ -249,22 +250,82 @@ func (thisRef *Core) compareAndSet(ctx context.Context, query string, args ...an
 }
 
 // SetPassword sets the actor's password; current must be the one they have,
-// if they have one.
+// if they have one, else a passkey of theirs proves it is them, if they
+// have one.
 func (thisRef *Core) SetPassword(ctx context.Context, actor Actor, change chatapi.PasswordChange) error {
+	if err := thisRef.reauthenticate(ctx, actor, chatapi.Reauth{Password: change.Current, Passkey: change.Passkey}); err != nil {
+		return err
+	}
+	return thisRef.storePassword(ctx, actor.UserID, change.New)
+}
+
+// reauthenticate proves again that actor is the user, before a change to
+// how they sign in: their password when they have one; else, when they
+// have passkeys, one of them (a ceremony BeginPasskeyCheck began); else
+// nothing (a user an admin made, signed in by the admin's token, has
+// nothing to prove it with).
+func (thisRef *Core) reauthenticate(ctx context.Context, actor Actor, reauth chatapi.Reauth) error {
 	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return err
 	}
 	if s.password != "" {
-		if !thisRef.tries.allow("user:" + actor.UserID) {
-			return chatapi.ErrTooManyTries
-		}
-		if ok, _, err := thisRef.passwords.Verify(ctx, change.Current, s.password); err != nil || !ok {
-			thisRef.tries.failed("user:" + actor.UserID)
-			return fmt.Errorf("%w: the current password is not right", chatapi.ErrForbidden)
-		}
+		return thisRef.checkPassword(ctx, actor, s, reauth.Password)
 	}
-	return thisRef.storePassword(ctx, actor.UserID, change.New)
+	count, err := passkeyCount(ctx, thisRef.db, actor.UserID)
+	if err != nil || count == 0 {
+		return err
+	}
+	if reauth.Passkey == nil {
+		return fmt.Errorf("%w: you have no password: prove it is you with one of your passkeys", chatapi.ErrForbidden)
+	}
+	return thisRef.checkPasskey(ctx, actor, *reauth.Passkey)
+}
+
+// checkPassword checks that pw is actor's password, as s holds it.
+func (thisRef *Core) checkPassword(ctx context.Context, actor Actor, s secrets, pw string) error {
+	if !thisRef.tries.allow("user:" + actor.UserID) {
+		return chatapi.ErrTooManyTries
+	}
+	if ok, _, err := thisRef.passwords.Verify(ctx, pw, s.password); s.password == "" || err != nil || !ok {
+		thisRef.tries.failed("user:" + actor.UserID)
+		return fmt.Errorf("%w: the password is not right", chatapi.ErrForbidden)
+	}
+	return nil
+}
+
+// RemovePassword removes actor's password, given it, when they hold
+// MinPasskeys passkeys at least: they then sign in with those (or a linked
+// provider). Two-step sign-in stays as it was: a provider's sign-in still
+// asks the code, and turning it off needs a password set again.
+func (thisRef *Core) RemovePassword(ctx context.Context, actor Actor, pw string) error {
+	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	if err != nil {
+		return err
+	}
+	if s.password == "" {
+		return invalid("you have no password")
+	}
+	if err := thisRef.checkPassword(ctx, actor, s, pw); err != nil {
+		return err
+	}
+	return thisRef.update(ctx, func(t *tx) error {
+		count, err := passkeyCount(ctx, t, actor.UserID)
+		if err != nil {
+			return err
+		}
+		if count < MinPasskeys {
+			return invalid("a password is removed only when you hold %d passkeys at least (you have %d): add them first", MinPasskeys, count)
+		}
+		result, err := t.ExecContext(ctx, `UPDATE users SET password = '' WHERE id = ? AND password = ?`, actor.UserID, s.password)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return invalid("the password changed meanwhile: try again")
+		}
+		return nil
+	})
 }
 
 // ResetPassword sets the password of the user with the handle given,
@@ -372,12 +433,8 @@ func (thisRef *Core) StopTwoStep(ctx context.Context, actor Actor, pw string) er
 	if err != nil {
 		return err
 	}
-	if !thisRef.tries.allow("user:" + actor.UserID) {
-		return chatapi.ErrTooManyTries
-	}
-	if ok, _, err := thisRef.passwords.Verify(ctx, pw, s.password); s.password == "" || err != nil || !ok {
-		thisRef.tries.failed("user:" + actor.UserID)
-		return fmt.Errorf("%w: the password is not right", chatapi.ErrForbidden)
+	if err := thisRef.checkPassword(ctx, actor, s, pw); err != nil {
+		return err
 	}
 	return thisRef.update(ctx, func(t *tx) error {
 		_, err := t.ExecContext(ctx, `UPDATE users SET totp_key = '', totp_step = 0, recovery = '', totp_pending = '' WHERE id = ?`, actor.UserID)

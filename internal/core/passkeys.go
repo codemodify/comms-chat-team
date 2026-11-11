@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -28,12 +29,12 @@ type PasskeySettings struct {
 }
 
 // passkeyCeremony is a ceremony begun: for a user registering a passkey
-// (userID), or for a client signing in (none). Once a passkey proved the
-// user and their two-step code is wanted, verified names them.
+// (userID, a registration), for a client signing in (no userID, a
+// login), or for a user proving it is them with one of their own (userID,
+// a login).
 type passkeyCeremony struct {
 	ceremony webauthn.Ceremony
 	userID   string
-	verified string
 }
 
 // newParty makes the relying party settings describe; nil when there are
@@ -57,10 +58,16 @@ func newParty(settings *PasskeySettings) (*webauthn.Party, error) {
 var passkeyEncoding = base64.RawURLEncoding
 
 // BeginPasskey begins a passkey ceremony: a sign-in for a client without a
-// token (actor nil), else a registration of actor's new passkey.
-func (thisRef *Core) BeginPasskey(ctx context.Context, actor *Actor) (chatapi.PasskeyStart, error) {
+// token (actor nil), else a registration of actor's new passkey, once
+// reauth proved it is them.
+func (thisRef *Core) BeginPasskey(ctx context.Context, actor *Actor, reauth chatapi.Reauth) (chatapi.PasskeyStart, error) {
 	if thisRef.party == nil {
 		return chatapi.PasskeyStart{}, invalid("this server's settings set up no passkeys")
+	}
+	if actor != nil {
+		if err := thisRef.reauthenticate(ctx, *actor, reauth); err != nil {
+			return chatapi.PasskeyStart{}, err
+		}
 	}
 	var options []byte
 	var ceremony webauthn.Ceremony
@@ -84,11 +91,91 @@ func (thisRef *Core) BeginPasskey(ctx context.Context, actor *Actor) (chatapi.Pa
 		return chatapi.PasskeyStart{}, err
 	}
 	pending.ceremony = ceremony
+	return thisRef.keepCeremony(pending, options)
+}
+
+// keepCeremony keeps a ceremony begun, under a new ID, for its answer.
+func (thisRef *Core) keepCeremony(pending passkeyCeremony, options []byte) (chatapi.PasskeyStart, error) {
 	id := randomx.Token(128)
-	if err := thisRef.ceremonies.put(id, pending, ceremony.Expires); err != nil {
+	if err := thisRef.ceremonies.put(id, pending, pending.ceremony.Expires); err != nil {
 		return chatapi.PasskeyStart{}, err
 	}
 	return chatapi.PasskeyStart{Ceremony: id, Options: string(options)}, nil
+}
+
+// BeginPasskeyCheck begins a ceremony over actor's own passkeys, whose
+// answer proves it is them (chatapi.Reauth's Passkey).
+func (thisRef *Core) BeginPasskeyCheck(ctx context.Context, actor Actor) (chatapi.PasskeyStart, error) {
+	if thisRef.party == nil {
+		return chatapi.PasskeyStart{}, invalid("this server's settings set up no passkeys")
+	}
+	_, existing, err := thisRef.passkeyUser(ctx, actor.UserID)
+	if err != nil {
+		return chatapi.PasskeyStart{}, err
+	}
+	if len(existing) == 0 {
+		return chatapi.PasskeyStart{}, invalid("you have no passkeys")
+	}
+	options, ceremony, err := thisRef.party.BeginLogin(existing)
+	if err != nil {
+		return chatapi.PasskeyStart{}, err
+	}
+	return thisRef.keepCeremony(passkeyCeremony{ceremony: ceremony, userID: actor.UserID}, options)
+}
+
+// errCloned is a passkey whose count went back: perhaps a copy of the
+// authenticator. WebAuthn leaves refusing to the party; this one refuses.
+var errCloned = errors.New("the passkey's counter went back (a copied authenticator?): remove it and register it again")
+
+// finishLogin checks a passkey's answer to a login ceremony: of any user's
+// passkey when userID is empty (a sign-in), else of one of userID's. The
+// passkey's new count and last use are stored, and its owner returned;
+// errCloned when its count went back.
+func (thisRef *Core) finishLogin(ctx context.Context, ceremony webauthn.Ceremony, response, userID string) (string, error) {
+	var owner string
+	result, err := thisRef.party.FinishLogin(ceremony, []byte(response), func(id, handle []byte) (*webauthn.Credential, error) {
+		var text string
+		var err error
+		if userID == "" {
+			err = thisRef.db.QueryRowContext(ctx, `SELECT p.user_id, p.credential FROM passkeys p JOIN users u ON u.id = p.user_id
+				WHERE p.id = ? AND u.passkey_handle = ?`, id, handle).Scan(&owner, &text)
+		} else {
+			// The handle may not come (the passkeys were named in the
+			// options): the user is known.
+			var stored []byte
+			err = thisRef.db.QueryRowContext(ctx, `SELECT p.user_id, p.credential, u.passkey_handle FROM passkeys p JOIN users u ON u.id = p.user_id
+				WHERE p.id = ? AND p.user_id = ?`, id, userID).Scan(&owner, &text, &stored)
+			if err == nil && len(handle) > 0 && !bytes.Equal(handle, stored) {
+				return nil, nil
+			}
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		var credential webauthn.Credential
+		return &credential, json.Unmarshal([]byte(text), &credential)
+	})
+	if err != nil {
+		return "", err
+	}
+	// Its count, backup state and UV initialized, kept either way.
+	stored, err := json.Marshal(result.Credential)
+	if err != nil {
+		return "", err
+	}
+	if err := thisRef.update(ctx, func(t *tx) error {
+		_, err := t.ExecContext(ctx, `UPDATE passkeys SET credential = ?, last_used = ? WHERE id = ?`, string(stored), millis(t.now), result.Credential.ID)
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if result.Cloned {
+		return "", errCloned
+	}
+	return owner, nil
 }
 
 // passkeyUser is userID as WebAuthn's user, its handle made the first
@@ -184,8 +271,9 @@ func (thisRef *Core) FinishPasskey(ctx context.Context, actor Actor, answer chat
 	return chatapi.Passkey{ID: passkeyEncoding.EncodeToString(credential.ID), Name: name, Added: fromMillis(added)}, nil
 }
 
-// signInWithPasskey signs in by a passkey's answer: the user it names,
-// then their two-step code when it is on.
+// signInWithPasskey signs in by a passkey's answer: the user it names. A
+// passkey is two steps on its own (something the user has, verified by
+// something they know or are): no two-step code is asked after it.
 func (thisRef *Core) signInWithPasskey(ctx context.Context, in chatapi.SignIn) (chatapi.SignedIn, error) {
 	if thisRef.party == nil {
 		return chatapi.SignedIn{}, invalid("this server's settings set up no passkeys")
@@ -194,56 +282,49 @@ func (thisRef *Core) signInWithPasskey(ctx context.Context, in chatapi.SignIn) (
 	if !ok || pending.userID != "" || pending.ceremony.Kind != "login" {
 		return chatapi.SignedIn{}, fmt.Errorf("%w: no such passkey sign-in begun, or it took too long: begin again", chatapi.ErrSignIn)
 	}
-	userID := pending.verified
-	if userID == "" {
-		if !thisRef.tries.server() {
-			return chatapi.SignedIn{}, chatapi.ErrTooManyTries
-		}
-		var owner string
-		result, err := thisRef.party.FinishLogin(pending.ceremony, []byte(in.Passkey.Response), func(id, handle []byte) (*webauthn.Credential, error) {
-			var text string
-			err := thisRef.db.QueryRowContext(ctx, `SELECT p.user_id, p.credential FROM passkeys p JOIN users u ON u.id = p.user_id
-				WHERE p.id = ? AND u.passkey_handle = ?`, id, handle).Scan(&owner, &text)
-			if errors.Is(err, sql.ErrNoRows) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			var credential webauthn.Credential
-			return &credential, json.Unmarshal([]byte(text), &credential)
-		})
-		if err != nil {
-			if ctx.Err() != nil {
-				return chatapi.SignedIn{}, ctx.Err()
-			}
-			return chatapi.SignedIn{}, fmt.Errorf("%w: the passkey: %v", chatapi.ErrSignIn, err)
-		}
-		// Its count, backup state and UV initialized, kept either way.
-		stored, err := json.Marshal(result.Credential)
-		if err != nil {
-			return chatapi.SignedIn{}, err
-		}
-		if err := thisRef.update(ctx, func(t *tx) error {
-			_, err := t.ExecContext(ctx, `UPDATE passkeys SET credential = ?, last_used = ? WHERE id = ?`, string(stored), millis(t.now), result.Credential.ID)
-			return err
-		}); err != nil {
-			return chatapi.SignedIn{}, err
-		}
-		if result.Cloned {
-			// The count went back: perhaps a copy of the authenticator.
-			// WebAuthn leaves refusing to the party; this one refuses.
-			return chatapi.SignedIn{}, fmt.Errorf("%w: the passkey's counter went back (a copied authenticator?): remove it and register it again", chatapi.ErrSignIn)
-		}
-		userID = owner
+	if !thisRef.tries.server() {
+		return chatapi.SignedIn{}, chatapi.ErrTooManyTries
 	}
-	return thisRef.admit(ctx, userID, in, func(user chatapi.User) error {
-		pending.verified = user.ID
-		return thisRef.ceremonies.put(in.Passkey.Ceremony, pending, pending.ceremony.Expires)
-	})
+	userID, err := thisRef.finishLogin(ctx, pending.ceremony, in.Passkey.Response, "")
+	if err != nil {
+		if ctx.Err() != nil {
+			return chatapi.SignedIn{}, ctx.Err()
+		}
+		return chatapi.SignedIn{}, fmt.Errorf("%w: the passkey: %v", chatapi.ErrSignIn, err)
+	}
+	return thisRef.admit(ctx, userID, in, nil)
 }
 
-// RemovePasskey removes one of actor's passkeys, by its ID.
+// checkPasskey proves actor is themselves by a passkey's answer to a
+// ceremony BeginPasskeyCheck began.
+func (thisRef *Core) checkPasskey(ctx context.Context, actor Actor, answer chatapi.PasskeyAnswer) error {
+	if thisRef.party == nil {
+		return invalid("this server's settings set up no passkeys")
+	}
+	pending, ok := thisRef.ceremonies.take(answer.Ceremony)
+	if !ok || pending.userID != actor.UserID || pending.ceremony.Kind != "login" {
+		return fmt.Errorf("%w: no such passkey check begun, or it took too long: begin again", chatapi.ErrForbidden)
+	}
+	if !thisRef.tries.allow("user:" + actor.UserID) {
+		return chatapi.ErrTooManyTries
+	}
+	if _, err := thisRef.finishLogin(ctx, pending.ceremony, answer.Response, actor.UserID); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		thisRef.tries.failed("user:" + actor.UserID)
+		return fmt.Errorf("%w: the passkey: %v", chatapi.ErrForbidden, err)
+	}
+	return nil
+}
+
+// MinPasskeys is how many passkeys a user without a password keeps at
+// least: one lost still leaves a way in.
+const MinPasskeys = 2
+
+// RemovePasskey removes one of actor's passkeys, by its ID. An account
+// never ends with no password and fewer than MinPasskeys passkeys: such a
+// removal is refused.
 func (thisRef *Core) RemovePasskey(ctx context.Context, actor Actor, id string) error {
 	raw, err := passkeyEncoding.DecodeString(id)
 	if err != nil {
@@ -254,11 +335,30 @@ func (thisRef *Core) RemovePasskey(ctx context.Context, actor Actor, id string) 
 		if err != nil {
 			return err
 		}
-		if n, err := result.RowsAffected(); err == nil && n == 0 {
-			return fmt.Errorf("%w: passkey %s", chatapi.ErrNotFound, id)
+		if n, err := result.RowsAffected(); err != nil || n == 0 {
+			if err == nil {
+				err = fmt.Errorf("%w: passkey %s", chatapi.ErrNotFound, id)
+			}
+			return err
 		}
-		return err
+		var hashed string
+		var left int
+		if err := t.QueryRowContext(ctx, `SELECT u.password, (SELECT count(*) FROM passkeys p WHERE p.user_id = u.id) FROM users u WHERE u.id = ?`, actor.UserID).Scan(&hashed, &left); err != nil {
+			return err
+		}
+		if hashed == "" && left < MinPasskeys {
+			// Rolled back with the transaction.
+			return invalid("you have no password: you keep %d passkeys at least (set a password, or add another passkey, first)", MinPasskeys)
+		}
+		return nil
 	})
+}
+
+// passkeyCount is how many passkeys userID has.
+func passkeyCount(ctx context.Context, q querier, userID string) (int, error) {
+	var count int
+	err := q.QueryRowContext(ctx, `SELECT count(*) FROM passkeys WHERE user_id = ?`, userID).Scan(&count)
+	return count, err
 }
 
 // passkeysOf lists userID's passkeys.

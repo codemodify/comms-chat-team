@@ -223,6 +223,7 @@ export interface PasskeyStart {
 export interface PasswordChange {
 	current?: string;
 	new: string;
+	passkey?: PasskeyAnswer | null;
 }
 
 export interface Reaction {
@@ -246,6 +247,11 @@ export interface ReadState {
 	channelId: string;
 	topicId?: string;
 	lastReadSeq: number;
+}
+
+export interface Reauth {
+	password?: string;
+	passkey?: PasskeyAnswer | null;
 }
 
 export interface Receipt {
@@ -292,6 +298,7 @@ export interface SignInWithAnswer {
 export interface SignInWithBegin {
 	provider: string;
 	redirectUrl: string;
+	reauth?: Reauth | null;
 }
 
 export interface SignInWithStart {
@@ -368,7 +375,8 @@ export const ClientVersion = "0.3.0";
 export interface Client {
 	AddMembers(input: Members, options?: CallOptions): Promise<void>;
 	Approve(input: string, options?: CallOptions): Promise<Message>;
-	BeginPasskey(options?: CallOptions): Promise<PasskeyStart>;
+	BeginPasskey(input: Reauth, options?: CallOptions): Promise<PasskeyStart>;
+	BeginPasskeyCheck(options?: CallOptions): Promise<PasskeyStart>;
 	BeginSignInWith(input: SignInWithBegin, options?: CallOptions): Promise<SignInWithStart>;
 	ConfirmTwoStep(input: string, options?: CallOptions): Promise<string[] | null>;
 	CreateChannel(input: NewChannel, options?: CallOptions): Promise<Channel>;
@@ -388,6 +396,7 @@ export interface Client {
 	React(input: Reaction, options?: CallOptions): Promise<Message>;
 	Receipts(input: string, options?: CallOptions): Promise<Receipt[] | null>;
 	RemovePasskey(input: string, options?: CallOptions): Promise<void>;
+	RemovePassword(input: string, options?: CallOptions): Promise<void>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
 	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
@@ -412,7 +421,8 @@ export function newClient(caller: Caller): Client {
 	return {
 		AddMembers: (input: Members, options?: CallOptions) => caller.call(ClientAPI + ".AddMembers", { value: input }, "none", options) as Promise<void>,
 		Approve: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Approve", { value: input }, "value", options) as Promise<Message>,
-		BeginPasskey: (options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskey", {}, "value", options) as Promise<PasskeyStart>,
+		BeginPasskey: (input: Reauth, options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskey", { value: input }, "value", options) as Promise<PasskeyStart>,
+		BeginPasskeyCheck: (options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskeyCheck", {}, "value", options) as Promise<PasskeyStart>,
 		BeginSignInWith: (input: SignInWithBegin, options?: CallOptions) => caller.call(ClientAPI + ".BeginSignInWith", { value: input }, "value", options) as Promise<SignInWithStart>,
 		ConfirmTwoStep: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".ConfirmTwoStep", { value: input }, "value", options) as Promise<string[] | null>,
 		CreateChannel: (input: NewChannel, options?: CallOptions) => caller.call(ClientAPI + ".CreateChannel", { value: input }, "value", options) as Promise<Channel>,
@@ -432,6 +442,7 @@ export function newClient(caller: Caller): Client {
 		React: (input: Reaction, options?: CallOptions) => caller.call(ClientAPI + ".React", { value: input }, "value", options) as Promise<Message>,
 		Receipts: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Receipts", { value: input }, "value", options) as Promise<Receipt[] | null>,
 		RemovePasskey: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".RemovePasskey", { value: input }, "none", options) as Promise<void>,
+		RemovePassword: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".RemovePassword", { value: input }, "none", options) as Promise<void>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
 		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
@@ -480,7 +491,8 @@ export function clientEvents(handlers: { [Name in keyof ClientEvents]?: (payload
 export interface ClientImplementation {
 	AddMembers(input: Members, context: HandlerContext): Promise<void> | void;
 	Approve(input: string, context: HandlerContext): Promise<Message> | Message;
-	BeginPasskey(context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
+	BeginPasskey(input: Reauth, context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
+	BeginPasskeyCheck(context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
 	BeginSignInWith(input: SignInWithBegin, context: HandlerContext): Promise<SignInWithStart> | SignInWithStart;
 	ConfirmTwoStep(input: string, context: HandlerContext): Promise<string[] | null> | string[] | null;
 	CreateChannel(input: NewChannel, context: HandlerContext): Promise<Channel> | Channel;
@@ -500,6 +512,7 @@ export interface ClientImplementation {
 	React(input: Reaction, context: HandlerContext): Promise<Message> | Message;
 	Receipts(input: string, context: HandlerContext): Promise<Receipt[] | null> | Receipt[] | null;
 	RemovePasskey(input: string, context: HandlerContext): Promise<void> | void;
+	RemovePassword(input: string, context: HandlerContext): Promise<void> | void;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
 	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
@@ -526,7 +539,8 @@ export function implementClient(implementation: ClientImplementation): Implement
 		functions: {
 			AddMembers: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.AddMembers(input as Members, context) },
 			Approve: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Approve(input as string, context) },
-			BeginPasskey: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskey(context) },
+			BeginPasskey: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskey(input as Reauth, context) },
+			BeginPasskeyCheck: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskeyCheck(context) },
 			BeginSignInWith: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginSignInWith(input as SignInWithBegin, context) },
 			ConfirmTwoStep: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.ConfirmTwoStep(input as string, context) },
 			CreateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateChannel(input as NewChannel, context) },
@@ -546,6 +560,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 			React: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.React(input as Reaction, context) },
 			Receipts: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Receipts(input as string, context) },
 			RemovePasskey: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.RemovePasskey(input as string, context) },
+			RemovePassword: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.RemovePassword(input as string, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
 			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },
