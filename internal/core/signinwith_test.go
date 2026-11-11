@@ -2,130 +2,33 @@ package core
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"encoding/json"
 	"errors"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	"goframework.io/auth-oidc/oidctest"
 	totp "goframework.io/auth-totp"
 	jose "goframework.io/cryptography-jose"
 )
-
-// fakeProvider is an OpenID Connect provider on loopback, for the tests
-// alone: it signs in whoever the test says (subject), at once, as a
-// browser that went through its pages would come back. auth-oidc ships no
-// test provider an application can import (ledger R77): this is the
-// smallest one, the code flow only.
-type fakeProvider struct {
-	server *httptest.Server
-	signer *jose.Signer
-
-	lock    sync.Mutex
-	subject string            // who signs in next
-	codes   map[string]string // code → nonce
-	nonce   string            // set: the next ID token carries this nonce instead
-}
-
-func newFakeProvider(t *testing.T) *fakeProvider {
-	t.Helper()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := jose.NewSigner(jose.ES256, key, "k1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &fakeProvider{signer: signer, codes: map[string]string{}}
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
-		issuer := p.server.URL
-		json.NewEncoder(w).Encode(map[string]any{
-			"issuer": issuer, "authorization_endpoint": issuer + "/authorize", "token_endpoint": issuer + "/token",
-			"jwks_uri": issuer + "/keys", "response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
-			"id_token_signing_alg_values_supported": []string{"ES256"}, "code_challenge_methods_supported": []string{"S256"},
-		})
-	})
-	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(jose.NewKeySet(signer.Public()))
-	})
-	mux.HandleFunc("GET /authorize", func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		code := "code-" + query.Get("state")
-		p.lock.Lock()
-		p.codes[code] = query.Get("nonce")
-		p.lock.Unlock()
-		back := url.Values{"code": {code}, "state": {query.Get("state")}}
-		http.Redirect(w, r, query.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
-	})
-	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		p.lock.Lock()
-		nonce, ok := p.codes[r.Form.Get("code")]
-		delete(p.codes, r.Form.Get("code"))
-		subject := p.subject
-		if p.nonce != "" {
-			nonce, p.nonce = p.nonce, ""
-		}
-		p.lock.Unlock()
-		if !ok || r.Form.Get("code_verifier") == "" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte(`{"error":"invalid_grant"}`))
-			return
-		}
-		now := time.Now()
-		nonceJSON, _ := json.Marshal(nonce)
-		idToken, err := jose.SignJWT(signer, jose.Claims{Issuer: p.server.URL, Subject: subject, Audience: []string{"chat"},
-			Expiry: now.Add(time.Hour), IssuedAt: now, Extra: map[string]json.RawMessage{"nonce": nonceJSON}}, nil, jose.Header{})
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"access_token": "at-" + subject, "token_type": "Bearer", "expires_in": 3600, "id_token": idToken})
-	})
-	p.server = httptest.NewServer(mux)
-	t.Cleanup(p.server.Close)
-	return p
-}
-
-// as makes the next sign-in subject's.
-func (thisRef *fakeProvider) as(subject string) {
-	thisRef.lock.Lock()
-	thisRef.subject = subject
-	thisRef.lock.Unlock()
-}
 
 // browse follows the address a sign-in began at, as a browser would, to
 // where the provider sends it back: the answer the redirect takes.
 func browse(t *testing.T, start chatapi.SignInWithStart) chatapi.SignInWithAnswer {
 	t.Helper()
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Get(start.URL)
+	query, err := oidctest.Browse(start.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
-	back, err := url.Parse(response.Header.Get("Location"))
-	if err != nil || response.StatusCode != http.StatusFound {
-		t.Fatalf("the provider answered %d, %q", response.StatusCode, response.Header.Get("Location"))
-	}
-	return chatapi.SignInWithAnswer{State: start.State, Query: back.Query()}
+	return chatapi.SignInWithAnswer{State: start.State, Query: query}
 }
 
-func newOrgWithProvider(t *testing.T) (org, *fakeProvider) {
+// newOrgWithProvider is an org whose users may sign in with an OpenID
+// provider on loopback (auth-oidc's oidctest).
+func newOrgWithProvider(t *testing.T) (org, *oidctest.Provider) {
 	t.Helper()
-	provider := newFakeProvider(t)
-	o := newOrgWith(t, Options{SignInWith: []Provider{{Name: "Example", Issuer: provider.server.URL, ClientID: "chat", ClientSecret: "not a secret"}}})
+	provider := oidctest.New(t, oidctest.Settings{ClientID: "chat", ClientSecret: "not a secret"})
+	o := newOrgWith(t, Options{SignInWith: []Provider{{Name: "Example", Issuer: provider.Issuer, ClientID: provider.ClientID, ClientSecret: provider.ClientSecret}}})
 	return o, provider
 }
 
@@ -139,7 +42,7 @@ func TestSignInWith(t *testing.T) {
 	}
 
 	// Nobody is linked: the provider's account signs no one in.
-	provider.as("subject-ana")
+	provider.As("subject-ana")
 	start := must[chatapi.SignInWithStart](t)(o.core.BeginSignInWith(ctx, nil, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: redirect}))
 	if _, err := signIn(start); !errors.Is(err, chatapi.ErrSignIn) {
 		t.Fatalf("an account linked to no one: %v", err)
@@ -184,9 +87,7 @@ func TestSignInWith(t *testing.T) {
 
 	// An ID token not the flow's (another nonce) is refused.
 	start = must[chatapi.SignInWithStart](t)(o.core.BeginSignInWith(ctx, nil, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: redirect}))
-	provider.lock.Lock()
-	provider.nonce = "another"
-	provider.lock.Unlock()
+	provider.Change(func(_ *jose.Claims, extra map[string]any) { extra["nonce"] = "another" })
 	if _, err := signIn(start); !errors.Is(err, chatapi.ErrSignIn) {
 		t.Fatalf("another nonce: %v", err)
 	}
@@ -233,7 +134,7 @@ func TestSignInWithChecks(t *testing.T) {
 func TestSignInWithTwoStep(t *testing.T) {
 	o, provider := newOrgWithProvider(t)
 	ctx := context.Background()
-	provider.as("subject-ana")
+	provider.As("subject-ana")
 	start := must[chatapi.SignInWithStart](t)(o.core.BeginSignInWith(ctx, &o.owner, chatapi.SignInWithBegin{Provider: "Example", RedirectURL: redirect}))
 	if err := o.core.LinkSignInWith(ctx, o.owner, browse(t, start)); err != nil {
 		t.Fatal(err)

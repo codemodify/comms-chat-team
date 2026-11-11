@@ -187,10 +187,9 @@ Done and committed (see `git log`):
    user set up without the command line, and is what makes **signing in
    with a passkey** reachable from a browser (the server takes it
    already).
-4. When R77 lands (a test OpenID provider and a test passkey
-   authenticator from the auth modules), drop the tests' own
-   (`internal/core/signinwith_test.go`'s fakeProvider,
-   `passkeys_test.go`'s authenticator).
+4. (Done 2026-11-11, R77: the sign-in tests run on auth-oidc's
+   oidctest and auth-webauthn's webauthntest; the tests' own provider
+   and authenticator are gone.)
 5. The bridges' refreshed tokens: bridgeapi carries no credentials back
    to the server, so a token the Mastodon connector's Source renews
    lives as long as the connector (Mastodon's tokens do not expire
@@ -272,7 +271,13 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
   in `cmd/comms-chat-team/main.go`, carries `R28`.
 - Framework gap filed: **R77**, a test OpenID provider and a test passkey
   authenticator an application can import (both auth modules keep
-  theirs in _test files).
+  theirs in _test files). Adopted 2026-11-11: `internal/core`'s
+  signinwith_test.go on `oidctest.New` (As, Change for another nonce,
+  Browse), passkeys_test.go on `webauthntest.New` (Register, SignIn,
+  Count set back); no `R77` tag left. Checked: TestSignInWith*,
+  TestPasskeys*, `go test -race ./internal/core/`, vet on linux,
+  windows, darwin, freebsd. (The Mastodon fake's OAuth side stays the
+  tests' own: no oauth2test yet.)
 
 **Questions for the owner** (the default taken in brackets):
 1. Account matching for "Sign in with": [only an account the user linked
