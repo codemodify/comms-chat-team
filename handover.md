@@ -224,3 +224,6 @@ desktop-ui-text-complex has colour emoji to look at).
   adding methods.
 - Unix socket paths have a length limit (about 108 bytes): keep the run
   folders short (`/tmp/cct-run`).
+
+## goframework round, 2026-11-11 (R65, R66, R68)
+- b230a17: the transcript's new names (transcript.New, Entry, Span, Line, Text; R65). JetBrains Mono comes with desktop-ui-widgets/markdown, which the transcript imports (R66). Tones and muted text read at 4.5:1 on a selected entry and the field; the TUI keeps an author's colour on a selected entry (R68).
