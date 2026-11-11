@@ -24,7 +24,7 @@ import (
 	ui "goframework.io/desktop-ui"
 	_ "goframework.io/desktop-ui-platform-all" // Wayland and X11, Win32 or AppKit
 	_ "goframework.io/desktop-ui-text-complex" // shaping, right-to-left text, colour emoji, font fallback
-	_ "goframework.io/desktop-ui-themes-all"   // every look the person may have chosen
+	_ "goframework.io/desktop-ui-themes-all"   // every look the person may have chosen; R28: themes on demand would drop the engines not used
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )
