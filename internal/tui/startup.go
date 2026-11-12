@@ -6,7 +6,7 @@ import (
 )
 
 // Host is the screen's root: the startup screen while the client daemon is
-// reached or started (goframework's app-plugin/client/ensure, R114), why
+// reached or started (goframework's app-plugin/client/ensure, R115), why
 // it could not be, with Retry, then the view. The screen is up from the
 // start, so a failure is said on it, never only on standard error.
 type Host struct {

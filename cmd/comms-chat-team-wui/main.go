@@ -28,7 +28,7 @@
 //
 // It starts comms-chat-teamd when it is not running (the user's service,
 // else the program next to this one or on PATH: goframework's
-// app-plugin/client/ensure, R114); until it runs, the page's address says
+// app-plugin/client/ensure, R115); until it runs, the page's address says
 // how that stands, and why it failed, with Retry, and the program serves
 // on.
 package main
@@ -86,7 +86,7 @@ func main() {
 	var listener net.Listener
 	var web *httpserver.Server
 	// the client daemon, started when it is not running (goframework
-	// R114): the page says how that stands, and why it failed, with Retry;
+	// R115): the page says how that stands, and why it failed, with Retry;
 	// this program serves on meanwhile
 	daemon := &daemonState{status: "Connecting to comms-chat-teamd…"}
 	daemon.ensure = func() {

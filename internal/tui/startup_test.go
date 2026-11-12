@@ -10,7 +10,7 @@ import (
 
 // The screen before the view: a step, then a failure with its reason and
 // Retry, focused, which Enter presses; then the view in its place
-// (goframework R114).
+// (goframework R115).
 func TestHost(t *testing.T) {
 	driver := uitest.NewDriver(t, uitest.Size(100, 20))
 	host := NewHost("Connecting to comms-chat-teamd…")

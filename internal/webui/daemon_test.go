@@ -11,7 +11,7 @@ import (
 // so (a step refreshed; a failure with its reason, escaped, and Retry,
 // which POST /daemon/retry asks for from the page's own origin); once it
 // runs, the page as before; the page's files are served all along
-// (goframework R114).
+// (goframework R115).
 func TestTheDaemonsState(t *testing.T) {
 	status, failed, retried := "Starting comms-chat-teamd…", false, 0
 	handler, err := New(Config{

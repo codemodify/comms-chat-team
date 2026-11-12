@@ -9,7 +9,7 @@ import (
 )
 
 // The window before the org: a step painted; a failure painted, its Retry
-// reached by Tab and pressed by Return (goframework R114).
+// reached by Tab and pressed by Return (goframework R115).
 func TestStartup(t *testing.T) {
 	uitest.Mount(Startup("Starting comms-chat-teamd…"), paint2d.XYWH(0, 0, 900, 520)).Paint()
 	retried := 0

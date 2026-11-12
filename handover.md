@@ -382,7 +382,7 @@ readme's "signing in"):
 - Checks: vet linux, windows, darwin, freebsd; `go test -race` of every package, one at a time; goframework footprint --check passes.
 - Not done: a "Sign out" item in the page (POST /logout exists; commander left it as an owner question too).
 
-## R114 (F1) adopted, 2026-11-12: the UIs start the client daemon
+## R115 (F1) adopted, 2026-11-12: the UIs start the client daemon
 - Framework: app-plugin 44d30b7, `client/ensure` (`ensure.Daemon`) and `client/ensure/userservice`.
 - `internal/startd` (new; the daemon does not import it): `startd.Ensure(ctx, loaded, configFile, address, starting)` starts comms-chat-teamd only for an address the settings make it listen at (`loaded.Listen`; a `--daemon` elsewhere is only dialled), as `comms-chat-teamd serve` (`--config <file>` when the UI was given one), the user's service first (`userservice.Starter("comms-chat-teamd")`, only without `--config`), else the comms-chat-teamd next to the UI's program, else on PATH, detached, its output in `<logs>/comms-chat-team/comms-chat-teamd.log` (UserPlaces' Logs). A daemon without a server set up still starts (it serves the cache, offline), so "not set up" is not a start failure; a daemon that ends at once is shown with its last log line.
 - GUI (cmd/comms-chat-team): the window comes first, showing `gui.Startup` ("Connecting to comms-chat-teamd…", then "Starting comms-chat-teamd…"); settings, ensure and `client.Connect` (10 s) run off the UI goroutine; a failure shows `gui.StartupFailed` (the sentence, what to do by hand, Retry) instead of exiting on stderr. `--headless` writes the failure's PNG too, then exits 1.

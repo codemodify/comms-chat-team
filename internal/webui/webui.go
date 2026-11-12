@@ -80,7 +80,7 @@ type Config struct {
 	Token func() (string, error)
 	// DaemonState, when given, says how starting the client daemon stands
 	// (comms-chat-team-wui starts it when it is not running, goframework
-	// R114): "" once it runs; else what the page shows in its place, a
+	// R115): "" once it runs; else what the page shows in its place, a
 	// step ("Starting comms-chat-teamd…") or, failed, why. The page's
 	// address then answers with that, and Retry, until the daemon runs.
 	DaemonState func() (status string, failed bool)

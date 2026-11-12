@@ -8,7 +8,7 @@
 // (comms-chat-teamd.json in the user's config folder for
 // "comms-chat-team"), unless --daemon gives it. It starts comms-chat-teamd
 // when it is not running (the user's service, else the program next to
-// this one or on PATH: goframework's app-plugin/client/ensure, R114),
+// this one or on PATH: goframework's app-plugin/client/ensure, R115),
 // saying so on the screen, and why when it cannot, with Retry.
 package main
 
@@ -50,7 +50,7 @@ func run() {
 	}
 
 	// The screen first, then the daemon: started when it is not running
-	// (goframework R114), then connected; the screen says each step, and
+	// (goframework R115), then connected; the screen says each step, and
 	// why it failed, with Retry.
 	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
 	host := tui.NewHost("Connecting to comms-chat-teamd…")

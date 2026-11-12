@@ -14,7 +14,7 @@ import (
 // The user's folders in the test's own, PATH empty and a settings file
 // given (so no user service is asked): nothing to start, and the sentence
 // a UI shows; an address the settings do not listen at is not started
-// (goframework R114). No daemon is started here, nor the user's service
+// (goframework R115). No daemon is started here, nor the user's service
 // manager asked.
 func TestEnsure(t *testing.T) {
 	root := t.TempDir()

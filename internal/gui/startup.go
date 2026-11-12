@@ -6,7 +6,7 @@ import (
 )
 
 // Startup is the window's content before the org shows: the client daemon
-// being reached or started (goframework's app-plugin/client/ensure, R114),
+// being reached or started (goframework's app-plugin/client/ensure, R115),
 // or why it could not be, with Retry. The window is up from the start, so
 // a failure is said in it, never only on standard error.
 func Startup(status string) widget.Component {

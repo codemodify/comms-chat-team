@@ -7,7 +7,7 @@
 //
 // It starts comms-chat-teamd when it is not running (the user's service,
 // else the program next to this one or on PATH: goframework's
-// app-plugin/client/ensure, R114), saying so in the window, and why when
+// app-plugin/client/ensure, R115), saying so in the window, and why when
 // it cannot, with Retry.
 //
 // The look is the one every desktop-ui program on the machine shares
@@ -71,7 +71,7 @@ func main() {
 	notifier := platform.NewNotifier(platform.NotifierOptions{AppName: "comms-chat-team", DesktopEntry: "comms-chat-team"})
 
 	// The window first, then the daemon: started when it is not running
-	// (goframework R114), then connected; the window says each step, and
+	// (goframework R115), then connected; the window says each step, and
 	// why it failed, with Retry.
 	var (
 		connection *client.Connection

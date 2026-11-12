@@ -1,6 +1,6 @@
 // Package startd starts the client daemon (comms-chat-teamd serve) for a
 // UI when it is not running, through goframework's
-// app-plugin/client/ensure (R114): the user's service first, else the
+// app-plugin/client/ensure (R115): the user's service first, else the
 // comms-chat-teamd next to the UI's program, else on PATH, detached, its
 // output in comms-chat-teamd.log in the user's log folder for
 // comms-chat-team. A package of its own, so that the daemon, which reads
