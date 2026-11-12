@@ -145,6 +145,13 @@ func New(config Config) (server *Server, err error) {
 	origins := httpserver.Origins(httpserver.OriginsOf(config.Listen, config.Hosts...)...)
 	mux := httpserver.NewMux(httpserver.Hosts(names...), httpserver.SecurityHeaders(""), httpserver.Recover(nil), launch.Require)
 	mux.Handle("GET /", daemonGate(config.DaemonState, page))
+	// the browser asks for it on every page: without it, a 404 in the
+	// page's console (the desk VM's browser round, 2026-11-12)
+	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write([]byte(favicon))
+	})
 	if config.Retry != nil {
 		mux.Handle("POST /daemon/retry", origins(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			config.Retry()
@@ -248,3 +255,6 @@ func withoutTokens(header http.Header) {
 		header.Set("Sec-WebSocket-Protocol", strings.Join(kept, ", "))
 	}
 }
+
+// favicon is a speech bubble, the page's icon.
+const favicon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><path d="M6 5h20a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H14l-6 5v-5H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z" fill="#4a5bd4"/><g fill="#fff"><circle cx="11" cy="14" r="2"/><circle cx="16" cy="14" r="2"/><circle cx="21" cy="14" r="2"/></g></svg>`

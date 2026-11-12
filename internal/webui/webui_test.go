@@ -103,6 +103,9 @@ func TestThePage(t *testing.T) {
 			t.Errorf("%s revalidated: %d, want 304", path, again.Code)
 		}
 	}
+	if got := get("127.0.0.1:7482", "/favicon.ico", ""); got.Code != http.StatusOK || got.Header().Get("Content-Type") != "image/svg+xml" {
+		t.Errorf("/favicon.ico: %d %q, want 200 image/svg+xml (a 404 shows in the page's console)", got.Code, got.Header().Get("Content-Type"))
+	}
 	if got := get("127.0.0.1:7482", "/nothing", ""); got.Code != http.StatusNotFound {
 		t.Errorf("/nothing: %d, want 404", got.Code)
 	}
