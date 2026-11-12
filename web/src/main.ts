@@ -1,6 +1,8 @@
 // The web UI: the client daemon's state (clientapi) in a page. It talks to
 // the client daemon only, over goframework.io's application protocol on a
-// loopback WebSocket, admitted by the web token the page's link carries.
+// WebSocket beside the page, which comms-chat-team-wui passes on to the
+// daemon with the daemon's token. The page holds no secret: the browser is
+// let in by comms-chat-team-wui's session, which its launch link started.
 
 import { connect, type Connection } from "app-client-typescript";
 import {
@@ -924,16 +926,10 @@ function gate(...children: Child[]): void {
 }
 
 async function start(): Promise<void> {
-	const fragment = new URLSearchParams(location.hash.slice(1));
-	const token = fragment.get("token") ?? sessionStorage.getItem("comms-chat-team.token") ?? "";
-	if (fragment.has("token")) {
-		sessionStorage.setItem("comms-chat-team.token", token);
-		history.replaceState(null, "", location.pathname + location.search);
-	}
-	if (!token) {
-		gate(h("h2", {}, "comms-chat-team"), h("p", {}, "Open the link that ", h("code", {}, "comms-chat-teamd web"), " prints: it holds this machine's web token."));
-		return;
-	}
+	// the web token of older versions, in a link's fragment or kept for the
+	// tab: no longer used
+	sessionStorage.removeItem("comms-chat-team.token");
+	if (location.hash.includes("token=")) history.replaceState(null, "", location.pathname + location.search);
 	gate(h("p", {}, "Connecting to the client daemon…"));
 	// The client daemon's WebSocket for the page: beside it, same origin.
 	const clients = (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/clients";
@@ -942,7 +938,7 @@ async function start(): Promise<void> {
 		// The updates, from where the page was across reconnections; the state
 		// read first, and again when they were kept no longer.
 		connection = await connect({
-			url: clients, name: "web", version: "0.1.0", token, reconnect: true,
+			url: clients, name: "web", version: "0.1.0", reconnect: true,
 			events: clientEvents({ server: take, resynced: take, connection: take, outbox: take, draft: take, notify: take }),
 			onReload: async (connection) => {
 				const state = await newClient(connection).State();
@@ -951,7 +947,7 @@ async function start(): Promise<void> {
 			},
 		});
 	} catch (error) {
-		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running, and is the link's token this machine's?"));
+		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running? A page whose session ended needs a new link: ", h("code", {}, "comms-chat-team-wui link"), "."));
 		return;
 	}
 	client = newClient(connection);

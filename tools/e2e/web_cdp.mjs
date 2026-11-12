@@ -52,10 +52,10 @@ const press = async (key, code, keyCode, text) => {
 await send("Runtime.enable");
 await send("Page.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
-await send("Page.navigate", { url: url.replace("/#", "/?debug#") });
+await send("Page.navigate", { url: url + "&debug" }); // a launch link: ...?launch=…; Launch keeps the rest of the query
 const shown = await waitFor("the channels and messages", `!!document.querySelector('.channel') && document.body.innerText.includes('hello from bob')`);
 console.log("page shows channels and bob's message:", shown);
-console.log("token gone from the address bar:", await evaluate(`!location.hash.includes('token')`));
+console.log("launch token gone from the address bar:", await evaluate(`!location.search.includes('launch=')`));
 await shot("1-first.png");
 
 // Send with Enter.

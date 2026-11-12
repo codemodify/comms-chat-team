@@ -158,7 +158,8 @@ Done and committed (see `git log`):
   one file (clientconf, which the web UI reads as the other UIs do).
 - `web` is now only `"off"` (no web UI: the daemon takes no pages, the
   web UI does not start); an address in it, from older settings, is read
-  as `wui.listen`. `comms-chat-teamd web` prints the web UI's link.
+  as `wui.listen`. `comms-chat-teamd web` prints the web UI's link
+  (since R112, 2026-11-13: a launch link; the web token is gone, below).
 - R47: comms-chat-team-wui's proxy sets the Forwarded header for each
   browser (networking-http-server's `Forward`), and the daemon's
   `webClients` take it from the loopback interface (clienthost's
@@ -172,7 +173,8 @@ Done and committed (see `git log`):
 - `tools/e2e/web.sh` starts ana's `comms-chat-team-wui` beside her
   daemon; it was not run in this session (it opens Chromium).
 - Run it: `comms-chat-teamd serve`, then `comms-chat-team-wui`, then
-  open the link `comms-chat-teamd web` prints.
+  `comms-chat-team-wui open` (or the link it, `comms-chat-team-wui link`
+  or `comms-chat-teamd web` prints).
 
 ## Next, in order
 1. (Done 2026-11-12: the owner answered the nine sign-in questions; see
@@ -367,3 +369,15 @@ readme's "signing in"):
 - docs/design.md, docs/bridges.md and this file pointed at goframework-gaps.md, which is gone: now the ledger (app-requests.md), the old numbers named as the retired file's.
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race` of the five cmd packages (only teamd has tests).
 - Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products, like office-calculator's and comms-mail's research images; the history-rewrite decision names only those two apps. The WUI also embeds app.js.map (commander-wui stopped doing so).
+
+## R112 (F2) adopted, 2026-11-13: only the owner's user comes in
+- Framework: networking-http-server fdde763 (`Launch`), app-spec f90326d (`transport.TokenFile`). Done the commander way (commanderd 9d5579a, commander-wui 2a06314).
+- comms-chat-teamd: the UIs' listeners (`listen`) take `LocalSockets: true` in place of `Local: true` (the Unix socket admits the user's programs without a token, a wrong one refused; a ws:// given in `listen` wants the token, which `Local` let in from anyone on the machine); `webClients` admits the daemon's token only. The token is `<runtime>/comms-chat-team/comms-chat-teamd.token` (`clientconf.TokenFile`, `Loaded.Token`, made by `transport.TokenFile`, 0600), the daemon's local secret, apart from this device's token on the server (`token` in comms-chat-teamd.json). **The web token is gone**: `<state>/web-token` (made by randomx, carried in the link's `#token=` fragment, kept by the page in sessionStorage and sent in its token subprotocol) is removed at the daemon's start; `webToken` and clientconf's `WebTokenFile`/`WebURL` are gone. The start's serving of the UIs is `serveUIs` (tested). The CLI commands present the token when `listen`'s first address is not a socket.
+- comms-chat-team-wui (internal/webui): every path needs a session (`launch.Require` after Hosts, SecurityHeaders, Recover); cookie `comms-chat-team-wui-<port>`; `POST /logout` behind Origins. The proxy drops the browser's Cookie, Authorization and any token subprotocol (`bearer.…`, named in webui so the WUI does not link the WebSocket transport) and presents the daemon's token in `Authorization`. Link printed at start only when stdout is a terminal; `comms-chat-team-wui link` prints one, `comms-chat-team-wui open` opens one through system-open by a 0600 page `<runtime>/comms-chat-team/comms-chat-team-wui-open.html`; `comms-chat-teamd web` prints one too (`Loaded.LaunchLink`); links signed with `<runtime>/comms-chat-team/comms-chat-team-wui.key`. No browser opened at start.
+- The page (web/src/main.ts): no token any more; it drops an old `#token=` and the sessionStorage copy; "Not connected" says a page whose session ended needs a new link. Rebuilt into internal/webui/frontend with web/build.sh's own tsc and esbuild commands, offline (the bundle reproduced byte for byte from the old source first).
+- GUI, TUI: `--token`; on the socket (the default) none; a ws:// address presents `--token` or the token file's (`Loaded.DaemonToken`). They now read the settings even with `--daemon` (for the runtime folder).
+- **The layering (checked; no owner choice needed):** three secrets, each its own layer. (1) The launch session: the browser is this machine's user's (the person comms-chat-team-wui gave its link), as the socket's 0600 says of the TUI and GUI. (2) The daemon's token: comms-chat-team-wui (and any ws:// UI) is this user's program. (3) This device's token on the team server, from `setup` (password, two-step, passkey, provider): who the user is in the org; untouched. The page's "+ passkey" and its re-authentication still run in the browser against the server, which checks the page's origin (`passkeys.origins`), unchanged: the launch session adds no identity and replaces none. Logging out of the WUI ends the browser's session, not the device's token. A sign-in screen in the UIs (Next step 3) would sit on layer 3, behind layers 1-2. Written in the readme ("the web UI").
+- Tests: cmd/comms-chat-teamd TestOnlyTheUserComesIn (socket: none admitted, wrong refused; listen's ws:// and webClients: none, wrong, the old web token refused, the file's admitted; the file 0600; the old web-token file removed); internal/webui TestTheSession (401 everywhere and on the WebSocket without a session, the daemon not reached; a link once, another key's refused; cookie name and flags; cross-origin 403; the daemon gets `Authorization: Bearer <token>`, no Cookie; cross-site logout 403; logout ends it), TestTheDaemonWantsItsToken; TestOnlyThePagesOriginReachesTheDaemon now checks the daemon is offered no token subprotocol; the older webui tests sign in first; clientconf TestTheTokenAndTheLinks; comms-chat-team-wui TestTheOpenPage. Mutations caught: Require out (7), Cookie kept, Authorization not set, Authorization not dropped, token subprotocol kept; teamd `Local` in place of `LocalSockets`.
+- tools/e2e/web.sh and web_cdp.mjs follow the launch link (`comms-chat-team-wui link`; a spent link and no session refused); **not run** (Chromium).
+- Checks: vet linux, windows, darwin, freebsd; `go test -race` of every package, one at a time; goframework footprint --check passes.
+- Not done: a "Sign out" item in the page (POST /logout exists; commander left it as an owner question too).

@@ -45,7 +45,7 @@ func TestTheDaemonIsToldTheBrowsersAddress(t *testing.T) {
 	defer cancel()
 	browser := ""
 	conn, err := ws.Dial(ctx, "ws://"+address+"/clients", ws.Subprotocols(plugin.Subprotocol),
-		ws.Header(http.Header{"Forwarded": {"for=192.0.2.66"}, "X-Forwarded-For": {"192.0.2.66"}}),
+		ws.Header(http.Header{"Forwarded": {"for=192.0.2.66"}, "X-Forwarded-For": {"192.0.2.66"}, "Cookie": sessionHeader(signInTo(t, handler, address))["Cookie"]}),
 		ws.DialWith(func(ctx context.Context) (net.Conn, error) {
 			connection, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
 			if err == nil {

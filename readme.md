@@ -19,7 +19,7 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 | `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket (the web UI's pages over a loopback WebSocket, through `comms-chat-team-wui`) |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
-| `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client, and its link carries this machine's web token |
+| `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client; the person given its launch link (`comms-chat-team-wui link`) comes in |
 | `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
 
 # layout
@@ -482,18 +482,41 @@ daemon, while another is open.
 
 # the web UI
 `comms-chat-team-wui` serves it on `127.0.0.1:7482`, with the client
-daemon serving; its link carries this machine's web token, which the page
-keeps for the session and takes out of the address bar:
+daemon serving, to the person given its link: it prints one when started
+on a terminal, and while it runs
 
 ```sh
 bin/comms-chat-team-wui &
-bin/comms-chat-teamd web      # http://127.0.0.1:7482/#token=ccw_…
+bin/comms-chat-team-wui link   # http://127.0.0.1:7482/?launch=…, good once, for ten minutes
+bin/comms-chat-team-wui open   # opens one in the default browser
 ```
 
+(`comms-chat-teamd web` prints one too). The browser exchanges the link
+for a session cookie (`comms-chat-team-wui-<port>`, HttpOnly,
+SameSite=Strict), which ends after 12 hours unused, 7 days at most, or at
+`POST /logout` (goframework's networking-http-server `Launch`). The links
+are signed with `comms-chat-team-wui.key` in the runtime folder; `open`
+goes through a page there, so a link is on no command line. The page
+holds no secret.
+
 The page's WebSocket (`/clients`, beside the page: one origin) goes on to
-the client daemon's `ws://127.0.0.1:7481/clients`, which admits that
-token only, and only from the page's origin: other users of the machine,
-and other sites in the browser, are refused. The web UI answers only to
+the client daemon's `ws://127.0.0.1:7481/clients`, which admits only the
+daemon's token, `comms-chat-teamd.token` in the runtime folder (only the
+user may read it), which comms-chat-team-wui presents, never the
+browser's cookie, and only from the page's origin: other users of the
+machine, and other sites in the browser, are refused. The daemon's Unix
+socket admits the user's programs (the terminal and desktop UIs, the
+commands) without a token; a ws:// address given in `listen` wants the
+token too, which the UIs present (`--token` gives another).
+
+Two sign-ins, one over the other: the web UI's session says only that the
+browser is this machine's user's, as the socket's permissions say it of
+the terminal and desktop UIs. Who that user is in the org is the server's
+business, as before: the client daemon acts with this device's token
+(`setup`: a password, a passkey, a provider), and the page's "+ passkey"
+and its re-authentication go to the server, which checks the page's
+origin (the passkeys' `origins`). Signing out of the web UI ends the
+browser's session, not the device's token. The web UI answers only to
 its own names (421 to any other: a site whose name was pointed at this
 machine) and passes on only its own page's WebSocket (403); the daemon
 checks the page's origin again. Both take their rule from the same

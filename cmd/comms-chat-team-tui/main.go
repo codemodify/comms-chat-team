@@ -37,6 +37,7 @@ func main() {
 func run() {
 	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
 	daemon := flag.String("daemon", "", "the client daemon's address, instead of the one the settings give")
+	token := flag.String("token", "", "the token the client daemon admits a ws:// UI by, instead of the one in comms-chat-teamd.token in the user's runtime folder")
 	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *version {
@@ -44,19 +45,26 @@ func run() {
 		return
 	}
 
+	loaded, err := clientconf.Load(*configFile)
+	if err != nil {
+		fail(err)
+	}
 	address := *daemon
 	if address == "" {
-		loaded, err := clientconf.Load(*configFile)
-		if err != nil {
-			fail(err)
-		}
 		address = loaded.DaemonAddress()
+	}
+	// the socket needs no token (only this user reaches it); a WebSocket,
+	// which every user of the machine reaches, the daemon's
+	// (comms-chat-teamd.token), unless one is given
+	presented, err := loaded.DaemonToken(address, *token)
+	if err != nil {
+		fail(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	// Reconnect: the UI stays up while the daemon restarts, following on
 	// from the last update it had. The updates go to the UI once it is made.
 	following := &clientapi.Following{}
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Reconnect: true,
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Token: presented, Reconnect: true,
 		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
 	cancel()
 	if err != nil {

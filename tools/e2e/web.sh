@@ -40,15 +40,18 @@ echo '{"kind":"post","id":"p1","author":{"id":"self","self":true},"text":"v2 is 
 echo '{"kind":"comment","id":"c1","parent":"p1","author":{"id":"u1","handle":"alice","name":"Alice"},"text":"Does it import from v1?"}' >> "$ROOT/platform/inbox.jsonl"
 export PLATFORM="$ROOT/platform"
 export IMAGE="$REPO/docs/screenshots/desktop.png"
-URL=$(as ana bin/comms-chat-teamd web)
+URL=$(as ana bin/comms-chat-team-wui link)
 
-echo "-- the WebSocket (through the web UI) refuses a wrong token, and a page of another origin:"
+echo "-- without a session the page and its WebSocket are refused; a launch link is good once:"
+SPENT=$(as ana bin/comms-chat-teamd web)
 node -e '
-const tries = [["wrong token", "ccw_wrong", "http://127.0.0.1:7482"], ["another origin", process.argv[1], "http://evil.example"]];
-for (const [what, token, origin] of tries) {
-	const ws = new WebSocket("ws://127.0.0.1:7482/clients", { headers: { Origin: origin }, protocols: ["v1.app-plugin.goframework.io", "bearer." + Buffer.from(token).toString("base64url")] });
-	await new Promise((resolve) => { ws.onopen = () => { console.log("  " + what + ": OPENED (wrong)"); ws.close(); resolve(); }; ws.onerror = () => { console.log("  " + what + ": refused"); resolve(); }; });
-}' "${URL##*token=}"
+const status = async (url) => (await fetch(url, { redirect: "manual" })).status;
+console.log("  the page, no session: " + (await status("http://127.0.0.1:7482/") === 401 ? "refused" : "SERVED (wrong)"));
+const ws = new WebSocket("ws://127.0.0.1:7482/clients", { headers: { Origin: "http://127.0.0.1:7482" }, protocols: ["v1.app-plugin.goframework.io"] });
+await new Promise((resolve) => { ws.onopen = () => { console.log("  the WebSocket, no session: OPENED (wrong)"); ws.close(); resolve(); }; ws.onerror = () => { console.log("  the WebSocket, no session: refused"); resolve(); }; });
+console.log("  a link, first use: " + (await status(process.argv[1]) === 200 ? "signed in" : "REFUSED (wrong)"));
+console.log("  the same link again: " + (await status(process.argv[1]) === 401 ? "refused" : "TAKEN (wrong)"));
+' "$SPENT"
 
 export MENTION_CMD="cd $REPO && HOME=$ROOT/bob XDG_CONFIG_HOME=$ROOT/bob/c XDG_DATA_HOME=$ROOT/bob/d XDG_STATE_HOME=$ROOT/bob/s XDG_RUNTIME_DIR=$RUN/bob COMMS_CHAT_TEAMD_WEB=off bin/comms-chat-teamd send --channel random --text '@ana are you joining? Table for six at noon.'"
 export DM_CMD="cd $REPO && HOME=$ROOT/bob XDG_CONFIG_HOME=$ROOT/bob/c XDG_DATA_HOME=$ROOT/bob/d XDG_STATE_HOME=$ROOT/bob/s XDG_RUNTIME_DIR=$RUN/bob COMMS_CHAT_TEAMD_WEB=off bin/comms-chat-teamd dm --to ana --text \"yes, what's up?\""

@@ -4,7 +4,10 @@
 // desktop, web) over goframework.io's application protocol: the terminal
 // and desktop UIs on a Unix socket only this user reaches, the web UI's
 // pages on a loopback WebSocket, which comms-chat-team-wui passes them on
-// to, admitting the web token only. comms-chat-team-wui serves the page.
+// to. Only this user's programs come in: through the socket without a
+// token, over a WebSocket with the daemon's token, comms-chat-teamd.token
+// in the runtime folder, which only this user may read (goframework R112).
+// comms-chat-team-wui serves the page, to the person given its link.
 //
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --handle ana
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --token <device token>
@@ -56,9 +59,9 @@ import (
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
+	logspec "goframework.io/logging-spec"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
-	randomx "goframework.io/xtend-random"
 )
 
 // Version is the client daemon's version; a release may set it with
@@ -165,7 +168,7 @@ func commands() (*cliflags.Command, error) {
 		signInWith,
 		passkey,
 		&cliflags.Command{Name: "sign-in-methods", Description: "List how you may sign in: password, two-step, providers, passkeys", Handler: signInMethods},
-		&cliflags.Command{Name: "web", Description: "Print the web UI's link, with this machine's web token", Handler: printWeb},
+		&cliflags.Command{Name: "web", Description: "Print a link to the web UI, good once, for ten minutes (as comms-chat-team-wui link)", Handler: printWeb},
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
 		&cliflags.Command{Name: "join", Description: "Join a public channel", Flags: &JoinFlags{}, Handler: join},
@@ -421,38 +424,51 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 			thisRef.client.Close()
 		}
 	}()
-	info := protocol.Info{Name: a.Name, Version: a.Version}
-	// The terminal and desktop UIs: this user's socket, which only this
-	// user reaches.
-	thisRef.clients = thisRef.client.Clients(clienthost.ClientsConfig{Listen: settings.Listen, Local: true})
-	if err := thisRef.clients.Start(ctx, info, a.LogPipe()); err != nil {
+	if err := thisRef.serveUIs(ctx, settings, protocol.Info{Name: a.Name, Version: a.Version}, a.LogPipe(), a.Log.Infof); err != nil {
 		return err
-	}
-	for _, address := range thisRef.clients.Addresses() {
-		a.Log.Infof("serving the UIs at %s", address)
-	}
-	if settings.Web != "off" {
-		// The web UI's pages, which comms-chat-team-wui passes on: a
-		// WebSocket on the loopback interface, which every program on the
-		// machine reaches, so it admits the web token only, from the pages'
-		// origins; comms-chat-team-wui says where each browser is (R47).
-		token, err := webToken(thisRef.loaded)
-		if err != nil {
-			return err
-		}
-		thisRef.web = thisRef.client.Clients(clienthost.ClientsConfig{
-			Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
-			Proxies: clienthost.Proxies{Trusted: []string{clienthost.Loopback}},
-		})
-		if err := thisRef.web.Start(ctx, info, a.LogPipe()); err != nil {
-			return fmt.Errorf("serving the web UI's pages at %s: %w", settings.WebClients, err)
-		}
-		for _, address := range thisRef.web.Addresses() {
-			a.Log.Infof("serving the web UI's pages at %s, through comms-chat-team-wui (%s web prints its link)", address, Name)
-		}
 	}
 	thisRef.client.Start()
 	started = true
+	return nil
+}
+
+// serveUIs serves the UIs. The terminal and desktop UIs: this user's
+// socket, which only this user reaches, admits them without a token
+// (LocalSockets); any other listener given (ws://) wants the daemon's
+// token (clientconf's Token). The web UI's pages, which
+// comms-chat-team-wui passes on: a WebSocket on the loopback interface,
+// which every program on the machine reaches, so it admits the daemon's
+// token only, which comms-chat-team-wui presents, from the pages'
+// origins; comms-chat-team-wui says where each browser is (R47).
+func (thisRef *daemon) serveUIs(ctx context.Context, settings Config, info protocol.Info, log logspec.Logger, infof func(string, ...any)) error {
+	token, err := thisRef.loaded.Token()
+	if err != nil {
+		return err
+	}
+	// the web token of older versions, which the page's link carried: the
+	// daemon's token replaces it
+	os.Remove(filepath.Join(thisRef.loaded.Places.State, "web-token"))
+	thisRef.clients = thisRef.client.Clients(clienthost.ClientsConfig{Listen: settings.Listen, LocalSockets: true,
+		Tokens: map[string]string{token: "owner"}})
+	if err := thisRef.clients.Start(ctx, info, log); err != nil {
+		return err
+	}
+	for _, address := range thisRef.clients.Addresses() {
+		infof("serving the UIs at %s", address)
+	}
+	if settings.Web == "off" {
+		return nil
+	}
+	thisRef.web = thisRef.client.Clients(clienthost.ClientsConfig{
+		Listen: []string{settings.WebClients}, Origins: settings.Origins, Tokens: map[string]string{token: "web"},
+		Proxies: clienthost.Proxies{Trusted: []string{clienthost.Loopback}},
+	})
+	if err := thisRef.web.Start(ctx, info, log); err != nil {
+		return fmt.Errorf("serving the web UI's pages at %s: %w", settings.WebClients, err)
+	}
+	for _, address := range thisRef.web.Addresses() {
+		infof("serving the web UI's pages at %s, through comms-chat-team-wui (comms-chat-team-wui link prints its link)", address)
+	}
 	return nil
 }
 
@@ -472,22 +488,6 @@ func (thisRef *daemon) stop(ctx context.Context, a *app.Context[Config]) error {
 	return err
 }
 
-// webToken returns the web token, made the first time: the secret the
-// web UI's link carries.
-func webToken(loaded clientconf.Loaded) (string, error) {
-	file := loaded.WebTokenFile()
-	if data, err := os.ReadFile(file); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-		return strings.TrimSpace(string(data)), nil
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	if err := disk.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return "", err
-	}
-	token := "ccw_" + randomx.Token(256)
-	return token, os.WriteFile(file, []byte(token+"\n"), 0o600)
-}
-
 func printWeb(invocation *cliflags.Invocation) error {
 	loaded, err := settings(invocation)
 	if err != nil {
@@ -496,11 +496,11 @@ func printWeb(invocation *cliflags.Invocation) error {
 	if loaded.Web == "off" {
 		return errors.New("the web UI is off (\"web\": \"off\" in the settings)")
 	}
-	token, err := webToken(loaded)
+	link, err := loaded.LaunchLink()
 	if err != nil {
 		return err
 	}
-	fmt.Println(loaded.WebURL(token))
+	fmt.Println(link)
 	return nil
 }
 
@@ -513,9 +513,13 @@ func connect(invocation *cliflags.Invocation) (clientapi.Client, func(), error) 
 		return nil, nil, err
 	}
 	address := loaded.DaemonAddress()
+	token, err := loaded.DaemonToken(address, "")
+	if err != nil {
+		return nil, nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version})
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version, Token: token})
 	if err != nil {
 		return nil, nil, fmt.Errorf("reaching the daemon at %s (is %s serve running?): %w", address, Name, err)
 	}
@@ -530,9 +534,13 @@ func follow(invocation *cliflags.Invocation, take func(context.Context, clientap
 		return nil, err
 	}
 	address := loaded.DaemonAddress()
+	token, err := loaded.DaemonToken(address, "")
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version,
+	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "cli", Version: Version, Token: token,
 		Reload: func(ctx context.Context, connection *client.Connection) (protocol.Cursor, error) {
 			state, err := clientapi.NewClient(connection).State(ctx)
 			return clientapi.Cursor(state), err

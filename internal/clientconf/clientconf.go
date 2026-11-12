@@ -6,10 +6,12 @@ package clientconf
 
 import (
 	"fmt"
+	"net"
 	"path/filepath"
 	"strings"
 
 	"goframework.io/app-spec/protocol"
+	"goframework.io/app-spec/protocol/transport"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	httpserver "goframework.io/networking-http-server"
@@ -36,9 +38,10 @@ type Config struct {
 	TLS    protocol.TLSFiles `json:"tls,omitempty"`
 	// Cache is the cache's file; cache.db in the data folder by default.
 	Cache string `json:"cache,omitempty"`
-	// Listen are the addresses the terminal and desktop UIs connect to,
-	// admitted as this user's: a Unix socket in the runtime folder by
-	// default.
+	// Listen are the addresses the terminal and desktop UIs connect to: a
+	// Unix socket in the runtime folder by default, which admits this
+	// user's programs; any other (ws://) wants the daemon's token
+	// (TokenFile's).
 	Listen []string `json:"listen,omitempty"`
 	// Web is "off" for no web UI: the daemon then takes no web pages'
 	// connections, and comms-chat-team-wui does not start. It was where the
@@ -47,8 +50,9 @@ type Config struct {
 	Web string `json:"web,omitempty"`
 	// WebClients is the daemon's WebSocket for the web UI's pages, which
 	// comms-chat-team-wui passes each page's connection on to:
-	// ws://127.0.0.1:7481/clients by default. It admits the web token
-	// only, from the pages of Origins.
+	// ws://127.0.0.1:7481/clients by default. It admits the daemon's token
+	// only (TokenFile's, which comms-chat-team-wui presents), from the
+	// pages of Origins.
 	WebClients string `json:"webClients,omitempty"`
 	// Origins are the web UI's pages' origins, which may connect: by
 	// default those of WUI's address and names (httpserver.OriginsOf), the
@@ -138,17 +142,65 @@ func (thisRef Loaded) DaemonAddress() string {
 	return thisRef.Listen[0]
 }
 
-// WebTokenFile is where the web token is kept: the secret the web UI's
-// link carries, so that a page is this user's and no other's on the
-// machine.
-func (thisRef Loaded) WebTokenFile() string { return filepath.Join(thisRef.Places.State, "web-token") }
+// TokenFile is the daemon's token file's name in the runtime folder: the
+// token the user's programs present over a WebSocket of the daemon's
+// (webClients, a ws:// in listen), which every user of the machine
+// reaches; its Unix socket needs none (goframework R112).
+const TokenFile = "comms-chat-teamd.token"
 
-// WebURL is the web UI's link, with its token: comms-chat-team-wui's
-// address.
-func (thisRef Loaded) WebURL(token string) string {
-	host := thisRef.WUI.Listen
-	if strings.HasPrefix(host, ":") {
-		host = "127.0.0.1" + host
+// KeyFile holds the key comms-chat-team-wui's launch links are signed
+// with, in the runtime folder, so that comms-chat-team-wui link and
+// comms-chat-teamd web make links the running comms-chat-team-wui takes.
+const KeyFile = "comms-chat-team-wui.key"
+
+// Token is the token the daemon admits its WebSocket clients by: the one
+// in TokenFile in the runtime folder, made when missing (app-spec's
+// transport.TokenFile: only the user may read it). It is the daemon's
+// local secret, not this device's token on the server (Token).
+func (thisRef Loaded) Token() (string, error) {
+	return transport.TokenFile(filepath.Join(thisRef.Places.Runtime, TokenFile))
+}
+
+// DaemonToken is the token a UI presents to the daemon at address: given,
+// when one is; none for a Unix socket, which only the user reaches and
+// which admits the user's programs without one (a token there is checked,
+// and a wrong one refused); else Token's.
+func (thisRef Loaded) DaemonToken(address, given string) (string, error) {
+	if given != "" || strings.HasPrefix(address, "unix://") {
+		return given, nil
 	}
-	return "http://" + host + "/#token=" + token
+	return thisRef.Token()
+}
+
+// LaunchKey is the key comms-chat-team-wui's launch links are signed with:
+// KeyFile's in the runtime folder, made when missing, only the user may
+// read it.
+func (thisRef Loaded) LaunchKey() ([]byte, error) {
+	key, err := transport.TokenFile(filepath.Join(thisRef.Places.Runtime, KeyFile))
+	return []byte(key), err
+}
+
+// PageAddress is the web UI's address for a link, from where it listens
+// (WUI.Listen): an address of every interface (0.0.0.0, ::, none) is
+// reached at 127.0.0.1.
+func (thisRef Loaded) PageAddress() string {
+	host, port, err := net.SplitHostPort(thisRef.WUI.Listen)
+	if err != nil {
+		return "http://" + thisRef.WUI.Listen + "/"
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/"
+}
+
+// LaunchLink is a new link to the web UI, signed with LaunchKey's key:
+// good once, for ten minutes, while comms-chat-team-wui runs
+// (networking-http-server's Launch).
+func (thisRef Loaded) LaunchLink() (string, error) {
+	key, err := thisRef.LaunchKey()
+	if err != nil {
+		return "", err
+	}
+	return httpserver.LaunchLink(key, thisRef.PageAddress())
 }
