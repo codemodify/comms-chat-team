@@ -37,6 +37,7 @@ package webui
 import (
 	"embed"
 	"fmt"
+	"html"
 	"io/fs"
 	"net"
 	"net/http"
@@ -77,6 +78,14 @@ type Config struct {
 	// (comms-chat-teamd.token), read at each connection passed on; nil:
 	// none presented.
 	Token func() (string, error)
+	// DaemonState, when given, says how starting the client daemon stands
+	// (comms-chat-team-wui starts it when it is not running, goframework
+	// R114): "" once it runs; else what the page shows in its place, a
+	// step ("Starting comms-chat-teamd…") or, failed, why. The page's
+	// address then answers with that, and Retry, until the daemon runs.
+	DaemonState func() (status string, failed bool)
+	// Retry starts the daemon again after a failure (POST /daemon/retry).
+	Retry func()
 }
 
 // Server is the web UI's handler.
@@ -135,10 +144,52 @@ func New(config Config) (server *Server, err error) {
 	}
 	origins := httpserver.Origins(httpserver.OriginsOf(config.Listen, config.Hosts...)...)
 	mux := httpserver.NewMux(httpserver.Hosts(names...), httpserver.SecurityHeaders(""), httpserver.Recover(nil), launch.Require)
-	mux.Handle("GET /", page)
+	mux.Handle("GET /", daemonGate(config.DaemonState, page))
+	if config.Retry != nil {
+		mux.Handle("POST /daemon/retry", origins(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			config.Retry()
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+		})))
+	}
 	mux.Handle("GET /clients", origins(proxy(target, config.Token, config.Log)))
 	mux.Handle("POST /logout", origins(launch.Logout()))
 	return &Server{handler: mux, launch: launch}, nil
+}
+
+// daemonGate serves the page, or, at its address while the client daemon
+// is starting or could not be, a page saying so: a step, refreshed every
+// two seconds; a failure with its reason, what to do by hand and Retry.
+// No script: PagePolicy holds.
+func daemonGate(state func() (string, bool), page http.Handler) http.Handler {
+	if state == nil {
+		return page
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		status, failed := "", false
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			status, failed = state()
+		}
+		if status == "" {
+			page.ServeHTTP(w, r)
+			return
+		}
+		var body strings.Builder
+		body.WriteString("<!doctype html><meta charset=utf-8><title>comms-chat-team</title>")
+		if failed {
+			body.WriteString("<h1>comms-chat-team cannot reach its client daemon</h1><p>")
+			body.WriteString(html.EscapeString(status))
+			body.WriteString("</p><p>comms-chat-teamd runs the client side: it is started next to comms-chat-team-wui or from PATH, or as your user service. To set it up by hand: comms-chat-teamd setup --server &lt;address&gt; --handle &lt;you&gt;, then comms-chat-teamd serve.</p>")
+			body.WriteString("<form method=post action=/daemon/retry><button>Retry</button></form>")
+		} else {
+			body.WriteString("<meta http-equiv=refresh content=2><h1>comms-chat-team</h1><p>")
+			body.WriteString(html.EscapeString(status))
+			body.WriteString("</p>")
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintln(w, body.String())
+	})
 }
 
 // proxy passes the page's WebSocket on to the daemon with the page's Origin

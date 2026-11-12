@@ -5,6 +5,11 @@
 //	comms-chat-team [--config file] [--daemon unix:///…/client.sock] [--light]
 //	comms-chat-team --headless shot.png   # paints offscreen once the org is read, writes the PNG
 //
+// It starts comms-chat-teamd when it is not running (the user's service,
+// else the program next to this one or on PATH: goframework's
+// app-plugin/client/ensure, R114), saying so in the window, and why when
+// it cannot, with Retry.
+//
 // The look is the one every desktop-ui program on the machine shares
 // (look.json), followed while it changes.
 package main
@@ -19,6 +24,7 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	"github.com/codemodify/comms-chat-team/internal/gui"
+	"github.com/codemodify/comms-chat-team/internal/startd"
 	client "goframework.io/app-plugin/client"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
 	ui "goframework.io/desktop-ui"
@@ -46,33 +52,6 @@ func main() {
 		return
 	}
 
-	loaded, err := clientconf.Load(*configFile)
-	if err != nil {
-		fail(err)
-	}
-	address := *daemon
-	if address == "" {
-		address = loaded.DaemonAddress()
-	}
-	// the socket needs no token (only this user reaches it); a WebSocket,
-	// which every user of the machine reaches, the daemon's
-	// (comms-chat-teamd.token), unless one is given
-	presented, err := loaded.DaemonToken(address, *token)
-	if err != nil {
-		fail(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	// Reconnect: the window stays up while the daemon restarts, following
-	// on from the last update it had. The updates go to it once it is made.
-	following := &clientapi.Following{}
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "desktop", Version: Version, Token: presented, Reconnect: true,
-		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
-	cancel()
-	if err != nil {
-		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
-	}
-	defer connection.Close()
-
 	for _, note := range []string{style.MissingThemeNote(style.LoadAppearance().Name)} {
 		if note != "" {
 			fmt.Fprintln(os.Stderr, "comms-chat-team:", note)
@@ -87,26 +66,78 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	view := gui.New(clientapi.NewClient(connection), a.Post)
-	following.Set(view)
-	defer view.Close()
 	// Desktop notifications (the notification portal, or the desktop's
 	// server); a click on one opens its conversation.
 	notifier := platform.NewNotifier(platform.NotifierOptions{AppName: "comms-chat-team", DesktopEntry: "comms-chat-team"})
-	view.SetNotifier(func(title, body string, open func()) {
-		notifier.Send(platform.DesktopNotification{Title: title, Body: body, IconName: "mail-message-new",
-			Actions:    []platform.NotificationAction{{ID: "open", Label: "Open"}},
-			OnActivate: func(string) { a.Post(open); win.Raise() },
-		})
-	})
-	win.SetContent(view.Root())
-	view.Start()
+
+	// The window first, then the daemon: started when it is not running
+	// (goframework R114), then connected; the window says each step, and
+	// why it failed, with Retry.
+	var (
+		connection *client.Connection
+		view       *gui.GUI
+		failure    error
+		connect    func()
+	)
+	connect = func() {
+		failure = nil
+		win.SetContent(gui.Startup("Connecting to comms-chat-teamd…"))
+		go func() {
+			loaded, address, presented, err := target(*configFile, *daemon, *token)
+			if err == nil {
+				err = startd.Ensure(context.Background(), loaded, *configFile, address, func() {
+					a.Post(func() { win.SetContent(gui.Startup(startd.Starting)) })
+				})
+			}
+			// Reconnect: the window stays up while the daemon restarts,
+			// following on from the last update it had. The updates go to
+			// the view once it is made.
+			following := &clientapi.Following{}
+			var made *client.Connection
+			if err == nil {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				made, err = client.Connect(ctx, client.Options{Address: address, Name: "desktop", Version: Version, Token: presented, Reconnect: true,
+					Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
+				cancel()
+				if err != nil {
+					err = fmt.Errorf("reaching the client daemon at %s: %w", address, err)
+				}
+			}
+			a.Post(func() {
+				if err != nil {
+					failure = err
+					win.SetContent(gui.StartupFailed(err.Error(), connect))
+					return
+				}
+				connection = made
+				view = gui.New(clientapi.NewClient(connection), a.Post)
+				following.Set(view)
+				view.SetNotifier(func(title, body string, open func()) {
+					notifier.Send(platform.DesktopNotification{Title: title, Body: body, IconName: "mail-message-new",
+						Actions:    []platform.NotificationAction{{ID: "open", Label: "Open"}},
+						OnActivate: func(string) { a.Post(open); win.Raise() },
+					})
+				})
+				win.SetContent(view.Root())
+				view.Start()
+			})
+		}()
+	}
+	connect()
+	defer func() {
+		if view != nil {
+			view.Close()
+		}
+		if connection != nil {
+			connection.Close()
+		}
+	}()
 
 	if *headless != "" {
 		// No run loop offscreen: run what the view posts until it shows
 		// the org, then paint.
-		deadline := time.Now().Add(15 * time.Second)
-		for !view.Ready() && time.Now().Before(deadline) {
+		deadline := time.Now().Add(30 * time.Second)
+		for failure == nil && (view == nil || !view.Ready()) && time.Now().Before(deadline) {
 			a.DrainPosted()
 			time.Sleep(20 * time.Millisecond)
 		}
@@ -115,11 +146,31 @@ func main() {
 			fail(err)
 		}
 		fmt.Println("wrote", *headless)
+		if failure != nil {
+			fail(failure)
+		}
 		return
 	}
 	if err := a.Run(); err != nil {
 		fail(err)
 	}
+}
+
+// target is where the daemon is, from the settings unless --daemon gives
+// it, and the token to present there: none for the socket (only this user
+// reaches it); for a WebSocket, which every user of the machine reaches,
+// the daemon's (comms-chat-teamd.token), unless one is given.
+func target(configFile, daemon, token string) (clientconf.Loaded, string, string, error) {
+	loaded, err := clientconf.Load(configFile)
+	if err != nil {
+		return loaded, "", "", fmt.Errorf("the settings: %w", err)
+	}
+	address := daemon
+	if address == "" {
+		address = loaded.DaemonAddress()
+	}
+	presented, err := loaded.DaemonToken(address, token)
+	return loaded, address, presented, err
 }
 
 func fail(err error) {

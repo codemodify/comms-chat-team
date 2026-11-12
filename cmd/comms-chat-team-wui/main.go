@@ -25,6 +25,12 @@
 // in the runtime folder, which only the user may read. The page's
 // connection goes on to the daemon with the daemon's token
 // (comms-chat-teamd.token beside it), never the browser's cookie.
+//
+// It starts comms-chat-teamd when it is not running (the user's service,
+// else the program next to this one or on PATH: goframework's
+// app-plugin/client/ensure, R114); until it runs, the page's address says
+// how that stands, and why it failed, with Retry, and the program serves
+// on.
 package main
 
 import (
@@ -37,9 +43,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/startd"
 	"github.com/codemodify/comms-chat-team/internal/webui"
 	app "goframework.io/app-as-service"
 	logconfig "goframework.io/logging-config"
@@ -77,6 +85,23 @@ func main() {
 
 	var listener net.Listener
 	var web *httpserver.Server
+	// the client daemon, started when it is not running (goframework
+	// R114): the page says how that stands, and why it failed, with Retry;
+	// this program serves on meanwhile
+	daemon := &daemonState{status: "Connecting to comms-chat-teamd…"}
+	daemon.ensure = func() {
+		if !daemon.begin() {
+			return
+		}
+		go func() {
+			err := startd.Ensure(context.Background(), loaded, *configFile, loaded.DaemonAddress(), func() { daemon.set(startd.Starting, false) })
+			if err != nil {
+				daemon.set(err.Error(), true)
+				return
+			}
+			daemon.set("", false)
+		}()
+	}
 	app.Run(app.App[clientconf.Config]{
 		Name:    "comms-chat-team-wui",
 		Version: Version,
@@ -89,7 +114,8 @@ func main() {
 				return err
 			}
 			handler, err := webui.New(webui.Config{Daemon: settings.WebClients, Page: webui.Files, Log: a.Log.Warningf,
-				Listen: settings.WUI.Listen, Hosts: settings.WUI.Hosts, Key: key, Token: loaded.Token})
+				Listen: settings.WUI.Listen, Hosts: settings.WUI.Hosts, Key: key, Token: loaded.Token,
+				DaemonState: daemon.state, Retry: daemon.ensure})
 			if err != nil {
 				return err
 			}
@@ -97,6 +123,7 @@ func main() {
 				return fmt.Errorf("serving the web UI at %s: %w", settings.WUI.Listen, err)
 			}
 			web = &httpserver.Server{HTTP: &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}}
+			daemon.ensure()
 			a.Log.Infof("serving the web UI at http://%s/, comms-chat-teamd at %s", listener.Addr(), settings.WebClients)
 			// the link is printed where only the person sees it: a terminal,
 			// not a log or a service's journal
@@ -120,6 +147,46 @@ func main() {
 			return web.Shutdown(ctx)
 		},
 	})
+}
+
+// daemonState is how starting the client daemon stands, for the page.
+type daemonState struct {
+	lock     sync.Mutex
+	status   string // "" once it runs
+	failed   bool
+	starting bool // an ensure in flight
+	ensure   func()
+}
+
+// begin marks an ensure in flight: false when one already is.
+func (thisRef *daemonState) begin() bool {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	if thisRef.starting {
+		return false
+	}
+	thisRef.starting = true
+	if thisRef.failed {
+		thisRef.status, thisRef.failed = "Connecting to comms-chat-teamd…", false
+	}
+	return true
+}
+
+// set is a step (failed false, an ensure still in flight unless status is
+// ""), or the end of one.
+func (thisRef *daemonState) set(status string, failed bool) {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	thisRef.status, thisRef.failed = status, failed
+	if failed || status == "" {
+		thisRef.starting = false
+	}
+}
+
+func (thisRef *daemonState) state() (string, bool) {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	return thisRef.status, thisRef.failed
 }
 
 // giveLink prints a new launch link ("link"), or opens it in the default

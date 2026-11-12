@@ -6,7 +6,10 @@
 //
 // The daemon's address is read from the client side's settings
 // (comms-chat-teamd.json in the user's config folder for
-// "comms-chat-team"), unless --daemon gives it.
+// "comms-chat-team"), unless --daemon gives it. It starts comms-chat-teamd
+// when it is not running (the user's service, else the program next to
+// this one or on PATH: goframework's app-plugin/client/ensure, R114),
+// saying so on the screen, and why when it cannot, with Retry.
 package main
 
 import (
@@ -18,6 +21,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/startd"
 	"github.com/codemodify/comms-chat-team/internal/tui"
 	client "goframework.io/app-plugin/client"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
@@ -45,40 +49,75 @@ func run() {
 		return
 	}
 
-	loaded, err := clientconf.Load(*configFile)
-	if err != nil {
+	// The screen first, then the daemon: started when it is not running
+	// (goframework R114), then connected; the screen says each step, and
+	// why it failed, with Retry.
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
+	host := tui.NewHost("Connecting to comms-chat-teamd…")
+	var connection *client.Connection
+	defer func() {
+		if connection != nil {
+			connection.Close()
+		}
+	}()
+	var connect func()
+	connect = func() {
+		host.Starting("Connecting to comms-chat-teamd…")
+		app.Go(func(ctx context.Context) {
+			loaded, address, presented, err := target(*configFile, *daemon, *token)
+			if err == nil {
+				err = startd.Ensure(ctx, loaded, *configFile, address, func() {
+					app.Do(func() { host.Starting(startd.Starting) })
+				})
+			}
+			// Reconnect: the UI stays up while the daemon restarts,
+			// following on from the last update it had. The updates go to
+			// the view once it is made.
+			following := &clientapi.Following{}
+			var made *client.Connection
+			if err == nil {
+				dial, cancel := context.WithTimeout(ctx, 10*time.Second)
+				made, err = client.Connect(dial, client.Options{Address: address, Name: "tui", Version: Version, Token: presented, Reconnect: true,
+					Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
+				cancel()
+				if err != nil {
+					err = fmt.Errorf("reaching the client daemon at %s: %w", address, err)
+				}
+			}
+			app.Do(func() {
+				if err != nil {
+					host.Failed(err.Error(), connect)
+					return
+				}
+				connection = made
+				view := tui.New(app, clientapi.NewClient(connection))
+				following.Set(view)
+				host.Show(view.Root())
+				view.Start()
+			})
+		})
+	}
+	app.Do(connect)
+	if err := app.Run(host.Root()); err != nil {
 		fail(err)
 	}
-	address := *daemon
+}
+
+// target is where the daemon is, from the settings unless --daemon gives
+// it, and the token to present there: none for the socket (only this user
+// reaches it); for a WebSocket, which every user of the machine reaches,
+// the daemon's (comms-chat-teamd.token), unless one is given.
+func target(configFile, daemon, token string) (clientconf.Loaded, string, string, error) {
+	loaded, err := clientconf.Load(configFile)
+	if err != nil {
+		return loaded, "", "", fmt.Errorf("the settings: %w", err)
+	}
+	address := daemon
 	if address == "" {
 		address = loaded.DaemonAddress()
 	}
-	// the socket needs no token (only this user reaches it); a WebSocket,
-	// which every user of the machine reaches, the daemon's
-	// (comms-chat-teamd.token), unless one is given
-	presented, err := loaded.DaemonToken(address, *token)
-	if err != nil {
-		fail(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	// Reconnect: the UI stays up while the daemon restarts, following on
-	// from the last update it had. The updates go to the UI once it is made.
-	following := &clientapi.Following{}
-	connection, err := client.Connect(ctx, client.Options{Address: address, Name: "tui", Version: Version, Token: presented, Reconnect: true,
-		Reload: following.Reload, Connected: following.Connected}, following.Parts()...)
-	cancel()
-	if err != nil {
-		fail(fmt.Errorf("reaching the client daemon at %s (is comms-chat-teamd serve running?): %w", address, err))
-	}
-	defer connection.Close()
-
-	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
-	view := tui.New(app, clientapi.NewClient(connection))
-	following.Set(view)
-	app.Do(view.Start)
-	if err := app.Run(view.Root()); err != nil {
-		fail(err)
-	}
+	presented, err := loaded.DaemonToken(address, token)
+	return loaded, address, presented, err
 }
 
 func fail(err error) {
