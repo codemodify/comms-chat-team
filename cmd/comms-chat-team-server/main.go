@@ -175,10 +175,8 @@ type TokenFlags struct {
 }
 
 func main() {
-	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
-		fmt.Println(Name, Version)
-		return
-	}
+	// --version answers before the configuration is read (goframework R105).
+	app.AnswerVersion(Name, Version)
 	if err := cliflags.Execute(commands); err != nil {
 		fmt.Fprintln(os.Stderr, Name+":", err)
 		os.Exit(1)
