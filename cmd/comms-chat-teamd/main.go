@@ -61,8 +61,9 @@ import (
 	randomx "goframework.io/xtend-random"
 )
 
-// Version is the client daemon's version.
-const Version = "0.1.0-dev"
+// Version is the client daemon's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
 
 // Name names the program.
 const Name = "comms-chat-teamd"
@@ -119,6 +120,10 @@ type ReceiptsFlags struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println(Name, Version)
+		return
+	}
 	if err := cliflags.Execute(commands); err != nil {
 		fmt.Fprintln(os.Stderr, Name+":", err)
 		os.Exit(1)
@@ -154,6 +159,7 @@ func commands() (*cliflags.Command, error) {
 		return nil, err
 	}
 	err := root.AddCommand(
+		&cliflags.Command{Name: "version", Description: "Print the version", Handler: func(*cliflags.Invocation) error { fmt.Println(Name, Version); return nil }},
 		&cliflags.Command{Name: "serve", Description: "Connect to the server and serve the UIs", Handler: serve},
 		&cliflags.Command{Name: "setup", Description: "Sign in (or take a token), and save the server's address and this device's token", Flags: &SetupFlags{}, Handler: setup},
 		password,

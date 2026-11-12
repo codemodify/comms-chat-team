@@ -193,7 +193,8 @@ type Backfiller interface {
 
 **Why inbound is pulled (`Next`) and not pushed as plugin events.**
 goframework.io's plugin events are fire-and-forget, with a bounded queue
-and nothing kept for a peer that is down ([gap #1](../goframework-gaps.md)).
+and nothing kept for a peer that is down (goframework-gaps.md #1, the retired
+file's last version at dd24360).
 A call the core makes, answered with a batch and a cursor, gives
 back-pressure and makes the core the owner of what was received. A
 connector with a live stream (Bluesky Jetstream, Mastodon streaming, the

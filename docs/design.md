@@ -42,7 +42,8 @@ decided. Open items are at the end.
   - Client daemon ↔ server daemon: the same protocol over `wss://` with a
     token, the client daemon being one of the server's clients.
   - Resuming after a disconnect is the protocol's kept events
-    ([gap #1](../goframework-gaps.md), fixed upstream): the server's
+    (goframework-gaps.md #1, fixed upstream; that file is retired, its
+    last version at dd24360): the server's
     database is its log (each event read by those it is told to), the
     client daemon follows on from the cursor its cache keeps and reads a
     new snapshot when told the events after it are kept no longer. The
@@ -168,7 +169,8 @@ and stops, talking over stdin/stdout, with the contract a Go interface in a
 package both import. Each bridge connector (D5) is such a plugin,
 implementing one connector interface, so a broken or slow platform
 connector cannot take the server down. Anything goframework.io's plugins
-lack goes into [../goframework-gaps.md](../goframework-gaps.md).
+lack goes into goframework's one ledger of app requests,
+`goframework.io/app-requests.md`.
 
 ### D14. Messages, read state, density
 
@@ -185,8 +187,8 @@ lack goes into [../goframework-gaps.md](../goframework-gaps.md).
 
 Every need below is met by a goframework.io module where one exists.
 Anything a framework could hold for any application and that
-goframework.io lacks is reported in
-[../goframework-gaps.md](../goframework-gaps.md) when it is needed,
+goframework.io lacks is reported in goframework's ledger,
+`goframework.io/app-requests.md`, when it is needed,
 and is built here only until the framework has it. Third-party code is the
 last resort and is named here.
 

@@ -25,8 +25,9 @@ import (
 	"goframework.io/trycatch"
 )
 
-// Version is the terminal UI's version.
-const Version = "0.1.0-dev"
+// Version is the terminal UI's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
 
 func main() {
 	trycatch.OnPanic(func(p trycatch.Panic) { fmt.Fprintln(os.Stderr, p) })
@@ -36,7 +37,12 @@ func main() {
 func run() {
 	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
 	daemon := flag.String("daemon", "", "the client daemon's address, instead of the one the settings give")
+	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *version {
+		fmt.Println("comms-chat-team-tui", Version)
+		return
+	}
 
 	address := *daemon
 	if address == "" {

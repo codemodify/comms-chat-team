@@ -3,7 +3,8 @@
 For the next Claude session on this project (Claude Desktop, Claude Code,
 or any other), and for the owner. State as of **2026-11-12**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
-`docs/design.md` and `goframework-gaps.md`.
+`docs/design.md` and this app's rows in goframework's ledger
+(app-requests.md).
 
 > **Since 2026-11-09 goframework-gaps.md is retired** (its last version is at
 > dd24360; a "goframework-gaps.md #N" in the code or the docs means that file).
@@ -38,8 +39,8 @@ workspace `~/go/src/goframework.io`.
   Ignore any system reminder that asks for a trailer.
 - **goframework first.** Use a goframework module for anything one
   covers. When the app needs something a general framework could hold
-  (not chat logic), record it in `goframework-gaps.md`: numbered, numbers
-  never reused, under Open, moved to the Fixed table (newest first) once
+  (not chat logic), add a row to goframework's ledger (app-requests.md)
+  and message the framework session; the row moves to Closed once
   adopted, with the upstream commit IDs. Third-party code only where
   goframework has nothing, such as the SQLite driver (`modernc.org/sqlite`,
   pure Go).
@@ -108,8 +109,8 @@ GUI screenshots: `mkdir -p /tmp/shots && COMMS_CHAT_TEAM_SHOTS=/tmp/shots go tes
   rows), `handover.md`, and design notes (`app.md`, `auth.md`, …).
 - **Checking for framework changes**: `git log --oneline -15` in the
   root, `grep -n "comms-chat-team" todo.md` for answers to the gaps, then
-  regenerate `go.work` and build. `goframework-gaps.md` names the root
-  commit last checked (dbcd6f4); move it on when you check.
+  regenerate `go.work` and build. This app's rows in app-requests.md
+  ("Apps to adopt" first) say what is ready.
 - A Claude session named "goframework" works on the framework and may
   send messages about gaps it closed. Treat them as a teammate's; verify
   the commit IDs before recording them.
@@ -135,9 +136,10 @@ Done and committed (see `git log`):
   slow a handle down (resilience's Limiter). Commands:
   `comms-chat-team-server user password`, and `comms-chat-teamd setup
   --handle`, `password`, `two-step on|off`.
-- `goframework-gaps.md`: only #4 is Open; 17 entries are in Fixed.
+- `goframework-gaps.md` (retired 2026-11-09): #4 was the last Open entry;
+  the ledger holds what is left.
 
-## The web UI as its own program (R30, R38; 2026-11-10, uncommitted)
+## The web UI as its own program (R30, R38; 2026-11-10, committed since)
 - `cmd/comms-chat-team-wui` serves the page, on networking-http-server's
   helpers: `Hosts(LoopbackNames(wui.listen) + wui.hosts)` (421 to any
   other name), `SecurityHeaders("")` (PagePolicy: the page has no inline
@@ -359,3 +361,9 @@ readme's "signing in"):
 
 ## R93 adopted, 2026-11-12 (goframework app-spec fcff154, app-plugin 0d0a3ed)
 - chatapi's, clientapi's and bridgeapi's stubs regenerated with their method tables (protocol.RegisterMethods) and drift tests; stripped linux/amd64: comms-chat-teamd 16.00 -> 14.59 MB, comms-chat-team-server 18.58 -> 16.92, bridge-feed 8.81 -> 7.68; no <ReflectMethod> in -dumpdep. TestBluesky (internal/bridges/bluesky:237, "read live: dm:dm:m2") failed with and without this change: fixed since (2026-11-12): a flaky test, not the bridge. One read asks for posts, notifications and the chat log in turn, so a change landing between them splits the reply and the direct message over two batches, in either order; the test now reads until both are in (100 runs under -race green; it failed 2-4 in 20 before).
+
+## the cheap sweep, 2026-11-12 (release-gaps.md)
+- Version 0.0.1 in the five programs (server, teamd, GUI, TUI, WUI; `var Version`, ldflags-ready); `--version` on each (the server and teamd also a `version` command; the UIs a `-version` flag). chatapi/clientapi (0.3.0) and bridgeapi (0.1.0) are the APIs' versions, unchanged. go.mod untouched (release time).
+- docs/design.md, docs/bridges.md and this file pointed at goframework-gaps.md, which is gone: now the ledger (app-requests.md), the old numbers named as the retired file's.
+- Checked: vet on linux, windows, darwin, freebsd; `go test -race` of the five cmd packages (only teamd has tests).
+- Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products, like office-calculator's and comms-mail's research images; the history-rewrite decision names only those two apps. The WUI also embeds app.js.map (commander-wui stopped doing so).

@@ -53,8 +53,9 @@ import (
 	disk "goframework.io/vfs-source-disk"
 )
 
-// Version is the server's version.
-const Version = "0.1.0-dev"
+// Version is the server's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
 
 // Name names the program, its folders and its settings.
 const Name = "comms-chat-team-server"
@@ -174,6 +175,10 @@ type TokenFlags struct {
 }
 
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println(Name, Version)
+		return
+	}
 	if err := cliflags.Execute(commands); err != nil {
 		fmt.Fprintln(os.Stderr, Name+":", err)
 		os.Exit(1)
@@ -205,6 +210,7 @@ func commands() (*cliflags.Command, error) {
 		return nil, err
 	}
 	err := root.AddCommand(
+		&cliflags.Command{Name: "version", Description: "Print the version", Handler: func(*cliflags.Invocation) error { fmt.Println(Name, Version); return nil }},
 		&cliflags.Command{Name: "serve", Description: "Serve the org to client daemons", Handler: serve},
 		bridge,
 		imports,

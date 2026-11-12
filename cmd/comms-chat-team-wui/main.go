@@ -33,12 +33,18 @@ import (
 	httpserver "goframework.io/networking-http-server"
 )
 
-// Version is the web UI's version.
-const Version = "0.1.0-dev"
+// Version is the web UI's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
 
 func main() {
 	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
+	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
+	if *version {
+		fmt.Println("comms-chat-team-wui", Version)
+		return
+	}
 	loaded, err := clientconf.Load(*configFile)
 	if err != nil {
 		fail(err)
