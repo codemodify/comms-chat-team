@@ -390,3 +390,20 @@ readme's "signing in"):
 - WUI (cmd/comms-chat-team-wui): ensures the daemon at its start, in the background, and serves on whatever happens; `webui.Config.DaemonState`/`Retry`: until the daemon runs, `/` answers 503 with the step (refreshed every 2 s, no script) or the failure with a Retry form (`POST /daemon/retry`, behind Origins and the session); the page's files are served all along.
 - Tests: internal/startd TestEnsure (the test's own folders, empty PATH, `--config` so no service is asked: the not-found sentence; another address not started); internal/webui TestTheDaemonsState; internal/tui TestHost; internal/gui TestStartup. No test starts a real daemon or asks the user's service manager.
 - Checks: vet linux, windows, darwin, freebsd; `go test -race` of every package, one at a time. tools/e2e (gui.sh, web.sh) **not run**: they start the daemons on the host (not allowed here); gui.sh's run uses the default address with ana's daemon running, which ensure finds at once.
+
+## the first browser round, 2026-11-12 (desk VM)
+- Headless Chromium 156 in the desk VM (Debian 13), driven over the DevTools protocol from Node 24 (the round's scripts: the coordinating session's scratchpad, wuib/); the programs built for linux/amd64 into that scratchpad, never into bin/; run as an unprivileged user with its own HOME and XDG_RUNTIME_DIR. Collected: console errors, exceptions, failed loads and CSP violations (a securitypolicyviolation listener and Chromium's own log entries).
+- Before goframework app-spec 5ed414d no web UI connected: the page's WebSocket opened (the proxy presents the daemon's token at the handshake) and its plugin.connect, which carries none, was refused "no token or certificate"; clienthost now admits it by the handshake's token (R132). Rebuild the daemon against the workspace.
+- tools/e2e/web.sh's setup, adapted (binaries on PATH), and web_cdp.mjs as it
+  is: every step true (channels, send, receipt, markdown, thread, Ctrl+K,
+  topics, search, mention badge and title, direct message, reaction, edit,
+  delete, file preview, bridged channel with Ctrl+P public); then a new link,
+  a reload keeping the session, POST /logout (the page has no control for
+  it), the page refused. No CSP violation.
+- Fixed (1ddec2c): GET /favicon.ico answered 404 into the page's console.
+- Seen: web.sh starts comms-chat-team-wui right after `comms-chat-teamd serve`;
+  the web UI's first look (ensure) came before teamd listened, it started a
+  second teamd, which exited ("another comms-chat-teamd runs"), and the page
+  stayed on "cannot reach its client daemon" until Retry. The round waits for
+  teamd's port first. Filed for the framework's ensure (goframework ledger
+  R133: probe again for a while when the started daemon says another runs).
