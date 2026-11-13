@@ -185,6 +185,15 @@ func TestTheSession(t *testing.T) {
 	if got := upgrade(t, address, "http://"+address, session); got != http.StatusUnauthorized {
 		t.Errorf("the WebSocket after logout: %d", got)
 	}
+	// what the page asks when its WebSocket is lost: refused, so the page
+	// says the session ended rather than reconnecting
+	probe, _ := http.NewRequest(http.MethodGet, "http://"+address+"/", nil)
+	probe.AddCookie(session)
+	if response, err := noFollow.Do(probe); err != nil {
+		t.Fatal(err)
+	} else if response.Body.Close(); response.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the page after logout: %d, want 401", response.StatusCode)
+	}
 }
 
 // Without the daemon's token (none in Config.Token, or a wrong one), the

@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-12**, branch
+or any other), and for the owner. State as of **2026-11-13**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and this app's rows in goframework's ledger
 (app-requests.md).
@@ -380,7 +380,7 @@ readme's "signing in"):
 - Tests: cmd/comms-chat-teamd TestOnlyTheUserComesIn (socket: none admitted, wrong refused; listen's ws:// and webClients: none, wrong, the old web token refused, the file's admitted; the file 0600; the old web-token file removed); internal/webui TestTheSession (401 everywhere and on the WebSocket without a session, the daemon not reached; a link once, another key's refused; cookie name and flags; cross-origin 403; the daemon gets `Authorization: Bearer <token>`, no Cookie; cross-site logout 403; logout ends it), TestTheDaemonWantsItsToken; TestOnlyThePagesOriginReachesTheDaemon now checks the daemon is offered no token subprotocol; the older webui tests sign in first; clientconf TestTheTokenAndTheLinks; comms-chat-team-wui TestTheOpenPage. Mutations caught: Require out (7), Cookie kept, Authorization not set, Authorization not dropped, token subprotocol kept; teamd `Local` in place of `LocalSockets`.
 - tools/e2e/web.sh and web_cdp.mjs follow the launch link (`comms-chat-team-wui link`; a spent link and no session refused); **not run** (Chromium).
 - Checks: vet linux, windows, darwin, freebsd; `go test -race` of every package, one at a time; goframework footprint --check passes.
-- Not done: a "Sign out" item in the page (POST /logout exists; commander left it as an owner question too).
+- (Done 2026-11-13: the page's Sign out item and its "Session ended" notice; see "WUI sign out" at the end.)
 
 ## R115 (F1) adopted, 2026-11-12: the UIs start the client daemon
 - Framework: app-plugin 44d30b7, `client/ensure` (`ensure.Daemon`) and `client/ensure/userservice`.
@@ -425,3 +425,48 @@ readme's "signing in"):
   gone (filter-repo drops them).
 - .git: 22.5 MB -> 1.4 MB (after `git gc --prune=now`).
 - This section's commit also: team-chat-apps.md without its image lines; visual_layouts.md and messenger-screens/README.md say the images are gone. Checked: `git log --all -- <path>` empty for every removed path, no object of theirs reachable; go build and go vet on linux, windows, darwin, freebsd pass (only documents were removed; no Go file names them).
+
+## WUI sign out, 2026-11-13 (suite queue item 4)
+- **The item:** a "Sign out" button (`id="sign-out"`, its text its
+  accessible name, no keyboard shortcut) in the sidebar, beside the handle,
+  "receipts" and "+ passkey". It sits in web/index.html (hidden) and
+  drawSidebar moves it into the `.me` line. Clicking it POSTs /logout (same
+  origin, credentials same-origin, redirect manual) and then shows the
+  ended notice whatever the answer.
+- **The ended notice:** `#session-ended` (role="alert", in web/index.html,
+  hidden until needed): "Session ended" and "This page's session has ended.
+  To open a new one, run `comms-chat-team-wui open` in a terminal." The
+  program's subcommand is `open` (cmd/comms-chat-team-wui). When it shows,
+  `#root` is emptied and hidden, so no "Connecting…"/"connecting" text is
+  left, and the dialogs are removed.
+- **How an ended session is detected** (web/src/main.ts, "the session"):
+  connect's `onStatus`. On "waiting" or "closed" (the WebSocket was lost, or
+  a dial failed) the page probes `fetch("/", {cache: "no-store", redirect:
+  "manual"})`. A 401, a 403 or an opaque redirect means the session ended.
+  The page then aborts connect's `signal` (no more dials), closes the
+  connection and clears its reload timer; keys and visibility do nothing
+  after that. Any other answer, or a network error (comms-chat-team-wui
+  itself down), means the daemon or the connection is down, and the client
+  goes on reconnecting as before. That covers signed out here or in another
+  tab (Launch's logout ends the proxied WebSocket), comms-chat-team-wui
+  restarted (an unknown cookie), and an expired session. The "Not connected"
+  gate (a refused handshake) no longer sends anyone to
+  `comms-chat-team-wui link`.
+- **Bundle:** first checked that the old source rebuilds the committed
+  app.js byte for byte with web/build.sh's tsc and esbuild, offline,
+  against app-client-typescript at fed14c0 (the client it was built with).
+  The map matched too, except for the client's source paths. Then rebuilt
+  with build.sh against the workspace's client (9f36d67), so the page now
+  also asks for plugin.ready (R129), as comms-mail's does. comms-chat-teamd
+  built from the workspace offers it.
+- **Tests:** internal/webui TestThePageCanSignOut (the embedded page has the
+  item, the notice's exact text naming `comms-chat-team-wui open`, and
+  app.js POSTs /logout, probes with redirect manual and no longer names
+  `comms-chat-team-wui link`; against the old page it fails 11 ways), and
+  TestTheSession now also checks that GET / is 401 after logout (what the
+  page probes). tools/e2e/web_cdp.mjs signs out at its end (the item, the
+  notice, no "connecting", / refused). It was **not run**: it needs
+  Chromium. The coordinator's browser round does it.
+- Checks: go vet ./... on linux, windows, darwin, freebsd (clean);
+  go test -race of internal/webui and cmd/comms-chat-team-wui, one at a
+  time (pass). No other package changed.

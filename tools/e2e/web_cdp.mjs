@@ -1,7 +1,8 @@
 // Drives the web UI in headless Chromium over the DevTools protocol:
 //   node web_cdp.mjs <url> <screenshot folder>
 // Opens the page, waits for it to show the channels, sends a message with
-// Enter, opens a thread from a message and replies, and takes screenshots.
+// Enter, opens a thread from a message and replies, signs out at the end,
+// and takes screenshots.
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -205,6 +206,16 @@ if (process.env.PLATFORM) {
 	console.log("marked public:", await waitFor("the badge", `[...document.querySelectorAll('.message')].some(m => m.innerText.includes('Yes, it does.') && m.querySelector('.public-badge'))`));
 	await shot("9-bridged.png");
 }
+
+// Sign out (the sidebar's item beside the handle): the page says the
+// session ended and how to open a new one, with no "connecting" left, and
+// is refused afterwards.
+await evaluate(`document.getElementById('sign-out').click()`);
+const ended = await waitFor("the session ended", `(() => { const e = document.getElementById('session-ended'); return !!e && e.offsetParent !== null && e.textContent.includes('comms-chat-team-wui open'); })()`, 10000);
+console.log("Sign out: the page says the session ended:", ended);
+console.log("no connecting left:", await evaluate(`!/connecting/i.test(document.body.innerText)`));
+console.log("the page refused after it:", await evaluate(`fetch("/", { cache: "no-store", redirect: "manual" }).then((r) => r.status === 401)`));
+await shot("10-signed-out.png");
 
 console.log("console:", consoleLines.length ? consoleLines : "(nothing)");
 ws.close();

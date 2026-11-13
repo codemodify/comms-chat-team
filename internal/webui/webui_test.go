@@ -140,6 +140,40 @@ func TestThePageHasNoInlineScript(t *testing.T) {
 	}
 }
 
+// The page has a Sign out item (id sign-out, named "Sign out") that
+// POSTs /logout, and a notice for a session that ended, which names the
+// command opening a new one (comms-chat-team-wui open): the page shows it
+// in place of reconnecting when its WebSocket is lost and the page itself
+// is refused.
+func TestThePageCanSignOut(t *testing.T) {
+	index, err := fsReadFile("index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`<button type="button" id="sign-out"`, `>Sign out</button>`,
+		`<div id="session-ended" class="gate" role="alert" hidden>`,
+		`<h2>Session ended</h2>`,
+		`<p>This page's session has ended. To open a new one, run <code>comms-chat-team-wui open</code> in a terminal.</p>`,
+	} {
+		if !strings.Contains(index, want) {
+			t.Errorf("index.html has no %s", want)
+		}
+	}
+	script, err := fsReadFile("app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js has no %s", want)
+		}
+	}
+	if strings.Contains(script, "comms-chat-team-wui link") {
+		t.Errorf("app.js still sends a page whose session ended to comms-chat-team-wui link")
+	}
+}
+
 // A name that is not a Host value, or a server with no names, is an error,
 // not a panic or a server refusing everything.
 func TestNamesThatAreNot(t *testing.T) {

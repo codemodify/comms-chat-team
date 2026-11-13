@@ -189,7 +189,7 @@ function schedule(): void {
 		scheduled = 0;
 		// Before the connection is had, start draws it; while it is lost,
 		// the next one's reload does.
-		if (client !== undefined) reload().catch(() => {});
+		if (client !== undefined && !ended) reload().catch(() => {});
 	}, 30);
 }
 
@@ -363,7 +363,9 @@ function drawSidebar(): void {
 			state.known ? h("button", { class: "receipts", title: "Read receipts: who saw what. Click to switch.", onclick: () => void toggleReceipts() },
 				state.me.noReceipts ? "receipts off" : "receipts on") : null,
 			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
-				"+ passkey") : null));
+				"+ passkey") : null,
+			signOutButton));
+	signOutButton.hidden = false;
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
 	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -907,7 +909,7 @@ async function join(): Promise<void> {
 }
 
 document.addEventListener("keydown", (event) => {
-	if (document.querySelector("dialog[open]")) return;
+	if (ended || document.querySelector("dialog[open]")) return;
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") { event.preventDefault(); newDirect(); }
@@ -917,7 +919,70 @@ document.addEventListener("keydown", (event) => {
 	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }
 	else if (event.key === "Escape" && !whole()) { event.preventDefault(); open(model.channel); }
 });
-document.addEventListener("visibilitychange", () => markRead());
+document.addEventListener("visibilitychange", () => { if (!ended) markRead(); });
+
+// --- the session
+//
+// The page is let in by comms-chat-team-wui's session. Sign out ends it
+// (POST /logout); it also ends in another tab, when comms-chat-team-wui
+// restarts (the cookie is unknown to it then) or when it expires. Each
+// time the WebSocket is lost the page asks for itself again: a 401 or 403
+// (or a redirect, to a sign-in) means the session ended, and the page
+// stops reconnecting and says how to open a new one; anything else means
+// the daemon or the connection is down, and the page reconnects as before.
+
+const signOutButton = $("sign-out") as HTMLButtonElement;
+let ended = false;
+const stopConnecting = new AbortController();
+let live: Connection | undefined;
+let probing = false;
+
+async function sessionGone(): Promise<boolean> {
+	try {
+		const answer = await fetch("/", { cache: "no-store", redirect: "manual" });
+		return answer.status === 401 || answer.status === 403 || answer.type === "opaqueredirect";
+	} catch {
+		return false; // comms-chat-team-wui itself is away: not known to have ended
+	}
+}
+
+async function checkSession(): Promise<void> {
+	if (ended || probing) return;
+	probing = true;
+	try {
+		if (await sessionGone()) sessionEnded();
+	} finally {
+		probing = false;
+	}
+}
+
+function sessionEnded(): void {
+	if (ended) return;
+	ended = true;
+	stopConnecting.abort();
+	void live?.close().catch(() => {});
+	clearTimeout(scheduled);
+	for (const dialog of document.querySelectorAll("dialog")) dialog.remove();
+	signOutButton.hidden = true;
+	const root = $("root");
+	root.replaceChildren();
+	root.hidden = true;
+	$("session-ended").hidden = false;
+	document.title = "Session ended · comms-chat-team";
+}
+
+// signOut ends the session, then says so whatever the answer: the session
+// is over either way.
+async function signOut(): Promise<void> {
+	signOutButton.disabled = true;
+	try {
+		await fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store" });
+	} catch {
+		// over either way
+	}
+	sessionEnded();
+}
+signOutButton.addEventListener("click", () => void signOut());
 
 // --- starting
 
@@ -938,7 +1003,8 @@ async function start(): Promise<void> {
 		// The updates, from where the page was across reconnections; the state
 		// read first, and again when they were kept no longer.
 		connection = await connect({
-			url: clients, name: "web", version: "0.1.0", reconnect: true,
+			url: clients, name: "web", version: "0.1.0", reconnect: true, signal: stopConnecting.signal,
+			onStatus: (status) => { if (status.phase === "waiting" || status.phase === "closed") void checkSession(); },
 			events: clientEvents({ server: take, resynced: take, connection: take, outbox: take, draft: take, notify: take }),
 			onReload: async (connection) => {
 				const state = await newClient(connection).State();
@@ -947,9 +1013,12 @@ async function start(): Promise<void> {
 			},
 		});
 	} catch (error) {
-		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running? A page whose session ended needs a new link: ", h("code", {}, "comms-chat-team-wui link"), "."));
+		if (ended) return;
+		gate(h("h2", {}, "Not connected"), h("p", {}, reason(error)), h("p", {}, "Is ", h("code", {}, "comms-chat-teamd serve"), " running?"));
 		return;
 	}
+	live = connection;
+	if (ended) { void connection.close().catch(() => {}); return; }
 	client = newClient(connection);
 	// For diagnosing a page: ?debug puts the model and the client in reach
 	// of the browser's console.
