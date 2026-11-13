@@ -470,3 +470,7 @@ readme's "signing in"):
 - Checks: go vet ./... on linux, windows, darwin, freebsd (clean);
   go test -race of internal/webui and cmd/comms-chat-team-wui, one at a
   time (pass). No other package changed.
+
+## browser round, 2026-11-13 (apps round: Sign out)
+- comms-chat-team-wui: web_cdp.mjs all true, then the page's Sign out (the 5 sign-out checks: Session ended naming `comms-chat-team-wui open`, no "Connecting…", refused after), the session round 9/9; no console/CSP line.
+- How: headless Chromium in the desk VM (Debian 13, Node 22.23 restored there: the VM had lost /opt/wuib-node), each app at HEAD (git archive, built on the host with GOPROXY=off); the drive scripts and shots: the coordinating session's scratchpad, wuib/drive and wuib/shots/<app>.
