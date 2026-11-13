@@ -971,18 +971,15 @@ function sessionEnded(): void {
 	document.title = "Session ended · comms-chat-team";
 }
 
-// signOut ends the session, then says so whatever the answer: the session
-// is over either way.
-async function signOut(): Promise<void> {
-	signOutButton.disabled = true;
-	try {
-		await fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store" });
-	} catch {
-		// over either way
-	}
+// Sign out sends the logout (POST /logout, same origin, as the server's
+// origin check wants) and shows the notice on the click, not after the
+// answer. keepalive lets the request outlive the tab, closed right after.
+// A logout that fails leaves the page ended all the same: the person asked
+// to leave, and the page has given up its connection.
+signOutButton.addEventListener("click", () => {
+	void fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store", keepalive: true }).catch(() => undefined);
 	sessionEnded();
-}
-signOutButton.addEventListener("click", () => void signOut());
+});
 
 // --- starting
 

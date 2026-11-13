@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -172,7 +173,21 @@ func TestThePageCanSignOut(t *testing.T) {
 	if strings.Contains(script, "comms-chat-team-wui link") {
 		t.Errorf("app.js still sends a page whose session ended to comms-chat-team-wui link")
 	}
+	// The notice comes on the click, not after the answer: the handler fires
+	// the logout (keepalive, not awaited, its failure dropped) and ends the
+	// page's session in its next statement.
+	if !signOutAtOnce.MatchString(script) {
+		t.Errorf("app.js's Sign out does not fire the logout and end the page at once")
+	}
+	if strings.Contains(script, `await fetch("/logout"`) {
+		t.Errorf("app.js's Sign out waits for the logout's answer")
+	}
 }
+
+// signOutAtOnce is Sign out's click handler in the minified app.js: the
+// logout fetched with keepalive, its promise's failure dropped, then a call
+// (the page's end) right after, nothing chained to the answer.
+var signOutAtOnce = regexp.MustCompile(`\w+\.addEventListener\("click",\(\)=>\{fetch\("/logout",\{[^}]*keepalive:!0[^}]*\}\)\.catch\(\(\)=>\{\}\),\w+\(\)\}\)`)
 
 // A name that is not a Host value, or a server with no names, is an error,
 // not a panic or a server refusing everything.
