@@ -1,5 +1,7 @@
 # Messenger screenshots (out of scope here)
 
+**Screenshots removed.** The research screenshots of other products that this list referred to (docs/research/chat-clients-report/screens/ and the images in docs/research/messenger-screens/) were removed from the repository and its history on 2026-11-13. The text, the captions and the sources lists are kept; the image paths named below no longer exist.
+
 Screenshots of messenger-type clients (buddy list + conversation windows)
 gathered during the team chat research, then taken out of
 team-chat-apps.md: comms-chat-team is team chat only, and messengers get

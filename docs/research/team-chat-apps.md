@@ -2,9 +2,9 @@
 
 Team chat in 2026 is one product with ten skins. Every major app, from Slack to Zulip to Block's new Buzz, now ships the same base: an org that holds public and private channels plus DMs, a message stream with markdown, edits, reactions and mentions, a side panel for threads, a cross-channel "what needs me" inbox, per-channel notification levels, and a bot surface built on tokens, webhooks and an event stream. They differ in four places that matter for a new design: **how conversations branch** (Slack-style side threads against Zulip's mandatory named topics), **how unread state is stored** (one read pointer per channel against one flag row per message), **what sits behind the paywall** (SSO, retention, push relays, call scale-out and AI are the levers), and **whether the server can read the messages** (only Matrix and Rocket.Chat offer end-to-end encryption for text). For a self-hostable Go daemon with terminal, desktop and web clients, the evidence points to a single binary with SQLite, a Zulip-style resumable event queue, idempotent client-generated message IDs, database full-text search and local-disk blobs. Those choices are enough for most teams: 37signals' Campfire runs on one machine with SQLite, and Mattermost says database search holds up to about 2–3 million posts. The terminal client should be a thin view over a server that owns history, read markers, drafts and completion, as the soju/senpai and gomuks designs show. This report covers the full feature inventory, the six recurring layouts with 52 screenshots, server and client architecture, and closes with an MVP/later tiering and the open questions for the design review.
 
-**Scope.** Team chat only: the best version of Slack, Zulip, Teams and Discord. Messenger-type apps (buddy list plus conversation windows: MSN, AIM, Pidgin, XMPP clients) are out of scope and get a project of their own; their screenshots are kept in `messenger-screens/`. IRC stays, as the origin of channels and of the terminal layout.
+**Scope.** Team chat only: the best version of Slack, Zulip, Teams and Discord. Messenger-type apps (buddy list plus conversation windows: MSN, AIM, Pidgin, XMPP clients) are out of scope and get a project of their own; their screenshots were in `messenger-screens/`. IRC stays, as the origin of channels and of the terminal layout.
 
-**How to read this report.** Claims carry inline links to the sources the research team checked. Where the research notes held only the researchers' unverified background knowledge, the text says so or leaves the claim out. Screenshots live in `chat-clients-report/screens/`; their provenance is in [Sources and licences](#sources-and-licences).
+**How to read this report.** Claims carry inline links to the sources the research team checked. Where the research notes held only the researchers' unverified background knowledge, the text says so or leaves the claim out. The screenshots that were in `chat-clients-report/screens/` were removed from the repository and its history on 2026-11-13; the captions say what each showed, and [Sources and licences](#sources-and-licences) lists where every image came from.
 
 ---
 
@@ -117,174 +117,122 @@ The shared core in 2026 is **rail → conversation list → header, stream and c
 
 ### 1989–2005: IRC set the line and the channel
 
-![ircII](chat-clients-report/screens/1993-ircii.png)
 *ircII (1989; capture undated).* A greyscale terminal of `<nick> text` lines mixed with `***` server notices. A reverse-video status line shows time, nick, channel and modes, and the input line sits under it. One window, one channel, no lists. This is layout 1, and it is still the floor every TUI is built on.
 
-![mIRC](chat-clients-report/screens/2000s-mirc.png)
 *mIRC (1995; shown: a 2000s version).* A Windows MDI frame: a treebar of servers and channels, a channel window with the topic in its title bar, coloured server text, and a nick list on the right with `@` operators on top. The three-pane IRC frame (layout 2) starts here.
 
-![XChat 2.8](chat-clients-report/screens/2008-xchat-2.8.png)
 *XChat 2.8 (2007).* A GTK window with channel tabs, a topic bar, a right-aligned nick column, a user list with op/voice buttons, and a nick button beside the input.
 
-![HexChat 2.16](chat-clients-report/screens/2021-hexchat-2.16.png)
 *HexChat 2.16 (2021).* The XChat layout today: channel tree, `[HH:MM:SS]` timestamps, per-user nick colours, joins and parts in grey, user list on the right.
 
-![Quassel 0.14](chat-clients-report/screens/2022-quassel-0.14.png)
 *Quassel 0.14 (2022).* Dark theme: network and channel tree with unread highlights, a topic bar, three-column messages (time, nick, text), and a nick list grouped by ops and voiced users.
 
 ### 2006–2013: Campfire put the room on the web
 
-![Campfire room transcript, 2006](chat-clients-report/screens/2006-campfire-room-highlight.gif)
 *Campfire (2006), room transcript.* A two-column table: a bold, right-aligned name column and the text, timestamps as rows of their own, highlighted rows in pale yellow. It is IRC's nick column rendered in HTML.
 
-![Campfire lobby, 2006](chat-clients-report/screens/2006-campfire-lobby.gif)
 *Campfire (2006), Lobby.* Room cards with the name as a big link, "Active 2 minutes ago", the topic, and the people in the room with guests marked.
 
-![Campfire room, 2007](chat-clients-report/screens/2007-campfire-room.png)
 *Campfire (2007), full room.* Room tabs across the top (Lobby, All Talk, Files & Transcripts), the name|text transcript with inline image previews and uploads, a wide input with "Send message", and a right column for the topic, "Who's here", the guest-access link and recent files. That right column was the first "details panel".
 
-![HipChat room](chat-clients-report/screens/2010-hipchat-room.png)
 *HipChat (2010).* An annotated marketing image: lobby and room tabs with a lock for private rooms, a name column, monospaced pasted code, an inline image preview, and a people column where yellow means idle.
 
-![Flowdock](chat-clients-report/screens/2013-flowdock-mac.png)
 *Flowdock (2013, Mac app promo).* A team inbox column of integration events (GitHub, Zendesk) as colour-coded cards beside the chat column. An early version of today's "Activity" plus bot feed. The image is small and hard to read.
 
-![Gitter](chat-clients-report/screens/2017-gitter.png)
 *Gitter (2017).* A room rail, a wide stream with avatar-and-name grouping, and a column of people avatars.
 
 ### 2014–2022: the sidebar chat becomes the default
 
-![Slack classic, Dracula theme](chat-clients-report/screens/2018-slack-classic-dracula.png)
 *Slack, classic (about 2018–2020, Dracula theme).* The canonical layout 4. A dark workspace rail with ⌘1–⌘7 labels; a sidebar with "All Threads" and a CHANNELS section; a header with name, star, member count, pins, topic, call, details and search; centred date dividers; avatar-grouped messages with bold names and grey times; a bordered "Message #general" composer.
 
-![Mattermost 2016](chat-clients-report/screens/2016-mattermost.png)
 *Mattermost (2016).* A team name panel and a sidebar of CHANNELS / PRIVATE GROUPS / DIRECT MESSAGES over a plain stream.
 
-![Mattermost reply thread](chat-clients-report/screens/2019-mattermost-reply-thread.png)
 *Mattermost (2019).* The channel with a right-hand reply panel: the side-thread model in its first common form.
 
-![Rocket.Chat](chat-clients-report/screens/2017-rocketchat.png)
 *Rocket.Chat (2017).* A dark sidebar (Channels, Private Groups, Direct Messages), a channel header with topic, a red announcement banner, avatar-grouped messages and a composer.
 
-![Discord](chat-clients-report/screens/2020-discord.png)
 *Discord (about 2020), Friends/Home view.* The server rail on the far left, DMs, "Add Friend", and an "Active Now" column. This image does not show a server's channel list or member list; no free image of that view was found.
 
 ### 2017–2026: the app rail turns the sidebar into views
 
-![Teams classic](chat-clients-report/screens/2017-microsoft-teams-classic.png)
 *Microsoft Teams, classic (2017).* Low resolution. A purple app rail, a teams-and-channels tree, a channel's Posts tab beside a Planner tab, and a conversation panel. This is the origin of layout 5.
 
-![New Teams web](chat-clients-report/screens/2023-microsoft-teams-new-web.png)
 *New Teams, web (2023, personal edition).* The app rail (Activity, Community, Chat, Calendar), a Chat list with a "Recent" section, a chat with Chat / Files / Photos tabs, your own messages in right-aligned grey bubbles, and a composer with a formatting toolbar.
 
-![Slack 2023 redesign, annotated](chat-clients-report/screens/2023-slack-redesign-annotated.png)
 *Slack 2023 redesign (Stanford UIT annotation).* The tab rail (Home, DMs, Activity, More, avatar, create) beside the workspace sidebar (Threads, Drafts & sent, channel sections, DMs, Apps), with numbered callouts.
 
-![Slack 2023 Home filter](chat-clients-report/screens/2023-slack-home-filter.png)
 *Slack 2023, Home filter.* All activity / Unreads only / Mentions only / custom by section, and Everyone vs external people. Filter chips over one list are the 2023 answer to sidebar overload.
 
-![Slack 2023 DMs tab](chat-clients-report/screens/2023-slack-dms-tab.png)
 *Slack 2023, DMs tab.* "Find a DM" and an Unreads toggle; DMs from every workspace in one list ([Stanford UIT](https://uit.stanford.edu/service/slack/redesign2023/sidebar)).
 
-![Slack 2023 launch: sidebar](chat-clients-report/screens/2023-slack-launch-sidebar.png)
 *Slack 2023 launch GIF still: workspace switcher and sidebar.*
 
-![Slack 2023 launch: tab rail](chat-clients-report/screens/2023-slack-launch-tab-rail.png)
 *Slack 2023 launch GIF still: tab rail.* DMs, Activity, Later, More, search and "+", next to Activity cards with reaction chips.
 
-![Slack 2023 create menu](chat-clients-report/screens/2023-slack-redesign-create-menu.png)
 *Slack 2023, the "+" create menu.* Message, Canvas, Huddle, Channel.
 
-![Google Chat Home](chat-clients-report/screens/2021-google-chat-home.png)
 *Google Chat (2021), Home.* A left nav of Shortcuts (Home, Mentions, Starred), Direct messages, Spaces and Apps, with the Home welcome page.
 
-![Google Chat space](chat-clients-report/screens/2021-google-chat-space.png)
 *Google Chat (2021), a space.* Chat / Files / Tasks tabs, an empty state and the composer.
 
-![Element 1.12](chat-clients-report/screens/2023-element-1.12.webp)
 *Element Web/Desktop 1.12 (2023).* A space rail of round icons with badges, a Home list with filter chips (Unreads / People / Rooms), a room header with a member avatar stack, bridged-feed cards, collapsed membership events, Yesterday/Today dividers, and a "Send an unencrypted message…" composer that makes the encryption state visible.
 
 ### Topic-first: Zulip and Twist make the conversation the object
 
-![Zulip light](chat-clients-report/screens/2025-zulip-light.png)
 *Zulip (2025), light.* VIEWS icons, DIRECT MESSAGES, then CHANNELS with their topics nested and indented, each with an unread count. The header is a breadcrumb ("general › moving to Zulip"), and reaction chips carry names.
 
-![Zulip dark](chat-clients-report/screens/2025-zulip-dark.png)
 *Zulip (2025), dark.* The same screen in the dark theme: one layout, two themes.
 
-![Zulip topic view](chat-clients-report/screens/2025-zulip-topic-view.png)
 *Zulip (2025), topic view.* A recipient bar per topic, code blocks, LaTeX, a reaction chip, and a composer marked "Message / Drafts".
 
-![Zulip Inbox](chat-clients-report/screens/2025-zulip-inbox.png)
 *Zulip (2025), Inbox.* "Overview of your conversations with unread messages": pinned and other channels, each topic a row with its unread count. This is the strongest model for the "what needs me" view.
 
-![Zulip demo, older](chat-clients-report/screens/2023-zulip-demo.png)
 *Zulip (8.x or earlier).* Streams in the sidebar and stream › topic recipient bars before the 2024 rename of streams to channels.
 
-![Twist thread](chat-clients-report/screens/2022-twist-thread.jpg)
 *Twist (2022).* A sidebar of Search, Inbox, Saved, Messages and Channels. The thread reads like a document: a large title, "64 participants · #Product Launch", a first post with reactions, replies below, and a mobile "Inbox Zero" screen overlaid.
 
 ### The counter-example and the 2026 defaults
 
-![ONCE Campfire room](chat-clients-report/screens/2024-once-campfire-room.png)
 *ONCE Campfire (2024), "All Talk".* Rounded bubbles with avatar, name and time, your own on the right. Centred date pills, reaction chips with avatars, a minimal composer (search, attach, format, send), and the rooms as pills in a right column. The deliberate minimum: one column, almost no chrome.
 
-![ONCE Campfire dark with thread](chat-clients-report/screens/2024-once-campfire-dark-thread.png)
 *ONCE Campfire (2024), dark theme with threaded replies.*
 
-![ONCE Campfire mobile](chat-clients-report/screens/2024-once-campfire-mobile.png)
 *ONCE Campfire (2024), mobile.* Room, room members and profile on three phone screens, delivered as a PWA.
 
-![Pumble desktop](chat-clients-report/screens/2026-pumble-desktop.webp)
 *Pumble (2026).* The clearest "full Slack-like" layout in the set. The sidebar has Threads, Direct messages, Mentions & reactions, Saved, Drafts & scheduled, then Favorites / Channels / DMs. Messages carry a "4 replies · Last reply today · View thread" footer, a calendar app card has Yes/Maybe/No buttons, and the composer shows a full toolbar and "Eric is typing". The right Thread panel has its own composer with "Also send to #marketing". This is the baseline a new app will be compared against.
 
-![Buzz channel and thread](chat-clients-report/screens/2026-buzz-channel-thread.png)
 *Buzz by Block (July 2026), channel with thread.* A light sidebar with search, Inbox, Agents, grouped sections and unread dots. The channel header has member, huddle and settings buttons, a centred "NEW" divider marks unread, and messages carry reaction and reply chips.
 
-![Buzz channel with agents](chat-clients-report/screens/2026-buzz-channel-agents.png)
 *Buzz (2026), agents at work in #engineering.* The sidebar has Inbox, Projects and Agents above sections ("The Hive", "Product", "Launch Swarm"). Agent members (Bumble, Fizz, Honey) are @-mentioned with robot-icon chips, hand work to each other, and post PR cards inline, while a "28 new messages" pill sits at the top of the stream. This is the clearest picture of "agents as members".
 
 ### Mobile: the bubble column
 
-![Element X composer](chat-clients-report/screens/2023-element-x-composer.png)
 *Element X (mobile, 2023).* A bubble with a reply quote and a rich-text composer with a formatting bar (B, I, U, S, lists, send) above the keyboard.
 
 ### Terminal clients keep the IRC frame and add borders and splits
 
-![irssi 1.2](chat-clients-report/screens/2019-irssi-1.2.png)
 *irssi 1.2.3 (2019).* One window: topic line, `HH:MM <nick>` lines, a blue status bar with the activity list (`[Act: 2,3]`), and the input line.
 
-![WeeChat 3.4](chat-clients-report/screens/2022-weechat-3.4.png)
 *WeeChat 3.4 (2022).* A numbered buflist with highlights coloured, chat lines with time, right-aligned nick and a `│` separator, a nicklist, title and status bars, and the input. The best single model for the TUI.
 
-![wee-slack in WeeChat](chat-clients-report/screens/2018-wee-slack-weechat.gif)
 *wee-slack (2018), animated.* Slack driven from WeeChat.
 
-![wee-slack vs Slack web](chat-clients-report/screens/2018-wee-slack-vs-slack-web.png)
 *wee-slack vs Slack web (2018).* WeeChat on top and the Slack web client below, showing the same #test channel. Slack's typing indicator appears in WeeChat's status bar: the same information architecture in two densities.
 
-![zulip-terminal](chat-clients-report/screens/2022-zulip-terminal.png)
 *zulip-terminal (2022).* Views and streams on the left, stream › topic recipient headers in the centre, users with presence on the right, and a footer of key hints.
 
-![gomuks 0.2.4 TUI](chat-clients-report/screens/2022-gomuks-0.2.4.png)
 *gomuks 0.2.4 TUI (2022, Go).* A room list grouped by tags, the timeline, a member list and the input line.
 
-![gomuks web](chat-clients-report/screens/2025-gomuks-web.png)
 *gomuks web (2025).* After the rewrite, the same Go backend drives a web UI with a room list, timeline and member panel.
 
-![iamb room](chat-clients-report/screens/2024-iamb-room.png)
 *iamb (2024), room.* A box-bordered window titled with the room, a date line, coloured `@user:server` senders, wrapped text, `[HH:MM:SS]` at the right, read-receipt initials in the margin, and a vim `-- INSERT --` line.
 
-![iamb split](chat-clients-report/screens/2024-iamb-split.png)
 *iamb (2024), split.* Two rooms in horizontal splits, which is how a thread or topic can sit beside its channel in a terminal.
 
-![iamb demo](chat-clients-report/screens/2024-iamb-demo.gif)
 *iamb demo (2024), animated.*
 
-![senpai](chat-clients-report/screens/2024-senpai.png)
 *senpai (2024, Go).* A narrow channel list with unread markers, time, right-aligned coloured nick and text, a member list, and highlighted mentions.
 
-![discordo](chat-clients-report/screens/2025-discordo.png)
 *discordo (2025, Go).* A guild/channel tree, messages in a bordered pane with inline image previews, and the input at the bottom.
 
 ### The building blocks every era repeats

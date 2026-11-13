@@ -368,7 +368,7 @@ readme's "signing in"):
 - Version 0.0.1 in the five programs (server, teamd, GUI, TUI, WUI; `var Version`, ldflags-ready); `--version` on each (the server and teamd also a `version` command; the UIs a `-version` flag). chatapi/clientapi (0.3.0) and bridgeapi (0.1.0) are the APIs' versions, unchanged. go.mod untouched (release time).
 - docs/design.md, docs/bridges.md and this file pointed at goframework-gaps.md, which is gone: now the ledger (app-requests.md), the old numbers named as the retired file's.
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race` of the five cmd packages (only teamd has tests).
-- Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products, like office-calculator's and comms-mail's research images; the history-rewrite decision names only those two apps. The WUI also embeds app.js.map (commander-wui stopped doing so).
+- Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products (done: removed with the history rewrite of 2026-11-13, see the last section). The WUI also embeds app.js.map (commander-wui stopped doing so).
 
 ## R112 (F2) adopted, 2026-11-13: only the owner's user comes in
 - Framework: networking-http-server fdde763 (`Launch`), app-spec f90326d (`transport.TokenFile`). Done the commander way (commanderd 9d5579a, commander-wui 2a06314).
@@ -407,3 +407,21 @@ readme's "signing in"):
   stayed on "cannot reach its client daemon" until Retry. The round waits for
   teamd's port first. Filed for the framework's ensure (goframework ledger
   R133: probe again for a while when the started daemon says another runs).
+
+## History rewrite, 2026-11-13 (the owner: "Yes, now, with backups")
+- **Removed from every commit** (all branches and refs, git-filter-repo
+  `--invert-paths`): the 61 research screenshots of other products: docs/research/chat-clients-report/screens/ (52) and the 9 images in docs/research/messenger-screens/. Kept: docs/screenshots (our own), the reports' text and sources lists.
+- **Backup** of the whole history before it: `/tmp/claude-1000/-home-user-go-src-github-com-codemodify/7b809a20-a0ed-4fba-a142-31a73b50fbf4/scratchpad/history-backup/comms-chat-team.bundle`
+  (`git bundle create --all`, verified with `git bundle verify` and a
+  mirror clone's fsck; checksums in bundles.sha256; the refs before in
+  comms-chat-team-refs-before.txt). `git clone comms-chat-team.bundle` restores it.
+  The folder is under /tmp: copy it somewhere kept before tmp cleaning.
+- **Every commit ID changed** (dev was b910aa2, is 1edd138 before this
+  section's commit). Commit IDs quoted above this section, in
+  suite-handover.md and in goframework.io's app-requests.md predate the
+  rewrite: translate them with `/tmp/claude-1000/-home-user-go-src-github-com-codemodify/7b809a20-a0ed-4fba-a142-31a73b50fbf4/scratchpad/history-backup/comms-chat-team-commit-map.txt`
+  (old new, one commit a line; filter-repo's own map).
+- origin re-added with its URL as it was; the remote-tracking refs are
+  gone (filter-repo drops them).
+- .git: 22.5 MB -> 1.4 MB (after `git gc --prune=now`).
+- This section's commit also: team-chat-apps.md without its image lines; visual_layouts.md and messenger-screens/README.md say the images are gone. Checked: `git log --all -- <path>` empty for every removed path, no object of theirs reachable; go build and go vet on linux, windows, darwin, freebsd pass (only documents were removed; no Go file names them).

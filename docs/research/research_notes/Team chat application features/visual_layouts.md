@@ -1,5 +1,7 @@
 # Team chat client layouts, 1989–2026: a visual survey
 
+**Screenshots removed.** The research screenshots of other products that this survey referred to (docs/research/chat-clients-report/screens/ and the images in docs/research/messenger-screens/) were removed from the repository and its history on 2026-11-13. The text, the captions and the sources lists are kept; the image paths named below no longer exist.
+
 Input for the visual design of a team chat app with a terminal UI, a
 desktop GUI and a web UI. Modelled on the comms-mail email-clients report.
 61 images (57 distinct screens plus 4 stills taken from GIFs) of about 35
