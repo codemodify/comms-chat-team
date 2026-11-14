@@ -3,9 +3,9 @@
 // UIs show it), on the loopback interface by default, and passes the
 // page's WebSocket on to the client daemon (comms-chat-teamd serve).
 //
-//	comms-chat-team-wui [--config file]
-//	comms-chat-team-wui [--config file] link   prints a new link to the page
-//	comms-chat-team-wui [--config file] open   opens a new link in the default browser
+//	comms-chat-team-wui [--config file] [--sign-in]
+//	comms-chat-team-wui [--config file] [--sign-in] link   prints a new link to the page
+//	comms-chat-team-wui [--config file] [--sign-in] open   opens a new link in the default browser
 //
 // It reads the client side's settings, as the other UIs do
 // (comms-chat-teamd.json in the user's config folder for
@@ -15,13 +15,20 @@
 // the page's connection (ws://127.0.0.1:7481/clients). The daemon takes
 // the origins of the same names by default, so both keep one rule.
 //
-// The page is for the person given its link: a launch link, good once, for
-// ten minutes, which the browser exchanges for a session
-// (goframework.io/networking-http-server's Launch). comms-chat-team-wui
-// prints one at start when its output is a terminal; while it runs, link
-// prints a new one (as comms-chat-teamd web does) and open opens one,
-// through a page in the user's runtime folder, so that the link is on no
-// command line. The links are signed with the key in comms-chat-team-wui.key
+// Sign-in is off by default (the owner, 2026-11-14): the page is at
+// http://127.0.0.1:7482/ for every user account on the machine, while the
+// Hosts and Origins checks keep other sites' pages out; link prints that
+// address and open opens it. With "signIn": true in "wui"
+// (COMMS_CHAT_TEAMD_WUI__SIGNIN=true), or --sign-in, the page is for the
+// person given its link: a launch link, good once, for ten minutes, which
+// the browser exchanges for a session
+// (goframework.io/networking-http-server's Launch), with Sign out on the
+// page. comms-chat-team-wui prints one at start when its output is a
+// terminal; while it runs, link prints a new one (as comms-chat-teamd web
+// does) and open opens one, through a page in the user's runtime folder,
+// so that the link is on no command line (give them --sign-in too when
+// the server was given it). This is not the team server's sign-in, which
+// the page does as before. The links are signed with the key in comms-chat-team-wui.key
 // in the runtime folder, which only the user may read. The page's
 // connection goes on to the daemon with the daemon's token
 // (comms-chat-teamd.token beside it), never the browser's cookie.
@@ -62,6 +69,7 @@ var Version = "0.0.1"
 func main() {
 	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
 	version := flag.Bool("version", false, "print the version and exit")
+	signIn := flag.Bool("sign-in", false, "turn on the launch link's sign-in (\"signIn\" in \"wui\"): only the person given a link reaches the page")
 	flag.Parse()
 	if *version {
 		fmt.Println("comms-chat-team-wui", Version)
@@ -71,6 +79,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	loaded.WUI.SignIn = loaded.WUI.SignIn || *signIn
 	if loaded.Web == "off" {
 		fail(errors.New("the web UI is off (\"web\": \"off\" in the settings)"))
 	}
@@ -105,17 +114,21 @@ func main() {
 	app.Run(app.App[clientconf.Config]{
 		Name:    "comms-chat-team-wui",
 		Version: Version,
-		Config:  loaded.Config,
+		Config:  loaded.Config, // --sign-in in WUI.SignIn
 		Logging: logconfig.Config{Level: logconfig.Info},
 		Start: func(ctx context.Context, a *app.Context[clientconf.Config]) error {
 			settings := a.Config()
-			key, err := loaded.LaunchKey()
-			if err != nil {
-				return err
+			var key []byte // made only with sign-in on
+			if settings.WUI.SignIn {
+				made, err := loaded.LaunchKey()
+				if err != nil {
+					return err
+				}
+				key = made
 			}
 			handler, err := webui.New(webui.Config{Daemon: settings.WebClients, Page: webui.Files, Log: a.Log.Warningf,
 				Listen: settings.WUI.Listen, Hosts: settings.WUI.Hosts, Key: key, Token: loaded.Token,
-				DaemonState: daemon.state, Retry: daemon.ensure})
+				DaemonState: daemon.state, Retry: daemon.ensure, SignIn: settings.WUI.SignIn})
 			if err != nil {
 				return err
 			}
@@ -134,7 +147,11 @@ func main() {
 				if err != nil {
 					return err
 				}
-				fmt.Printf("comms-chat-team-wui: open %s (good once, for ten minutes; comms-chat-team-wui link gives another)\n", link)
+				if settings.WUI.SignIn {
+					fmt.Printf("comms-chat-team-wui: open %s (good once, for ten minutes; comms-chat-team-wui link gives another)\n", link)
+				} else {
+					fmt.Printf("comms-chat-team-wui: open %s\n", link)
+				}
 			} else {
 				a.Log.Infof("for the page's link, run comms-chat-team-wui link (or comms-chat-team-wui open)")
 			}
@@ -192,7 +209,8 @@ func (thisRef *daemonState) state() (string, bool) {
 // giveLink prints a new launch link ("link"), or opens it in the default
 // browser ("open") through a page in the runtime folder that sends the
 // browser on, so that the link is never on a command line other users of
-// the machine may read (xdg-open's, the browser's).
+// the machine may read (xdg-open's, the browser's). With sign-in off, the
+// page's plain address, printed or opened as it is: it holds no secret.
 func giveLink(how string, loaded clientconf.Loaded) error {
 	link, err := loaded.LaunchLink()
 	if err != nil {
@@ -202,12 +220,19 @@ func giveLink(how string, loaded clientconf.Loaded) error {
 		fmt.Println(link)
 		return nil
 	}
+	if !loaded.WUI.SignIn {
+		return openAddress(link)
+	}
 	page, err := writeOpenPage(loaded.Places.Runtime, link)
 	if err != nil {
 		return err
 	}
 	return open.File(page)
 }
+
+// openAddress opens the page's plain address in the default browser; a
+// variable, for tests.
+var openAddress = func(address string) error { return open.URI(address, "http") }
 
 // writeOpenPage writes comms-chat-team-wui-open.html in folder, only the
 // user may read it, a page refreshing to link at once, and returns its

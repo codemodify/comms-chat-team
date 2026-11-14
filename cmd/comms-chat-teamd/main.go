@@ -168,7 +168,7 @@ func commands() (*cliflags.Command, error) {
 		signInWith,
 		passkey,
 		&cliflags.Command{Name: "sign-in-methods", Description: "List how you may sign in: password, two-step, providers, passkeys", Handler: signInMethods},
-		&cliflags.Command{Name: "web", Description: "Print a link to the web UI, good once, for ten minutes (as comms-chat-team-wui link)", Handler: printWeb},
+		&cliflags.Command{Name: "web", Description: "Print a link to the web UI (as comms-chat-team-wui link): its address, or with \"signIn\" in \"wui\" a launch link, good once, for ten minutes", Handler: printWeb},
 		&cliflags.Command{Name: "status", Description: "Print the connection, the channels and the outbox", Handler: status},
 		&cliflags.Command{Name: "create-channel", Description: "Make a channel", Flags: &ChannelFlags{}, Handler: createChannel},
 		&cliflags.Command{Name: "join", Description: "Join a public channel", Flags: &JoinFlags{}, Handler: join},

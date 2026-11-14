@@ -29,6 +29,7 @@ func TestTheDaemonIsToldTheBrowsersAddress(t *testing.T) {
 	}))
 	defer daemon.Close()
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 		Log:    func(string, ...any) {},

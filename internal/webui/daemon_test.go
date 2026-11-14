@@ -15,6 +15,7 @@ import (
 func TestTheDaemonsState(t *testing.T) {
 	status, failed, retried := "Starting comms-chat-teamd…", false, 0
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://127.0.0.1:1/clients", Page: Files, Log: func(string, ...any) {}, Listen: "127.0.0.1:7482",
 		DaemonState: func() (string, bool) { return status, failed },
 		Retry:       func() { retried++ },

@@ -90,6 +90,7 @@ func TestTheSession(t *testing.T) {
 	}))
 	defer daemon.Close()
 	web, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}, "app.js": {Data: []byte("export {}")}},
 		Log:    func(string, ...any) {},
@@ -138,7 +139,7 @@ func TestTheSession(t *testing.T) {
 	if again, err := http.Get(link); err != nil || again.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the link again: %v %v", again.StatusCode, err)
 	}
-	other, _ := New(Config{Daemon: "ws://127.0.0.1:1/clients", Page: fstest.MapFS{"index.html": {}}, Log: func(string, ...any) {}, Listen: address})
+	other, _ := New(Config{SignIn: true, Daemon: "ws://127.0.0.1:1/clients", Page: fstest.MapFS{"index.html": {}}, Log: func(string, ...any) {}, Listen: address})
 	if foreign, _ := other.Link("http://" + address + "/"); foreign != "" {
 		if response, err := http.Get(foreign); err != nil || response.StatusCode != http.StatusUnauthorized {
 			t.Errorf("a link signed with another key: %v %v", response.StatusCode, err)
@@ -213,6 +214,7 @@ func TestTheDaemonWantsItsToken(t *testing.T) {
 			accept.ServeHTTP(w, r)
 		}))
 		web, err := New(Config{
+			SignIn: true,
 			Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 			Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 			Log:    func(string, ...any) {},

@@ -114,6 +114,10 @@ func TestTheTokenAndTheLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded.WUI.Listen = "127.0.0.1:7482"
+	if link, err := loaded.LaunchLink(); err != nil || link != "http://127.0.0.1:7482/" {
+		t.Errorf("the link with sign-in off (the default): %q %v, want the plain address", link, err)
+	}
+	loaded.WUI.SignIn = true
 	link, err := loaded.LaunchLink()
 	if err != nil {
 		t.Fatal(err)

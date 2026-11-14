@@ -23,7 +23,7 @@ as ana bin/comms-chat-teamd setup --server "$SOCK" --token="$ANA" >/dev/null
 bob setup --server "$SOCK" --token="$BOB" >/dev/null
 as ana bin/comms-chat-teamd serve > "$ROOT/ana.log" 2>&1 & PIDS+=($!)
 as bob env COMMS_CHAT_TEAMD_WEB=off bin/comms-chat-teamd serve > "$ROOT/bob.log" 2>&1 & PIDS+=($!)
-as ana bin/comms-chat-team-wui > "$ROOT/ana-wui.log" 2>&1 & PIDS+=($!)
+as ana bin/comms-chat-team-wui --sign-in > "$ROOT/ana-wui.log" 2>&1 & PIDS+=($!)
 sleep 2
 for c in general random; do as ana bin/comms-chat-teamd create-channel --name $c >/dev/null; done
 as ana bin/comms-chat-teamd create-channel --name support --topics required >/dev/null
@@ -40,7 +40,7 @@ echo '{"kind":"post","id":"p1","author":{"id":"self","self":true},"text":"v2 is 
 echo '{"kind":"comment","id":"c1","parent":"p1","author":{"id":"u1","handle":"alice","name":"Alice"},"text":"Does it import from v1?"}' >> "$ROOT/platform/inbox.jsonl"
 export PLATFORM="$ROOT/platform"
 export IMAGE="$REPO/docs/screenshots/desktop.png"
-URL=$(as ana bin/comms-chat-team-wui link)
+URL=$(as ana bin/comms-chat-team-wui --sign-in link) # sign-in is off by default: on here, the launch link checked
 
 echo "-- without a session the page and its WebSocket are refused; a launch link is good once:"
 SPENT=$(as ana bin/comms-chat-teamd web)

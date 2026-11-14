@@ -17,6 +17,7 @@ import (
 // one whose name was pointed at this machine, cannot reach the daemon.
 func TestOnlyItsOwnPage(t *testing.T) {
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://127.0.0.1:1/clients", // nothing there: a request let through is a 502
 		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 		Log:    func(string, ...any) {},
@@ -66,6 +67,7 @@ func TestOnlyItsOwnPage(t *testing.T) {
 // server does not have is told so (R38).
 func TestThePage(t *testing.T) {
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://127.0.0.1:1/clients",
 		Page:   Files,
 		Log:    func(string, ...any) {},
@@ -182,7 +184,25 @@ func TestThePageCanSignOut(t *testing.T) {
 	if strings.Contains(script, `await fetch("/logout"`) {
 		t.Errorf("app.js's Sign out waits for the logout's answer")
 	}
+	// sign-in off by default (the owner, 2026-11-14): Sign out hidden in
+	// index.html and shown only when GET /sign-in says on; the page's end
+	// does nothing without it
+	if !strings.Contains(index, `id="sign-out" class="receipts" title="End this browser's session" hidden>`) {
+		t.Errorf("index.html's Sign out is not hidden until sign-in is known on")
+	}
+	for _, want := range []string{`"/sign-in"`, `.on===!0`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js has no %s", want)
+		}
+	}
+	if !endsOnlySignedIn.MatchString(script) {
+		t.Errorf("app.js's end of the session is not held back with sign-in off")
+	}
 }
+
+// endsOnlySignedIn is the page's end of the session in the minified app.js:
+// nothing done when it has ended already or sign-in is off.
+var endsOnlySignedIn = regexp.MustCompile(`function \w+\(\)\{if\(\w+\|\|!\w+\)return;\w+=!0,\w+\.abort\(\)`)
 
 // signOutAtOnce is Sign out's click handler in the minified app.js: the
 // logout fetched with keepalive, its promise's failure dropped, then a call

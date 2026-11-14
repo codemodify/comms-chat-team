@@ -19,7 +19,7 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 | `comms-chat-team-server` | the server daemon: holds the org in SQLite and serves it to client daemons over goframework.io's application protocol, each admitted by a device token |
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket (the web UI's pages over a loopback WebSocket, through `comms-chat-team-wui`) |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
-| `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client; the person given its launch link (`comms-chat-team-wui link`) comes in |
+| `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client; any user account on the machine comes in, or with sign-in on (`--sign-in`, `"wui": {"signIn": true}`) the person given its launch link (`comms-chat-team-wui link`) |
 | `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
 | `bridge-bluesky`, `bridge-mastodon`, `bridge-feed` | the bridges' connectors: plugins the server daemon starts (see bridges below) |
 
@@ -263,7 +263,7 @@ text; the recovery codes shown once), providers linked and unlinked,
 passkeys (added in the web UI, removed anywhere), the devices signed in
 (each signed out: its token revoked, its connections ended), do not
 disturb, and signing this device out (its token revoked, its cache
-emptied). The web UI's Sign out ends the page's session only; Account's
+emptied). The web UI's Sign out (with its sign-in on) ends the page's session only; Account's
 "Sign this device out" signs the device out of the team server.
 
 # channels, presence, notifications
@@ -537,26 +537,41 @@ daemon, while another is open.
 
 # the web UI
 `comms-chat-team-wui` serves it on `127.0.0.1:7482`, with the client
-daemon serving, to the person given its link: it prints one when started
-on a terminal, and while it runs
+daemon serving.
+
+**Sign-in is off by default** (the owner, 2026-11-14): `bin/comms-chat-team-wui
+open` opens `http://127.0.0.1:7482/` (`link` and `comms-chat-teamd web`
+print it), and every user account on this machine can reach the page,
+and through it the client daemon, as you. Its checks of its own names and
+its own page's connection (below) stay on either way, so other sites'
+pages are kept out. Turn the sign-in on where the machine's other
+accounts are not trusted (a shared machine): `"wui": {"signIn": true}` in
+`~/.config/comms-chat-team/comms-chat-teamd.json`
+(`COMMS_CHAT_TEAMD_WUI__SIGNIN=true`), or `comms-chat-team-wui --sign-in`
+(give `link` and `open` the flag too, before the command, when the
+setting is not in the file). This is the web UI's own sign-in, not the
+team server's: your account on the server signs in as before.
+
+With it on, the page is for the person given its link: it prints one when
+started on a terminal, and while it runs
 
 ```sh
-bin/comms-chat-team-wui &
-bin/comms-chat-team-wui link   # http://127.0.0.1:7482/?launch=…, good once, for ten minutes
-bin/comms-chat-team-wui open   # opens one in the default browser
+bin/comms-chat-team-wui --sign-in &
+bin/comms-chat-team-wui --sign-in link   # http://127.0.0.1:7482/?launch=…, good once, for ten minutes
+bin/comms-chat-team-wui --sign-in open   # opens one in the default browser
 ```
 
-(`comms-chat-teamd web` prints one too). The browser exchanges the link
-for a session cookie (`comms-chat-team-wui-<port>`, HttpOnly,
-SameSite=Strict), which ends after 12 hours unused, 7 days at most, or at
-`POST /logout` (goframework's networking-http-server `Launch`), which the
-page's **Sign out** item (in the sidebar, beside your handle) sends. When
-the session ends, signed out here or in another tab, comms-chat-team-wui
-restarted, or expired, the page says so ("Session ended") and stops
-reconnecting; `comms-chat-team-wui open` opens a new one. The links
-are signed with `comms-chat-team-wui.key` in the runtime folder; `open`
-goes through a page there, so a link is on no command line. The page
-holds no secret.
+(`comms-chat-teamd web` prints one too, with the setting). The browser
+exchanges the link for a session cookie (`comms-chat-team-wui-<port>`,
+HttpOnly, SameSite=Strict), which ends after 12 hours unused, 7 days at
+most, or at `POST /logout` (goframework's networking-http-server
+`Launch`), which the page's **Sign out** item (in the sidebar, beside
+your handle; shown only with sign-in on) sends. When the session ends,
+signed out here or in another tab, comms-chat-team-wui restarted, or
+expired, the page says so ("Session ended") and stops reconnecting;
+`comms-chat-team-wui open` opens a new one. The links are signed with
+`comms-chat-team-wui.key` in the runtime folder; `open` goes through a
+page there, so a link is on no command line. The page holds no secret.
 
 The page's WebSocket (`/clients`, beside the page: one origin) goes on to
 the client daemon's `ws://127.0.0.1:7481/clients`, which admits only the

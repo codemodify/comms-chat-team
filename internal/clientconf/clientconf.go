@@ -70,6 +70,12 @@ type WUI struct {
 	// beyond Listen's and, on the loopback interface, localhost's: any
 	// other is refused, as a site pointed at this machine would be.
 	Hosts []string `json:"hosts,omitempty"`
+	// SignIn turns on comms-chat-team-wui's launch-link sign-in
+	// (comms-chat-team-wui --sign-in does too): off by default, any user
+	// account on this machine reaches the page; on, only the person given
+	// a link, who can sign out. Turn it on where the machine's other
+	// accounts are not trusted. It is not the team server's sign-in.
+	SignIn bool `json:"signIn,omitempty"`
 }
 
 // Loaded is the settings, with the defaults filled in, and where they are.
@@ -196,8 +202,12 @@ func (thisRef Loaded) PageAddress() string {
 
 // LaunchLink is a new link to the web UI, signed with LaunchKey's key:
 // good once, for ten minutes, while comms-chat-team-wui runs
-// (networking-http-server's Launch).
+// (networking-http-server's Launch). With sign-in off (WUI.SignIn, the
+// default), the page's plain address: no key made.
 func (thisRef Loaded) LaunchLink() (string, error) {
+	if !thisRef.WUI.SignIn {
+		return thisRef.PageAddress(), nil
+	}
 	key, err := thisRef.LaunchKey()
 	if err != nil {
 		return "", err

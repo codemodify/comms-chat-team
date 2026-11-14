@@ -48,6 +48,7 @@ func TestOnlyThePagesOriginReachesTheDaemon(t *testing.T) {
 	}))
 	defer daemon.Close()
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 		Log:    func(string, ...any) {},
@@ -117,6 +118,7 @@ func TestTheDaemonChecksTheOriginToo(t *testing.T) {
 	daemon := httptest.NewServer(plugin.Handler([]string{"http://" + address}, nil, func(connection net.Conn, _ *http.Request) { connection.Close() }))
 	defer daemon.Close()
 	handler, err := New(Config{
+		SignIn: true,
 		Daemon: "ws://" + daemon.Listener.Addr().String() + "/clients",
 		Page:   fstest.MapFS{"index.html": {Data: []byte("<!doctype html>")}},
 		Log:    func(string, ...any) {},
