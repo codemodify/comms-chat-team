@@ -171,7 +171,154 @@ type Server interface {
 	Receipts(ctx context.Context, channelID string) ([]Receipt, error)
 	// SendReceipts switches the caller's read receipts on or off.
 	SendReceipts(ctx context.Context, send bool) error
+
+	// SignInOptions tells how this server lets people sign in, for a
+	// sign-in screen: the providers it offers, and whether passkeys are
+	// set up. A client without a token may call it.
+	SignInOptions(ctx context.Context) (SignInOptions, error)
+	// UpdateProfile changes the caller's own profile: their name.
+	UpdateProfile(ctx context.Context, update ProfileUpdate) (User, error)
+	// Devices lists the caller's devices (each signed in, holding a token
+	// of its own), the one calling marked Current.
+	Devices(ctx context.Context) ([]Device, error)
+	// RevokeDevice signs one of the caller's devices out: its token is
+	// refused from then on, and its connections end. The caller's own
+	// device signs out so too.
+	RevokeDevice(ctx context.Context, id string) error
+
+	// Typing says the caller is typing in a channel, or one of its topics:
+	// the channel's members connected are told (the TypingEvent event, not
+	// kept), for a few seconds (TypingFor); a client says it again while
+	// the typing goes on.
+	Typing(ctx context.Context, typing Typing) error
+	// SetAway says whether the caller's device is away (nobody looking at
+	// it): the user is away when every device of theirs connected is
+	// (PresenceState).
+	SetAway(ctx context.Context, away bool) error
+	// SetNotify sets how the caller hears of a channel's messages
+	// (NotifyLevel); the PrefsChanged event tells their devices.
+	SetNotify(ctx context.Context, notify ChannelNotify) error
+	// SetDoNotDisturb switches do-not-disturb on (until a time, or until
+	// switched off) or off: no notifications meanwhile, and the user's
+	// presence says so.
+	SetDoNotDisturb(ctx context.Context, dnd DoNotDisturb) error
 }
+
+// SignInOptions are how a server lets people sign in, besides a handle
+// and a password (which every server takes).
+type SignInOptions struct {
+	// Providers are the OpenID Connect providers it offers, by name.
+	Providers []string `json:"providers,omitempty"`
+	// Passkeys: its settings set passkeys up.
+	Passkeys bool `json:"passkeys,omitempty"`
+}
+
+// ProfileUpdate changes the caller's profile; nil fields stay as they are.
+type ProfileUpdate struct {
+	Name *string `json:"name,omitempty"`
+}
+
+// Device is one of a user's devices: a place they signed in from, holding
+// a token of its own.
+type Device struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Created  time.Time `json:"created"`
+	LastSeen time.Time `json:"lastSeen,omitzero"`
+	// Current marks the device asking.
+	Current bool `json:"current,omitempty"`
+}
+
+// Typing is someone typing in a channel, or in one of its topics: what
+// Server.Typing says (UserID set by the server) and TypingEvent tells.
+type Typing struct {
+	ChannelID string `json:"channelId"`
+	TopicID   string `json:"topicId,omitempty"`
+	UserID    string `json:"userId,omitempty"`
+}
+
+// TypingEvent is the event, not kept, that tells a channel's members
+// connected someone is typing (a Typing); TypingFor is how long it holds
+// unless said again.
+const TypingEvent = "typing"
+
+// TypingFor is how long a Typing holds: a client says it again every
+// half of it while the typing goes on.
+const TypingFor = 6 * time.Second
+
+// PresenceState is how a user is there.
+type PresenceState string
+
+const (
+	// PresenceOnline: a device of theirs is connected and someone is at it.
+	PresenceOnline PresenceState = "online"
+	// PresenceAway: every device of theirs connected is away.
+	PresenceAway PresenceState = "away"
+	// PresenceBusy: connected, with do-not-disturb on.
+	PresenceBusy PresenceState = "busy"
+	// PresenceOffline: no device of theirs is connected (the users a presence list
+	// leaves out).
+	PresenceOffline PresenceState = "offline"
+)
+
+// Presence is how a user is there, since when.
+type Presence struct {
+	UserID string        `json:"userId"`
+	State  PresenceState `json:"state"`
+	Since  time.Time     `json:"since"`
+}
+
+// PresenceStateName is the state (goframework.io's protocol states, not an
+// event) the server keeps for every client: the users connected, each a
+// Presence ([]Presence; one not in it is offline).
+const PresenceStateName = "presence"
+
+// NotifyLevel is how a user hears of a channel's messages.
+type NotifyLevel string
+
+const (
+	// NotifyDefault: as the server does by default: a direct
+	// conversation's messages, and the others' mentioning the user.
+	NotifyDefault NotifyLevel = ""
+	// NotifyAll: every message.
+	NotifyAll NotifyLevel = "all"
+	// NotifyMentions: only messages mentioning the user (a direct
+	// conversation's too).
+	NotifyMentions NotifyLevel = "mentions"
+	// NotifyNone: none (muted): the channel's unread messages are counted,
+	// but not called for.
+	NotifyNone NotifyLevel = "none"
+)
+
+// ChannelNotify sets how the caller hears of a channel's messages.
+type ChannelNotify struct {
+	ChannelID string      `json:"channelId"`
+	Level     NotifyLevel `json:"level"`
+}
+
+// DoNotDisturb switches do-not-disturb on or off: Until, when set, ends it
+// at that time; zero, it lasts until switched off.
+type DoNotDisturb struct {
+	On    bool      `json:"on"`
+	Until time.Time `json:"until,omitzero"`
+}
+
+// Prefs are a user's own preferences, which every device of theirs
+// follows: how they hear of each channel, do-not-disturb.
+type Prefs struct {
+	// Notify are the channels' levels other than the default, by channel
+	// ID.
+	Notify       map[string]NotifyLevel `json:"notify,omitempty"`
+	DoNotDisturb DoNotDisturb           `json:"doNotDisturb,omitzero"`
+}
+
+// Quiet reports whether do-not-disturb holds at the time given.
+func (thisRef Prefs) Quiet(at time.Time) bool {
+	return thisRef.DoNotDisturb.On && (thisRef.DoNotDisturb.Until.IsZero() || at.Before(thisRef.DoNotDisturb.Until))
+}
+
+// Level is how the user hears of a channel.
+func (thisRef Prefs) Level(channelID string) NotifyLevel { return thisRef.Notify[channelID] }
 
 // Role is what a user may do in the org.
 type Role string
@@ -504,6 +651,8 @@ type Snapshot struct {
 	Reads    []ReadState `json:"reads"`
 	// Mentions are the user's mentions after their read pointers.
 	Mentions []Mention `json:"mentions"`
+	// Prefs are the user's preferences.
+	Prefs Prefs `json:"prefs,omitzero"`
 	// LastEventID is the event the snapshot is current at: follow the
 	// events on from it (a Reload's cursor).
 	LastEventID int64 `json:"lastEventId"`
@@ -674,6 +823,8 @@ type Event struct {
 	Receipt *Receipt   `json:"receipt,omitempty"`
 	// Member is the user who joined or left, with Channel set.
 	Member string `json:"member,omitempty"`
+	// Prefs are the user's preferences, as changed (PrefsChanged).
+	Prefs *Prefs `json:"prefs,omitempty"`
 }
 
 // EventKind names what an Event tells.
@@ -697,13 +848,16 @@ const (
 	ReadMoved      EventKind = "read.moved"
 	// ReceiptMoved: another member read further (Receipt).
 	ReceiptMoved EventKind = "receipt.moved"
+	// PrefsChanged: the user's preferences changed (Prefs), told to them
+	// only.
+	PrefsChanged EventKind = "prefs.changed"
 )
 
 // EventKinds are the kinds of events the server keeps: a client taking
 // them all takes each (OnEvent).
 var EventKinds = []EventKind{UserAdded, UserUpdated, GroupCreated, GroupUpdated, ChannelCreated, ChannelUpdated,
 	MemberJoined, MemberLeft, TopicCreated, TopicUpdated, MessagePosted, MessageEdited, MessageDeleted, MessageReacted,
-	ReadMoved, ReceiptMoved}
+	ReadMoved, ReceiptMoved, PrefsChanged}
 
 // The errors the server answers, matched with errors.Is on either side.
 var (

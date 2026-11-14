@@ -33,9 +33,13 @@ func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core)
 		t.Fatal(err)
 	}
 	address = "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "server.sock"))
-	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: Admit(c), Kept: Kept(c)},
-		protocol.Implement[chatapi.Server](New(c), chatapi.Version))
+	served := New(c)
+	live := served.Live()
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: Admit(c), Kept: Kept(c),
+		Connected: live.Connected, Disconnected: live.Disconnected},
+		protocol.Implement[chatapi.Server](served, chatapi.Version))
 	wake.Follow(clients)
+	live.Follow(clients)
 	if err := clients.Start(ctx, protocol.Info{Name: "comms-chat-team-server", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}

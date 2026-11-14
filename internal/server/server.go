@@ -21,6 +21,7 @@ import (
 // Server is chatapi.Server over a Core.
 type Server struct {
 	core *core.Core
+	live *Live
 	// actorOf names who is calling; from the client's identity by
 	// default, set in tests.
 	actorOf func(ctx context.Context) (core.Actor, error)
@@ -30,8 +31,13 @@ var _ chatapi.Server = (*Server)(nil)
 
 // New returns the Server for c.
 func New(c *core.Core) *Server {
-	return &Server{core: c, actorOf: identityActor}
+	return &Server{core: c, live: newLive(c), actorOf: identityActor}
 }
+
+// Live is what the server tells its clients as it happens: give its
+// Connected and Disconnected to the clients' config, the clients to its
+// Follow, and run its Run.
+func (thisRef *Server) Live() *Live { return thisRef.live }
 
 // Kept is how the clients are given the org's events: from its database,
 // each to those it is told to.
@@ -275,6 +281,62 @@ func (thisRef *Server) SendReceipts(ctx context.Context, send bool) error {
 
 func (thisRef *Server) MarkRead(ctx context.Context, mark chatapi.ReadMark) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.MarkRead(ctx, a, mark) })
+}
+
+func (thisRef *Server) SignInOptions(ctx context.Context) (chatapi.SignInOptions, error) {
+	return thisRef.core.SignInOptions(ctx), nil
+}
+
+func (thisRef *Server) UpdateProfile(ctx context.Context, update chatapi.ProfileUpdate) (chatapi.User, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.User, error) { return thisRef.core.UpdateProfile(ctx, a, update) })
+}
+
+func (thisRef *Server) Devices(ctx context.Context) ([]chatapi.Device, error) {
+	return as(thisRef, ctx, func(a core.Actor) ([]chatapi.Device, error) { return thisRef.core.Devices(ctx, a) })
+}
+
+func (thisRef *Server) RevokeDevice(ctx context.Context, id string) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error {
+		if err := thisRef.core.RevokeDevice(ctx, a, id); err != nil {
+			return err
+		}
+		thisRef.live.revoked(core.Actor{UserID: a.UserID, DeviceID: id})
+		return nil
+	})
+}
+
+func (thisRef *Server) Typing(ctx context.Context, typing chatapi.Typing) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error {
+		members, err := thisRef.core.ChannelMembers(ctx, a, typing.ChannelID)
+		if err != nil {
+			return err
+		}
+		typing.UserID = a.UserID
+		thisRef.live.typing(typing, members)
+		return nil
+	})
+}
+
+func (thisRef *Server) SetAway(ctx context.Context, away bool) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error {
+		if client := clienthost.ClientOf(ctx); client != nil {
+			thisRef.live.setAway(a.UserID, client.ID(), away)
+		}
+		return nil
+	})
+}
+
+func (thisRef *Server) SetNotify(ctx context.Context, notify chatapi.ChannelNotify) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.SetNotify(ctx, a, notify) })
+}
+
+func (thisRef *Server) SetDoNotDisturb(ctx context.Context, dnd chatapi.DoNotDisturb) error {
+	return asErr(thisRef, ctx, func(a core.Actor) error {
+		if err := thisRef.core.SetDoNotDisturb(ctx, a, dnd); err != nil {
+			return err
+		}
+		return thisRef.live.RefreshQuiet(ctx)
+	})
 }
 
 // IsClientError reports whether err is one the client caused (an answer,

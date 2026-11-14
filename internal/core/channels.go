@@ -35,7 +35,10 @@ func (thisRef *Core) Snapshot(ctx context.Context, actor Actor) (chatapi.Snapsho
 		if snapshot.Reads, err = readsOf(ctx, t, actor.UserID); err != nil {
 			return err
 		}
-		snapshot.Mentions, err = unreadMentions(ctx, t, actor.UserID)
+		if snapshot.Mentions, err = unreadMentions(ctx, t, actor.UserID); err != nil {
+			return err
+		}
+		snapshot.Prefs, err = prefsOf(ctx, t, actor.UserID)
 		return err
 	})
 	return snapshot, err

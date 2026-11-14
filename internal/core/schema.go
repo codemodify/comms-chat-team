@@ -335,6 +335,21 @@ CREATE TABLE passkeys (
 );
 CREATE INDEX passkeys_user ON passkeys(user_id);
 `,
+
+	// 13: a user's preferences, which every device of theirs follows: how
+	// they hear of a channel (a level other than the default), and
+	// do-not-disturb (on, and until when: 0 until switched off).
+	`
+CREATE TABLE notify_levels (
+	user_id     TEXT NOT NULL REFERENCES users(id),
+	channel_id  TEXT NOT NULL REFERENCES channels(id),
+	level       TEXT NOT NULL,
+	PRIMARY KEY (user_id, channel_id)
+) WITHOUT ROWID;
+
+ALTER TABLE users ADD COLUMN dnd INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN dnd_until INTEGER NOT NULL DEFAULT 0;
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

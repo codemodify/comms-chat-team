@@ -33,6 +33,7 @@ func init() {
 		protocol.Method{Name: "CreateChannel", Func: Server.CreateChannel},
 		protocol.Method{Name: "CreateGroup", Func: Server.CreateGroup},
 		protocol.Method{Name: "Delete", Func: Server.Delete},
+		protocol.Method{Name: "Devices", Func: Server.Devices},
 		protocol.Method{Name: "Download", Func: Server.Download},
 		protocol.Method{Name: "Edit", Func: Server.Edit},
 		protocol.Method{Name: "EditHistory", Func: Server.EditHistory},
@@ -47,19 +48,26 @@ func init() {
 		protocol.Method{Name: "Receipts", Func: Server.Receipts},
 		protocol.Method{Name: "RemovePasskey", Func: Server.RemovePasskey},
 		protocol.Method{Name: "RemovePassword", Func: Server.RemovePassword},
+		protocol.Method{Name: "RevokeDevice", Func: Server.RevokeDevice},
 		protocol.Method{Name: "Search", Func: Server.Search},
 		protocol.Method{Name: "Send", Func: Server.Send},
 		protocol.Method{Name: "SendReceipts", Func: Server.SendReceipts},
+		protocol.Method{Name: "SetAway", Func: Server.SetAway},
+		protocol.Method{Name: "SetDoNotDisturb", Func: Server.SetDoNotDisturb},
+		protocol.Method{Name: "SetNotify", Func: Server.SetNotify},
 		protocol.Method{Name: "SetPassword", Func: Server.SetPassword},
 		protocol.Method{Name: "SignIn", Func: Server.SignIn},
 		protocol.Method{Name: "SignInMethods", Func: Server.SignInMethods},
+		protocol.Method{Name: "SignInOptions", Func: Server.SignInOptions},
 		protocol.Method{Name: "Snapshot", Func: Server.Snapshot},
 		protocol.Method{Name: "StartTwoStep", Func: Server.StartTwoStep},
 		protocol.Method{Name: "StopTwoStep", Func: Server.StopTwoStep},
 		protocol.Method{Name: "Topics", Func: Server.Topics},
+		protocol.Method{Name: "Typing", Func: Server.Typing},
 		protocol.Method{Name: "UnlinkSignInWith", Func: Server.UnlinkSignInWith},
 		protocol.Method{Name: "UpdateChannel", Func: Server.UpdateChannel},
 		protocol.Method{Name: "UpdateGroup", Func: Server.UpdateGroup},
+		protocol.Method{Name: "UpdateProfile", Func: Server.UpdateProfile},
 		protocol.Method{Name: "UpdateTopic", Func: Server.UpdateTopic},
 		protocol.Method{Name: "Upload", Func: Server.Upload},
 	)
@@ -267,4 +275,42 @@ func (thisRef serverStub) Receipts(ctx context.Context, in string) ([]Receipt, e
 
 func (thisRef serverStub) SendReceipts(ctx context.Context, in bool) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".SendReceipts", in, nil)
+}
+
+func (thisRef serverStub) SignInOptions(ctx context.Context) (SignInOptions, error) {
+	var out SignInOptions
+	err := thisRef.caller.Invoke(ctx, serverAPI+".SignInOptions", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) UpdateProfile(ctx context.Context, in ProfileUpdate) (User, error) {
+	var out User
+	err := thisRef.caller.Invoke(ctx, serverAPI+".UpdateProfile", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Devices(ctx context.Context) ([]Device, error) {
+	var out []Device
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Devices", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RevokeDevice(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RevokeDevice", in, nil)
+}
+
+func (thisRef serverStub) Typing(ctx context.Context, in Typing) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".Typing", in, nil)
+}
+
+func (thisRef serverStub) SetAway(ctx context.Context, in bool) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SetAway", in, nil)
+}
+
+func (thisRef serverStub) SetNotify(ctx context.Context, in ChannelNotify) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SetNotify", in, nil)
+}
+
+func (thisRef serverStub) SetDoNotDisturb(ctx context.Context, in DoNotDisturb) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SetDoNotDisturb", in, nil)
 }

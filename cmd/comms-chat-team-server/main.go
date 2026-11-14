@@ -572,6 +572,7 @@ func withCore(invocation *cliflags.Invocation, do func(context.Context, *core.Co
 // daemon is the server while it runs.
 type daemon struct {
 	wake    server.Wake
+	live    *server.Live
 	core    *core.Core
 	clients *app.Clients
 	plugins *app.Plugins
@@ -647,17 +648,24 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		thisRef.core.Close()
 		return err
 	}
+	served := server.New(thisRef.core)
+	live := served.Live()
 	thisRef.clients = app.NewClients(app.ClientsConfig{
 		Listen:  settings.Listen,
 		TLS:     settings.TLS,
 		Origins: settings.Origins,
 		Admit:   server.Admit(thisRef.core),
 		Kept:    server.Kept(thisRef.core),
+		// Who is there: the presence state (Live).
+		Connected: live.Connected,
 		Disconnected: func(client *app.Client, err error) {
+			live.Disconnected(client, err)
 			a.Log.Debugf("client %d (%s, %s) left: %v", client.ID(), client.Name(), client.Identity(), err)
 		},
-	}, app.Implement[chatapi.Server](server.New(thisRef.core), chatapi.Version))
+	}, app.Implement[chatapi.Server](served, chatapi.Version))
 	thisRef.wake.Follow(thisRef.clients)
+	live.Follow(thisRef.clients)
+	thisRef.live = live
 	if err := thisRef.clients.Start(ctx, app.Info{Name: a.Name, Version: a.Version}, a.LogPipe()); err != nil {
 		thisRef.core.Close()
 		return err
@@ -685,6 +693,7 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 // keep, every hour.
 func (thisRef *daemon) run(ctx context.Context, a *app.Context[Config]) error {
 	go thisRef.bridges.Run(ctx)
+	go thisRef.live.Run(ctx) // do-not-disturb ends at its time
 	keep := a.Config().KeepEvents
 	ticker := time.NewTicker(time.Hour)
 	defer ticker.Stop()
