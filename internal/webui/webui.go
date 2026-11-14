@@ -49,10 +49,10 @@ import (
 	httpserver "goframework.io/networking-http-server"
 )
 
-//go:embed frontend/index.html frontend/app.js frontend/app.js.map
+//go:embed frontend/index.html frontend/app.js
 var embedded embed.FS
 
-// Files are the page's files: index.html, app.js and its map.
+// Files are the page's files: index.html and app.js.
 var Files, _ = fs.Sub(embedded, "frontend")
 
 // Config is what the server needs.

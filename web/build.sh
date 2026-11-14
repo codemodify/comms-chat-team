@@ -10,8 +10,9 @@ GOFRAMEWORK="${GOFRAMEWORK:-$HOME/go/src/goframework.io}"
 client="$GOFRAMEWORK/app-client-typescript/src/index.ts"
 [ -f "$client" ] || { echo "build.sh: no $client (set GOFRAMEWORK)" >&2; exit 1; }
 tsc -p tsconfig.json
+# No --sourcemap: the shipped page carries no source map.
 esbuild src/main.ts --bundle --format=esm --target=es2022 \
 	--alias:app-client-typescript="$client" \
-	--sourcemap --minify \
+	--minify \
 	--outfile=../internal/webui/frontend/app.js
 cp index.html ../internal/webui/frontend/index.html

@@ -104,7 +104,7 @@ func TestTheSession(t *testing.T) {
 	page.Start()
 	defer page.Close()
 
-	for _, path := range []string{"/", "/app.js", "/app.js.map", "/nothing"} {
+	for _, path := range []string{"/", "/app.js", "/nothing"} {
 		response, err := http.Get("http://" + address + path)
 		if err != nil {
 			t.Fatal(err)

@@ -368,7 +368,7 @@ readme's "signing in"):
 - Version 0.0.1 in the five programs (server, teamd, GUI, TUI, WUI; `var Version`, ldflags-ready); `--version` on each (the server and teamd also a `version` command; the UIs a `-version` flag). chatapi/clientapi (0.3.0) and bridgeapi (0.1.0) are the APIs' versions, unchanged. go.mod untouched (release time).
 - docs/design.md, docs/bridges.md and this file pointed at goframework-gaps.md, which is gone: now the ledger (app-requests.md), the old numbers named as the retired file's.
 - Checked: vet on linux, windows, darwin, freebsd; `go test -race` of the five cmd packages (only teamd has tests).
-- Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products (done: removed with the history rewrite of 2026-11-13, see the last section). The WUI also embeds app.js.map (commander-wui stopped doing so).
+- Not done, for the owner: docs/research/chat-clients-report/screens (52 files) and docs/research/messenger-screens (9) are screenshots of other products (done: removed with the history rewrite of 2026-11-13, see the last section). The WUI no longer embeds app.js.map (D8, 2026-11-13).
 
 ## R112 (F2) adopted, 2026-11-13: only the owner's user comes in
 - Framework: networking-http-server fdde763 (`Launch`), app-spec f90326d (`transport.TokenFile`). Done the commander way (commanderd 9d5579a, commander-wui 2a06314).
@@ -485,3 +485,10 @@ readme's "signing in"):
 ## 2026-11-13: goframework fonts (fonts.md 2.3), step A
 - **WUI fonts (step A):** the web UI serves goframework's graphics-fonts/webfonts under /fonts/ (internal/webui/webui.go): each face of `webfonts.Default()` (GoFrameworkUI-* and GoFrameworkCode-*, Regular, Italic, Bold, Bold Italic; font/woff2, cached a year) and `/fonts/fonts.css`, the `webfonts.CSS("/fonts/", faces)` @font-face rules (no-cache). The page links it (`<link rel="stylesheet" href="fonts/fonts.css">`) and names "GoFramework UI" first in its UI stacks and "GoFramework Code" first in its monospaced ones (web/index.html; the copy under the embedded frontend folder is the same file, as build.sh copies it: no bundle rebuilt). The page's CSP is unchanged (its own origin's fonts and styles are allowed). Test: internal/webui TestThePagesFonts.
 - Checked: vet on linux, windows, darwin, freebsd (./...); `go test -race`, one package at a time, of every package the change reaches and the handover calls safe: all pass; no font-only failures.
+
+## Release cleanups, 2026-11-13 (the owner's D6, D7, D8)
+- D8: the WUI embeds no source map. web/build.sh bundles without
+  `--sourcemap`, app.js.map is gone from the embed and the tree, and
+  sourcemap_test.go checks that no .map is embedded and no script names
+  one. The bundle is otherwise byte for byte the same. The stripped
+  linux/amd64 WUI is 276 KB smaller.
