@@ -4,11 +4,11 @@ on [goframework.io](https://goframework.io). Groups hold channels, channels
 hold topics and threads, and channels can be bridged to social media and
 other chat networks.
 
-Work in progress: the server daemon, the client daemon and the three UIs
-(terminal, web, desktop) are built, with search, direct messages,
+The server daemon, the client daemon and the three UIs (terminal, web,
+desktop) come with search, direct messages,
 mentions and notifications, read receipts, reactions, edits and deletes, files,
 importers of Slack, Mattermost and Zulip exports, the bridges with connectors to Bluesky, Mastodon and web feeds, and
-agents over MCP; the other platforms' connectors come next. The design is
+agents over MCP; connectors to other platforms are for later releases. The design is
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in goframework's one ledger of app requests (`goframework.io/app-requests.md`).
@@ -21,6 +21,7 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
 | `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client; the person given its launch link (`comms-chat-team-wui link`) comes in |
 | `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
+| `bridge-bluesky`, `bridge-mastodon`, `bridge-feed` | the bridges' connectors: plugins the server daemon starts (see bridges below) |
 
 # layout
 - `chatapi/`: the server's API, `Server`, and its types; the stub is

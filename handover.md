@@ -498,3 +498,5 @@ readme's "signing in"):
   comms-chat-team, -teamd, -server, -tui, -wui and bridge-bluesky,
   -mastodon, -feed (release-plan.md; goframework.io
   tools/footprint-apps.json).
+- Readme checked for release (2026-11-13): the "Work in progress" status line
+  reworded, the bridges' connectors added to the programs table.
