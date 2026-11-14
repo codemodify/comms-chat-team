@@ -160,6 +160,33 @@ dialog.search { width: min(760px, 90vw); }
 /* the session: Sign out (in the sidebar, beside the handle) and the notice once it ended */
 #sign-out[hidden], #session-ended[hidden], #root[hidden] { display: none; }
 #session-ended h2 { color: var(--text); margin: 0 0 8px; }
+/* presence, typing, muted channels */
+.presence { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; border: 1px solid #8b8d90; vertical-align: 1px; flex: none; align-self: center; }
+.presence.online { background: #2bac76; border-color: #2bac76; } .presence.away { background: none; border-color: #e8a33d; box-shadow: inset 4px 0 0 #e8a33d; }
+.presence.busy { background: #c0392b; border-color: #c0392b; }
+.channel.muted { opacity: .65; }
+.typing { font-size: 12px; color: var(--muted); padding: 4px 12px 0; min-height: 18px; }
+.typing:empty { min-height: 0; padding: 0; }
+
+/* the sign-in screen and the settings dialogs */
+form.signin { text-align: left; color: var(--text); width: min(460px, 100%); }
+form.signin h1 { font-size: 22px; margin: 0 0 8px; }
+form.signin p { color: var(--muted); margin: 0 0 14px; }
+form.signin label, dialog.settings label { display: block; margin: 10px 0; font-size: 14px; }
+form.signin input, dialog.settings input[type=text] { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+form.signin .row, dialog .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+form.signin button, dialog button.action { border: 1px solid var(--line); border-radius: 6px; padding: 6px 14px; }
+form.signin button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+form.signin .message { color: var(--text); min-height: 1.4em; overflow-wrap: anywhere; }
+dialog.settings { width: min(560px, 92vw); }
+dialog h4 { margin: 14px 0 4px; font-size: 14px; }
+dialog .grow { flex: 1; }
+dialog .column { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+dialog .codes { background: var(--hover); padding: 8px 10px; border-radius: 6px; user-select: all; }
+dialog fieldset.levels { border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
+dialog fieldset.levels label { margin: 4px 0; }
+dialog .members .member { margin-right: 8px; white-space: nowrap; }
+dialog input[type=password] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; margin: 4px 0; }
 </style>
 </head>
 <body>

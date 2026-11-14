@@ -6,7 +6,8 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	clientEvents, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Reauth, type Receipt, type State, type Topic, type Update,
+	clientEvents, clientStates, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Presence, type Reauth, type Receipt,
+	type SignInMethods, type State, type Topic, type Typing, type Update,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
@@ -29,9 +30,12 @@ interface Model {
 	public: Map<string, boolean>; // bridged channels' composer: public replies, switched with Ctrl+P
 	pending: File[]; // files uploaded for the next message
 	blobs: Map<string, string>; // files read, as object URLs
+	presence: Map<string, string>; // who is there, by user: online, away, busy (offline when missing)
+	typing: Typing[]; // who is typing
 }
 
-const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map() };
+const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map(),
+	presence: new Map(), typing: [] };
 let client: Client;
 
 // --- small helpers
@@ -310,6 +314,15 @@ function draw(): void {
 	const root = $("root");
 	const state = model.state;
 	if (!state) return;
+	if (state.connection.state === "offline" || state.connection.state === "signed-out") {
+		drawSignIn(state);
+		return;
+	}
+	if (!state.known && model.channel) {
+		// Signed out, or another user signed in: nothing of the one before stays.
+		model.channel = ""; model.topic = ""; model.threadOf = ""; model.newTopic = ""; model.messages = []; model.topics = []; model.receipts = [];
+		model.seen.clear(); model.marked.clear();
+	}
 	if (!root.querySelector(".app")) {
 		root.replaceChildren(h("div", { class: "app" },
 			h("nav", { class: "side" }, h("div", { class: "org", id: "org" }),
@@ -322,8 +335,9 @@ function draw(): void {
 			h("main", { class: "main" }, h("div", { class: "header", id: "header" }),
 				h("div", { class: "messages", id: "messages", onscroll: onScroll }),
 				h("div", { class: "composer", ondragover: (e: DragEvent) => e.preventDefault(), ondrop: onDrop },
+					h("div", { class: "typing", id: "typing", "aria-live": "polite" }),
 					h("div", { class: "pending", id: "pending" }),
-					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => fitComposer(e.target as HTMLTextAreaElement) }),
+					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => { fitComposer(e.target as HTMLTextAreaElement); typed((e.target as HTMLTextAreaElement).value); } }),
 					h("input", { type: "file", id: "attach", multiple: true, hidden: true, onchange: (e: Event) => { const input = e.target as HTMLInputElement; void uploadAll(input.files); input.value = ""; } }),
 					h("button", { class: "clip", title: "Attach files (or drop them here)", onclick: () => ($("attach") as HTMLInputElement).click() }, "📎"),
 					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Esc leaves a thread"))),
@@ -334,6 +348,7 @@ function draw(): void {
 	drawHeader();
 	drawMessages();
 	drawPanel();
+	drawTyping();
 	drawStatus();
 }
 
@@ -349,11 +364,14 @@ function sidebarOrder(): ClientapiChannel[] {
 }
 
 function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement {
-	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && "unread", channel.id === model.channel && "active"];
+	const muted = levelOf(channel.id) === "none";
+	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && !muted && "unread", channel.id === model.channel && "active", muted && "muted"];
+	const others = (channel.members ?? []).filter((id) => id !== model.state?.me.id);
+	const dot = channel.direct && others.length === 1 ? presenceDot(others[0]) : null;
 	return h("button", { class: classes.filter(Boolean).join(" "), onclick: () => open(channel.id), title: channel.purpose ?? "" },
-		h("span", { class: "name" }, title(channel)),
+		dot, h("span", { class: "name" }, title(channel) + (muted ? " (muted)" : "")),
 		channel.mentions > 0 && channel.member ? h("span", { class: "badge mention" }, "@" + channel.mentions)
-			: channel.unread > 0 && channel.member ? h("span", { class: "badge" }, String(channel.unread)) : null);
+			: channel.unread > 0 && channel.member && !muted ? h("span", { class: "badge" }, String(channel.unread)) : null);
 }
 
 function drawSidebar(): void {
@@ -364,6 +382,8 @@ function drawSidebar(): void {
 				state.me.noReceipts ? "receipts off" : "receipts on") : null,
 			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
 				"+ passkey") : null,
+			state.known ? h("button", { class: "receipts", id: "account", title: "Your profile, how you sign in, your devices, do not disturb", onclick: () => void account() },
+				"Account") : null,
 			signOutButton));
 	signOutButton.hidden = false;
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
@@ -392,6 +412,7 @@ function drawHeader(): void {
 			bridged ? h("button", { class: "mode" + (publicMode ? " public" : ""), onclick: togglePublic, title: "Ctrl+P" },
 				publicMode ? `⇄ Public replies on ${platformOf(channel)}` : "Internal notes") : null,
 			!channel.member && !channel.private ? h("button", { onclick: () => void join() }, "Join") : null,
+			h("button", { id: "channel-settings", title: "Name, purpose, notifications, members", onclick: () => channelSettings() }, "Settings"),
 			topic ? h("button", { onclick: () => void client.UpdateTopic({ id: topic.id, resolved: !topic.resolved }) }, topic.resolved ? "Reopen" : "Resolve") : null,
 			!whole() ? h("button", { onclick: () => open(model.channel) }, "Back to #" + channel.name) : null));
 	const composer = $("composer") as HTMLTextAreaElement;
@@ -717,9 +738,15 @@ function drawPanel(): void {
 function drawStatus(): void {
 	const state = model.state!;
 	const c = state.connection;
-	const words: Record<string, string> = { online: "online", syncing: "catching up", offline: "offline: no server set up", connecting: "connecting" };
+	const words: Record<string, string> = { online: "online", syncing: "catching up", offline: "offline: no server set up", connecting: "connecting", "signed-out": "signed out" };
 	let text = words[c.state] ?? c.state;
 	if (c.state === "connecting" && c.error) text += ` (${c.error})`;
+	if (c.state === "online") {
+		const mine = model.presence.get(state.me.id);
+		if (mine && mine !== "online") text += ` (${presenceWords(mine)})`;
+		const quiet = quietWords();
+		if (quiet) text += " · " + quiet;
+	}
 	const outbox = state.outbox ?? [];
 	const failed = outbox.filter((o) => o.state === "failed").length, pending = outbox.length - failed;
 	if (pending) text += ` · ${pending} sending`;
@@ -921,6 +948,409 @@ document.addEventListener("keydown", (event) => {
 });
 document.addEventListener("visibilitychange", () => { if (!ended) markRead(); });
 
+// --- presence, typing and notification levels
+
+function presenceWords(state: string | undefined): string {
+	return state === "online" ? "online" : state === "away" ? "away" : state === "busy" ? "do not disturb" : "offline";
+}
+
+// presenceDot is how a user is there: a dot, its words for screen readers.
+function presenceDot(userId: string): HTMLElement {
+	const state = model.presence.get(userId) ?? "offline";
+	return h("span", { class: "presence " + state, title: presenceWords(state), role: "img", "aria-label": presenceWords(state) });
+}
+
+function levelOf(channelId: string): string { return model.state?.prefs?.notify?.[channelId] ?? ""; }
+
+// quietWords says how do-not-disturb stands: "" when off.
+function quietWords(): string {
+	const dnd = model.state?.prefs?.doNotDisturb;
+	if (!dnd?.on) return "";
+	if (!dnd.until) return "do not disturb";
+	const until = new Date(dnd.until);
+	if (until.getTime() <= Date.now()) return "";
+	return "do not disturb until " + until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+// drawTyping says who is typing in the conversation open.
+function drawTyping(): void {
+	const line = document.getElementById("typing");
+	if (!line) return;
+	const who: string[] = [];
+	for (const t of model.typing) {
+		if (t.channelId !== model.channel || (model.topic && t.topicId !== model.topic)) continue;
+		const name = "@" + handleOf(t.userId ?? "");
+		if (!who.includes(name)) who.push(name);
+	}
+	line.textContent = who.length === 0 ? "" : who.length === 1 ? `${who[0]} is typing…` : who.length === 2 ? `${who[0]} and ${who[1]} are typing…`
+		: who.length === 3 ? `${who[0]}, ${who[1]} and ${who[2]} are typing…` : `${who.length} people are typing…`;
+}
+
+// typed tells the daemon the user is typing, every 3 seconds at most
+// (half of chatapi.TypingFor).
+let lastTyping = 0;
+function typed(text: string): void {
+	const channel = current();
+	if (!text || !channel?.member || Date.now() - lastTyping < 3000) return;
+	lastTyping = Date.now();
+	void client.Typing({ channelId: channel.id, topicId: model.topic || undefined }).catch(() => undefined);
+}
+
+const levels: [string, string][] = [["", "Default: mentions and direct messages"], ["all", "Every message"], ["mentions", "Mentions only"], ["none", "Nothing (muted)"]];
+
+// channelSettings opens the channel open's settings: name, purpose,
+// notifications, archived, members (added by handle), leaving or joining.
+function channelSettings(): void {
+	const channel = current();
+	if (!channel) return;
+	const body: Node[] = [];
+	const name = h("input", { type: "text", value: channel.name, "aria-label": "Name" });
+	const purpose = h("input", { type: "text", value: channel.purpose ?? "", placeholder: "what the channel is for", "aria-label": "Purpose" });
+	if (!channel.direct) body.push(h("label", {}, "Name", name), h("label", {}, "Purpose", purpose));
+	const level = levelOf(channel.id);
+	const radios = levels.map(([value, words]) => h("input", { type: "radio", name: "notify", value, checked: value === level }));
+	body.push(h("fieldset", { class: "levels" }, h("legend", {}, "Notifications"), ...radios.map((radio, i) => h("label", {}, radio, " " + levels[i][1]))));
+	const archived = h("input", { type: "checkbox", checked: !!channel.archived });
+	if (!channel.direct) body.push(h("label", {}, archived, " Archived: kept, read-only"));
+	const members = (channel.members ?? []).map((id) => h("span", { class: "member" }, presenceDot(id), "@" + handleOf(id)));
+	body.push(h("div", { class: "members" }, `Members (${members.length}): `, ...members));
+	const add = h("input", { type: "text", placeholder: "Add: @handle, @handle", "aria-label": "Add members", list: "add-handles" });
+	const addHandles = h("datalist", { id: "add-handles" }, ...(model.state?.users ?? []).filter((u) => !(channel.members ?? []).includes(u.id)).map((u) => h("option", { value: "@" + u.handle }, u.name)));
+	if (channel.member && !channel.direct) body.push(add, addHandles);
+	const save = async () => {
+		box.close();
+		try {
+			const update: { id: string; name?: string; purpose?: string; archived?: boolean } = { id: channel.id };
+			const typedName = name.value.trim().replace(/^#/, ""), typedPurpose = purpose.value.trim();
+			if (!channel.direct && typedName && typedName !== channel.name) update.name = typedName;
+			if (!channel.direct && typedPurpose !== (channel.purpose ?? "")) update.purpose = typedPurpose;
+			if (!channel.direct && archived.checked !== !!channel.archived) update.archived = archived.checked;
+			if (Object.keys(update).length > 1) await client.UpdateChannel(update);
+			const chosen = radios.find((r) => r.checked)?.value ?? "";
+			if (chosen !== level) await client.SetNotify({ channelId: channel.id, level: chosen });
+			const ids: string[] = [], unknown: string[] = [];
+			for (const word of add.value.split(/[\s,]+/).filter(Boolean)) {
+				const user = model.state?.users?.find((u) => u.handle.toLowerCase() === word.replace(/^@/, "").toLowerCase());
+				if (user) ids.push(user.id); else unknown.push(word);
+			}
+			if (unknown.length) toast("No one is " + unknown.join(", "));
+			if (ids.length) await client.AddMembers({ channelId: channel.id, userIds: ids });
+		} catch (error) { toast("Not saved: " + reason(error)); }
+	};
+	const buttons: { label: string; primary?: boolean; run: () => void }[] = [];
+	if (channel.member && !channel.direct) {
+		buttons.push({ label: "Leave", run: () => { box.close(); void client.LeaveChannel(channel.id).then(() => toast(`You left #${channel.name}.`), (error) => toast("Not left: " + reason(error))); } });
+	}
+	if (!channel.member && !channel.private) buttons.push({ label: "Join", run: () => { box.close(); void join(); } });
+	buttons.push({ label: "Cancel", run: () => box.close() }, { label: "Save", primary: true, run: () => void save() });
+	const box = dialog(channel.direct ? directName(channel) : "#" + channel.name, body, buttons);
+	box.classList.add("settings");
+	(channel.direct ? radios[0] : name).focus();
+}
+
+// --- the account
+
+// codeNeeded reports a sign-in that wants the authenticator app's code.
+function codeNeeded(error: unknown): boolean {
+	const remote = error as { is?: (code: string) => boolean };
+	return (typeof remote?.is === "function" && remote.is("chat.code-needed")) || reason(error).includes("authenticator app is needed");
+}
+
+// account opens the account dialog: name, how the user signs in, devices,
+// do not disturb, signing this device out.
+async function account(): Promise<void> {
+	let methods: SignInMethods;
+	try { methods = await client.SignInMethods(); } catch (error) { toast("Account: " + reason(error)); return; }
+	const me = model.state!.me;
+	const name = h("input", { type: "text", value: me.name, "aria-label": "Your name" });
+	const linked = new Set((methods.linked ?? []).map((a) => a.provider));
+	const then = (run: () => unknown) => () => { box.close(); void run(); };
+	const button = (label: string, run: () => unknown) => h("button", { class: "action", onclick: then(run) }, label);
+	const lines: Node[] = [
+		h("label", {}, "Your name, as others see it", name),
+		h("p", {}, `@${me.handle} · `, presenceDot(me.id), " " + presenceWords(model.presence.get(me.id))),
+		h("h4", {}, "Signing in"),
+		h("p", {}, `Password: ${methods.password ? "set" : "none"} · two-step sign-in: ${methods.twoStep ? "on" : "off"}`),
+		h("div", { class: "row" }, button(methods.password ? "Change password…" : "Set a password…", () => changePassword(methods)),
+			methods.password && (methods.passkeys ?? []).length >= 2 ? button("Remove password…", () => removePassword()) : null,
+			button(methods.twoStep ? "Turn two-step off…" : "Turn two-step on…", () => twoStep(methods))),
+	];
+	if ((methods.providers ?? []).length) {
+		lines.push(h("h4", {}, "Providers"), ...(methods.providers ?? []).map((provider) => h("div", { class: "row" }, h("span", { class: "grow" }, provider + (linked.has(provider) ? " (linked)" : "")),
+			linked.has(provider) ? button("Unlink", () => client.UnlinkSignInWith(provider).then(() => toast(`${provider} signs you in no more.`), (error) => toast("Not unlinked: " + reason(error))))
+				: button("Link…", () => linkProvider(provider)))));
+	}
+	if (methods.passkeysOn) {
+		lines.push(h("h4", {}, "Passkeys"), ...(methods.passkeys ?? []).map((passkey) => h("div", { class: "row" },
+			h("span", { class: "grow" }, `${passkey.name} · added ${new Date(passkey.added).toLocaleDateString()} · ${passkey.lastUsed ? "used " + new Date(passkey.lastUsed).toLocaleDateString() : "never used"}`),
+			button("Remove", () => client.RemovePasskey(passkey.id).then(() => toast("Passkey removed."), (error) => toast("Not removed: " + reason(error)))))),
+		h("div", { class: "row" }, button("Add a passkey…", () => addPasskey())));
+	}
+	lines.push(h("h4", {}, "This device and others"),
+		h("div", { class: "row" }, button("Devices…", () => devices()), button("Do not disturb…", () => doNotDisturb()), button("Sign this device out…", () => signOutDevice())));
+	const saveName = async () => {
+		box.close();
+		const typed = name.value.trim();
+		if (typed === me.name) return;
+		try { await client.UpdateProfile({ name: typed }); toast("Name changed."); } catch (error) { toast("Name not changed: " + reason(error)); }
+	};
+	name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void saveName(); } });
+	const box = dialog("Account", lines, [{ label: "Close", run: () => box.close() }, { label: "Save name", primary: true, run: () => void saveName() }]);
+	box.classList.add("settings");
+	name.focus();
+}
+
+// askSecrets asks for passwords, as typed; undefined when cancelled.
+function askSecrets(title: string, placeholders: string[], autocomplete: string[]): Promise<string[] | undefined> {
+	return new Promise((resolve) => {
+		const inputs = placeholders.map((placeholder, i) => h("input", { type: "password", placeholder, "aria-label": placeholder, autocomplete: autocomplete[i] }));
+		let answered = false;
+		const done = (ok: boolean) => { if (!answered) { answered = true; resolve(ok ? inputs.map((i) => i.value) : undefined); } box.close(); };
+		inputs.forEach((input, i) => input.addEventListener("keydown", (e) => {
+			if (e.key !== "Enter") return;
+			e.preventDefault();
+			if (i + 1 < inputs.length) inputs[i + 1].focus(); else done(true);
+		}));
+		const box = dialog(title, inputs, [{ label: "Cancel", run: () => done(false) }, { label: "Continue", primary: true, run: () => done(true) }]);
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(undefined); } });
+		inputs[0].focus();
+	});
+}
+
+async function changePassword(methods: SignInMethods): Promise<void> {
+	try {
+		const fields = methods.password ? ["Current password", "New password", "New password again"] : ["New password", "New password again"];
+		const auto = methods.password ? ["current-password", "new-password", "new-password"] : ["new-password", "new-password"];
+		const secrets = await askSecrets(methods.password ? "Change password" : "Set a password", fields, auto);
+		if (!secrets) return;
+		const fresh = secrets[secrets.length - 2];
+		if (fresh !== secrets[secrets.length - 1]) { toast("Password not set: the two new ones differ."); return; }
+		if (methods.password) {
+			await client.SetPassword({ current: secrets[0], new: fresh });
+		} else {
+			// No password: one of the user's passkeys proves it is them.
+			const reauth = await proveItIsYou("Set a password");
+			if (!reauth) return;
+			await client.SetPassword({ new: fresh, passkey: reauth.passkey });
+		}
+		toast("Password set.");
+	} catch (error) { toast("Password not set: " + reason(error)); }
+}
+
+async function removePassword(): Promise<void> {
+	const secrets = await askSecrets("Remove your password (you then sign in with your passkeys)", ["Your password"], ["current-password"]);
+	if (!secrets) return;
+	try { await client.RemovePassword(secrets[0]); toast("Password removed: sign in with a passkey from now on."); } catch (error) { toast("Password kept: " + reason(error)); }
+}
+
+async function twoStep(methods: SignInMethods): Promise<void> {
+	try {
+		if (methods.twoStep) {
+			if (!methods.password) { toast("Turning two-step sign-in off needs a password: set one first."); return; }
+			const secrets = await askSecrets("Turn two-step sign-in off", ["Your password"], ["current-password"]);
+			if (!secrets) return;
+			await client.StopTwoStep(secrets[0]);
+			toast("Two-step sign-in is off.");
+			return;
+		}
+		const key = await client.StartTwoStep();
+		const code = h("input", { type: "text", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "the code the app shows", "aria-label": "Code" });
+		const confirm = async () => {
+			box.close();
+			try {
+				const recovery = await client.ConfirmTwoStep(code.value.trim());
+				const shown = dialog("Recovery codes", [h("p", {}, "Two-step sign-in is on. Recovery codes, each good once in place of a code. They are shown only now: keep them somewhere safe."),
+					h("pre", { class: "codes" }, (recovery ?? []).join("\n"))], [{ label: "I kept them", primary: true, run: () => shown.close() }]);
+			} catch (error) { toast("Two-step sign-in stays off: " + reason(error)); }
+		};
+		code.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void confirm(); } });
+		const box = dialog("Turn two-step sign-in on", [
+			h("p", {}, "Add this key to an authenticator app: type it in, or open the link on a device whose app takes otpauth links."),
+			h("pre", { class: "codes" }, key.secret), h("p", {}, h("a", { href: key.uri }, "Open in an authenticator app")), code,
+		], [{ label: "Cancel", run: () => box.close() }, { label: "Turn on", primary: true, run: () => void confirm() }]);
+		code.focus();
+	} catch (error) { toast("Two-step sign-in: " + reason(error)); }
+}
+
+// throughProvider runs a provider's page in a tab of its own, the browser
+// coming back to the client daemon's port: a sign-in, or linking.
+async function throughProvider(begin: () => Promise<{ url: string }>, code: () => Promise<string>): Promise<void> {
+	const tab = window.open("about:blank", "_blank");
+	const start = await begin().catch((error) => { tab?.close(); throw error; });
+	if (tab) tab.location.href = start.url; else window.open(start.url, "_blank", "noopener");
+	try {
+		await client.FinishProvider("");
+	} catch (error) {
+		if (!codeNeeded(error)) throw error;
+		const typed = await code();
+		if (!typed) throw new Error("no code given");
+		await client.FinishProvider(typed);
+	}
+}
+
+async function askCode(): Promise<string> {
+	const answer = await ask("Two-step sign-in", "The code your authenticator app shows, or a recovery code");
+	return answer;
+}
+
+async function linkProvider(provider: string): Promise<void> {
+	try {
+		const reauth = await proveItIsYou(`Link ${provider}`);
+		if (!reauth) return;
+		toast(`Sign in at ${provider} in the tab just opened.`);
+		await throughProvider(() => client.StartProvider({ provider, link: true, reauth }), askCode);
+		toast(`Linked: ${provider} signs you in.`);
+	} catch (error) { toast("Not linked: " + reason(error)); }
+}
+
+async function devices(): Promise<void> {
+	try {
+		const list = (await client.Devices()) ?? [];
+		const rows = list.map((device) => h("div", { class: "row" },
+			h("span", { class: "grow" }, `${device.name}${device.current ? " (this device)" : ""} · signed in ${new Date(device.created).toLocaleDateString()} · ${device.lastSeen ? "seen " + new Date(device.lastSeen).toLocaleString() : "never seen"}`),
+			h("button", { class: "action", onclick: () => {
+				box.close();
+				if (device.current) { void signOutDevice(); return; }
+				void client.RevokeDevice(device.id).then(() => toast("That device is signed out."), (error) => toast("Not signed out: " + reason(error)));
+			} }, "Sign out")));
+		const box = dialog("Devices signed in", rows, [{ label: "Close", primary: true, run: () => box.close() }]);
+		box.classList.add("settings");
+	} catch (error) { toast("Devices: " + reason(error)); }
+}
+
+function doNotDisturb(): void {
+	const lengths: [number, string][] = [[30, "For 30 minutes"], [60, "For an hour"], [480, "For 8 hours"], [0, "Until I turn it off"]];
+	const set = async (on: boolean, minutes: number) => {
+		box.close();
+		try {
+			await client.SetDoNotDisturb(on ? { on, until: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined } : { on: false });
+			toast(on ? "Do not disturb: no notifications." : "Notifications are back.");
+		} catch (error) { toast("Not changed: " + reason(error)); }
+	};
+	const box = dialog("Do not disturb", [h("p", {}, "No notifications while it lasts, on every device of yours; others see you as busy."),
+		h("div", { class: "column" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", onclick: () => void set(true, minutes) }, words)),
+			h("button", { class: "action", onclick: () => void set(false, 0) }, "Off"))], [{ label: "Cancel", run: () => box.close() }]);
+}
+
+async function signOutDevice(): Promise<void> {
+	if (!confirm("Sign this device out of the team server? Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")) return;
+	try { await client.SignOut(); } catch (error) { toast("Not signed out: " + reason(error)); }
+}
+
+// --- the sign-in screen
+//
+// While the client daemon is signed out (or has no server set up), the
+// page shows a sign-in form in place of the chat: the server's address,
+// a handle and password, the authenticator app's code when the server
+// asks, the providers the server offers (their page in a tab of its own),
+// a passkey (this browser's), and an admin's token.
+
+let signInAsked = "";
+let signInBusy = false;
+
+function drawSignIn(state: State): void {
+	const root = $("root");
+	signOutButton.hidden = false;
+	document.title = "Sign in · comms-chat-team";
+	let form = root.querySelector<HTMLFormElement>("form.signin");
+	if (!form) {
+		const server = h("input", { type: "url", id: "signin-server", placeholder: "wss://chat.example.com/clients", autocomplete: "url", value: state.connection.server ?? "" });
+		const handle = h("input", { type: "text", id: "signin-handle", placeholder: "your handle", autocomplete: "username" });
+		const password = h("input", { type: "password", id: "signin-password", placeholder: "password", autocomplete: "current-password" });
+		const code = h("input", { type: "text", id: "signin-code", inputmode: "numeric", autocomplete: "one-time-code", placeholder: "123456, or a recovery code" });
+		const codeLabel = h("label", { id: "signin-code-row", hidden: true }, "Code", code);
+		form = h("form", { class: "signin", onsubmit: (e: Event) => { e.preventDefault(); void signInWithPassword(); } },
+			h("h1", {}, "Sign in to comms-chat-team"),
+			h("p", {}, "The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, with a passkey, or with a token your server's admin gave you."),
+			h("label", {}, "Server", server), h("label", {}, "Handle", handle), h("label", {}, "Password", password), codeLabel,
+			h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Sign in"),
+				h("button", { type: "button", onclick: () => void signInWithToken() }, "Use a token…")),
+			h("div", { class: "row", id: "signin-other" }),
+			h("p", { class: "message", id: "signin-message", role: "status" }));
+		server.addEventListener("change", () => void askSignInOptions());
+		root.replaceChildren(h("div", { class: "gate" }, form));
+		(server.value ? handle : server).focus();
+	}
+	if (state.connection.state === "signed-out" && state.connection.error && !$("signin-message").textContent) say(state.connection.error);
+	void askSignInOptions();
+}
+
+function signInServer(): string { return ($("signin-server") as HTMLInputElement).value.trim(); }
+function say(text: string): void { const message = document.getElementById("signin-message"); if (message) message.textContent = text; }
+
+async function askSignInOptions(): Promise<void> {
+	const server = signInServer();
+	if (!server || server === signInAsked) return;
+	signInAsked = server;
+	try {
+		const options = await client.SignInOptions(server);
+		if (server !== signInServer()) return;
+		const other = $("signin-other");
+		const buttons: Node[] = (options.providers ?? []).map((provider) => h("button", { type: "button", onclick: () => void signInWithProvider(provider) }, "Sign in with " + provider));
+		if (options.passkeys && window.PublicKeyCredential) buttons.push(h("button", { type: "button", id: "signin-passkey", onclick: () => void signInWithPasskey() }, "Sign in with a passkey"));
+		other.replaceChildren(...buttons);
+	} catch (error) {
+		signInAsked = "";
+		say("The server does not answer: " + reason(error));
+	}
+}
+
+// signingIn runs a sign-in, saying what happens; the code is asked when
+// the server wants it.
+async function signingIn(run: () => Promise<unknown>): Promise<void> {
+	if (signInBusy) return;
+	signInBusy = true;
+	say("Signing in…");
+	try {
+		await run();
+		say("Signed in.");
+		($("signin-password") as HTMLInputElement).value = "";
+		schedule();
+	} catch (error) {
+		if (codeNeeded(error)) {
+			$("signin-code-row").hidden = false;
+			($("signin-code") as HTMLInputElement).focus();
+			say("Two-step sign-in is on: type the code your authenticator app shows (or a recovery code), then Sign in.");
+		} else {
+			say("Not signed in: " + reason(error));
+		}
+	} finally {
+		signInBusy = false;
+	}
+}
+
+async function signInWithPassword(): Promise<void> {
+	const server = signInServer(), handle = ($("signin-handle") as HTMLInputElement).value.trim();
+	const password = ($("signin-password") as HTMLInputElement).value, code = ($("signin-code") as HTMLInputElement).value.trim();
+	if (!server || !handle || !password) { say("Give the server, your handle and your password."); return; }
+	await signingIn(() => client.SignIn({ server, handle, password, code: code || undefined }));
+}
+
+async function signInWithProvider(provider: string): Promise<void> {
+	const server = signInServer();
+	await signingIn(() => throughProvider(() => client.StartProvider({ server, provider }), askCode));
+}
+
+async function signInWithPasskey(): Promise<void> {
+	const server = signInServer();
+	if (!PublicKeyCredential.parseRequestOptionsFromJSON) { say("This browser has no passkeys (WebAuthn's JSON methods)."); return; }
+	await signingIn(async () => {
+		const start = await client.BeginPasskeySignIn(server);
+		const options = PublicKeyCredential.parseRequestOptionsFromJSON(JSON.parse(start.options));
+		const credential = await navigator.credentials.get({ publicKey: options });
+		if (!(credential instanceof PublicKeyCredential)) throw new Error("no passkey answered");
+		await client.SignIn({ server, passkey: { ceremony: start.ceremony, response: JSON.stringify(credential.toJSON()) } });
+	});
+}
+
+async function signInWithToken(): Promise<void> {
+	const server = signInServer();
+	if (!server) { say("Give the server first."); return; }
+	const token = await ask("Sign in with a token", "cct_… (from the server's admin)");
+	if (!token) return;
+	await signingIn(() => client.SignIn({ server, token }));
+}
+
 // --- the session
 //
 // The page is let in by comms-chat-team-wui's session. Sign out ends it
@@ -1003,6 +1433,10 @@ async function start(): Promise<void> {
 			url: clients, name: "web", version: "0.1.0", reconnect: true, signal: stopConnecting.signal,
 			onStatus: (status) => { if (status.phase === "waiting" || status.phase === "closed") void checkSession(); },
 			events: clientEvents({ server: take, resynced: take, connection: take, outbox: take, draft: take, notify: take }),
+			states: clientStates({
+				presence: (list) => { model.presence = new Map((list ?? []).map((p: Presence) => [p.userId, p.state])); if (model.state && !ended) { drawSidebar(); drawStatus(); } },
+				typing: (list) => { model.typing = list ?? []; if (model.state && !ended) drawTyping(); },
+			}),
 			onReload: async (connection) => {
 				const state = await newClient(connection).State();
 				schedule();
