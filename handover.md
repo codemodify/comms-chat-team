@@ -500,3 +500,6 @@ readme's "signing in"):
   tools/footprint-apps.json).
 - Readme checked for release (2026-11-13): the "Work in progress" status line
   reworded, the bridges' connectors added to the programs table.
+
+## 2026-11-13 night: the suite's auto-names (R210)
+- 744f72d: attach.Save numbers a name taken by goframework `vfs.AutoName` (report-01.txt, site-01.tar.gz; it was "report (2).txt"); TestSaveNamesACopy. Topic titles keep "title (2)": they are not files (left for the owner). Checked: `go test -race ./...`, vet on linux, windows, darwin, freebsd. The footprint baseline was not recorded again: another session's uncommitted work in the tree did not build then.
