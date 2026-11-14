@@ -1165,8 +1165,9 @@ async function twoStep(methods: SignInMethods): Promise<void> {
 		};
 		code.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void confirm(); } });
 		const box = dialog("Turn two-step sign-in on", [
-			h("p", {}, "Add this key to an authenticator app: type it in, or open the link on a device whose app takes otpauth links."),
-			h("pre", { class: "codes" }, key.secret), h("p", {}, h("a", { href: key.uri }, "Open in an authenticator app")), code,
+			h("p", {}, "Scan the code with an authenticator app, or type in the key."),
+			...(key.qr ? [h("img", { src: key.qr, alt: "The key as a QR code", class: "qr" })] : []),
+			h("pre", { class: "codes" }, key.secret), h("p", {}, h("a", { href: key.uri }, "Open in an authenticator app on this device")), code,
 		], [{ label: "Cancel", run: () => box.close() }, { label: "Turn on", primary: true, run: () => void confirm() }]);
 		code.focus();
 	} catch (error) { toast("Two-step sign-in: " + reason(error)); }

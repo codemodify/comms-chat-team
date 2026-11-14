@@ -489,6 +489,10 @@ type PasswordChange struct {
 type TwoStepKey struct {
 	URI    string `json:"uri"`
 	Secret string `json:"secret"`
+	// QR is the URI as a QR code, a PNG data: URI: the client daemon fills
+	// it for the web UI (a page has no QR encoder); the server leaves it
+	// empty.
+	QR string `json:"qr,omitempty"`
 }
 
 // Group holds channels. Channels need none.

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,6 +119,11 @@ func TestSignInFromAUI(t *testing.T) {
 	waitFor(t, "online as ana", online(t, d))
 	if got := state(t, d); got.Me.Handle != "ana" || len(got.Channels) != 1 {
 		t.Fatalf("ana's state: %+v", got)
+	}
+	// The key for the web UI comes as a QR code too (a PNG data: URI).
+	begun, err := d.StartTwoStep(ctx)
+	if err != nil || !strings.HasPrefix(begun.QR, "data:image/png;base64,") {
+		t.Fatalf("the key's QR code: %.40q, %v", begun.QR, err)
 	}
 	devices, err := d.Devices(ctx)
 	if err != nil || len(devices) != 2 || !devices[0].Current || devices[0].Name != "desk" {

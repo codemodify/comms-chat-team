@@ -406,6 +406,7 @@ export interface TopicUpdate {
 export interface TwoStepKey {
 	uri: string;
 	secret: string;
+	qr?: string;
 }
 
 export interface Typing {

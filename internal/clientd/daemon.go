@@ -5,7 +5,10 @@
 package clientd
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"image/png"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +21,7 @@ import (
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
+	qrcode "goframework.io/codecs-image-qrcode"
 	logspec "goframework.io/logging-spec"
 	"goframework.io/trycatch"
 )
@@ -672,7 +676,24 @@ func (thisRef *Daemon) SetPassword(ctx context.Context, change chatapi.PasswordC
 }
 
 func (thisRef *Daemon) StartTwoStep(ctx context.Context) (chatapi.TwoStepKey, error) {
-	return call(thisRef, func(s chatapi.Server) (chatapi.TwoStepKey, error) { return s.StartTwoStep(ctx) })
+	key, err := call(thisRef, func(s chatapi.Server) (chatapi.TwoStepKey, error) { return s.StartTwoStep(ctx) })
+	if err == nil {
+		key.QR = qrPNG(key.URI)
+	}
+	return key, err
+}
+
+// qrPNG is text as a QR code, a PNG data: URI; "" when it does not encode.
+func qrPNG(text string) string {
+	code, err := qrcode.Encode(text, qrcode.Medium)
+	if err != nil {
+		return ""
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, code.Image(6)); err != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data.Bytes())
 }
 
 func (thisRef *Daemon) ConfirmTwoStep(ctx context.Context, code string) ([]string, error) {
