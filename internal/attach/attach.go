@@ -12,6 +12,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"goframework.io/vfs"
 	fmtx "goframework.io/xtend-fmt"
 )
 
@@ -32,7 +33,8 @@ func Upload(ctx context.Context, client clientapi.Client, channelID, path string
 }
 
 // Save downloads a file into a folder, under its name or, when that is
-// taken, its name with a number; it returns the path written.
+// taken, its name numbered (goframework vfs.AutoName, the suite's:
+// report-01.txt); it returns the path written.
 func Save(ctx context.Context, client clientapi.Client, file chatapi.File, folder string) (string, error) {
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return "", err
@@ -42,12 +44,11 @@ func Save(ctx context.Context, client clientapi.Client, file chatapi.File, folde
 		return "", err
 	}
 	defer reader.Close()
-	extension := filepath.Ext(file.Name)
-	base := strings.TrimSuffix(filepath.Base(file.Name), extension)
-	for n := 1; ; n++ {
-		name := base + extension
-		if n > 1 {
-			name = fmt.Sprintf("%s (%d)%s", base, n, extension)
+	base := filepath.Base(file.Name)
+	for n := 0; ; n++ {
+		name := base
+		if n > 0 {
+			name = vfs.AutoName(base, false, n) // the suite's: report-01.txt
 		}
 		path := filepath.Join(folder, name)
 		out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
