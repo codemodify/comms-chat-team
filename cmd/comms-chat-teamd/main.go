@@ -196,12 +196,7 @@ func setup(invocation *cliflags.Invocation) error {
 	if err != nil {
 		return err
 	}
-	// Keep what the file set; the defaults filled in stay out of it.
-	var saved Config
 	file := current.File
-	if _, err := config.Load(&saved, source.Open(file)); err != nil {
-		return err
-	}
 	token := flags.Token
 	given := 0
 	for _, flag := range []string{flags.Token, flags.Handle, flags.With} {
@@ -221,7 +216,23 @@ func setup(invocation *cliflags.Invocation) error {
 			return err
 		}
 	}
-	saved.Server, saved.Token = flags.Server, token
+	if err := saveSignIn(file, flags.Server, token); err != nil {
+		return err
+	}
+	fmt.Printf("saved to %s; the cache is %s\n", file, current.Cache)
+	return nil
+}
+
+// saveSignIn keeps the server's address and this device's token (empty:
+// signed out) in the settings file, what else the file set kept as it is
+// (the defaults filled in stay out of it). setup's, and the daemon's when a
+// UI signs in or out (clientd.Options.Save).
+func saveSignIn(file, server, token string) error {
+	var saved Config
+	if _, err := config.Load(&saved, source.Open(file)); err != nil {
+		return err
+	}
+	saved.Server, saved.Token = server, token
 	data, err := config.Encode(saved)
 	if err != nil {
 		return err
@@ -229,11 +240,7 @@ func setup(invocation *cliflags.Invocation) error {
 	if err := disk.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
-	if err := os.WriteFile(file, data, 0o600); err != nil {
-		return err
-	}
-	fmt.Printf("saved to %s; the cache is %s\n", file, current.Cache)
-	return nil
+	return os.WriteFile(file, data, 0o600)
 }
 
 // signIn signs in to the server as handle, asking for the password (and
@@ -406,13 +413,22 @@ func serve(invocation *cliflags.Invocation) error {
 
 func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error {
 	settings := a.Config()
-	if settings.Server == "" {
-		a.Log.Warningf("no server set up (%s setup): serving the cache, offline", Name)
+	switch {
+	case settings.Server == "":
+		a.Log.Warningf("no server set up: serving the cache, offline, until a UI signs in (or %s setup)", Name)
+	case settings.Token == "":
+		a.Log.Warningf("signed out of %s: until a UI signs in (or %s setup)", settings.Server, Name)
 	}
 	var err error
 	thisRef.client, err = clientd.Open(clientd.Options{
 		Cache: settings.Cache, Server: settings.Server, Token: settings.Token, TLS: settings.TLS,
 		Version: Version, Log: a.LogPipe(), Warnf: a.Log.Warningf,
+		// A UI's sign-in and sign-out are kept in the settings file, as
+		// setup's are.
+		Save: func(server, token string) error { return saveSignIn(thisRef.loaded.File, server, token) },
+		OpenBrowser: func(address string) bool {
+			return wantBrowser(false) && openBrowser(address) == nil
+		},
 	})
 	if err != nil {
 		return err

@@ -32,13 +32,21 @@ type testServer struct {
 
 func newServer(t *testing.T) *testServer {
 	t.Helper()
+	return newServerWith(t, core.Options{})
+}
+
+// newServerWith is newServer with the core's options (providers, the
+// passwords' policy).
+func newServerWith(t *testing.T, options core.Options) *testServer {
+	t.Helper()
 	blobs, err := disk.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { blobs.Close() })
 	s := &testServer{t: t, address: "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))}
-	if s.core, err = core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: s.wake.Appended, Blobs: blobs}); err != nil {
+	options.Appended, options.Blobs = s.wake.Appended, blobs
+	if s.core, err = core.Open(filepath.Join(t.TempDir(), "server.db"), options); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -50,9 +58,13 @@ func newServer(t *testing.T) *testServer {
 }
 
 func (thisRef *testServer) start() {
-	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{thisRef.address}, Admit: server.Admit(thisRef.core), Kept: server.Kept(thisRef.core)},
-		protocol.Implement[chatapi.Server](server.New(thisRef.core), chatapi.Version))
+	served := server.New(thisRef.core)
+	live := served.Live()
+	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{thisRef.address}, Admit: server.Admit(thisRef.core), Kept: server.Kept(thisRef.core),
+		Connected: live.Connected, Disconnected: live.Disconnected},
+		protocol.Implement[chatapi.Server](served, chatapi.Version))
 	thisRef.wake.Follow(thisRef.clients)
+	live.Follow(thisRef.clients)
 	if err := thisRef.clients.Start(context.Background(), protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
 		thisRef.t.Fatal(err)
 	}

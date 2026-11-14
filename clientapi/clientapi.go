@@ -26,7 +26,7 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Client
-//go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents Client
+//go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents -states Client=ClientStates Client
 
 // Version is the version of the Client API.
 const Version = "0.3.0"
@@ -105,13 +105,104 @@ type Client interface {
 	// Upload and Download go to the server; ErrOffline while it is away.
 	Upload(ctx context.Context, file chatapi.NewFile, data io.Reader) (chatapi.File, error)
 	Download(ctx context.Context, fileID string) (io.ReadCloser, error)
+
+	// Signing in from a UI, while the daemon is signed out (SignedOut) or
+	// has no server set up (Offline): the daemon reaches the server
+	// without a token, signs in, keeps this device's token in its settings
+	// and connects with it. The cache is read again from the server when
+	// the user (or the server) is not the one it held.
+	//
+	// SignInOptions asks a server (server, or the one set up when empty)
+	// how it lets people sign in.
+	SignInOptions(ctx context.Context, server string) (chatapi.SignInOptions, error)
+	// SignIn signs in with a handle and password (and the authenticator
+	// app's code: chatapi.ErrCodeNeeded asks for it, the same sign-in
+	// again with Code finishes it), with a passkey's answer to a ceremony
+	// BeginPasskeySignIn began, or with a token the server's admin printed.
+	SignIn(ctx context.Context, signIn SignIn) (chatapi.User, error)
+	// BeginPasskeySignIn begins a passkey's sign-in at a server, its
+	// options for the browser (the web UI runs it).
+	BeginPasskeySignIn(ctx context.Context, server string) (chatapi.PasskeyStart, error)
+	// StartProvider begins a provider's flow in the browser, the browser
+	// coming back to a port of this machine the daemon listens on: a
+	// sign-in, or (Link, signed in) linking the user's account there. It
+	// returns the address the browser opens, which the daemon opens itself
+	// when Open says so and a browser could show it (not over SSH, nor
+	// without a display, nor with COMMS_CHAT_TEAM_NO_BROWSER set).
+	// FinishProvider waits for the browser's return and signs in (or
+	// links): chatapi.ErrCodeNeeded asks for the authenticator app's code,
+	// and FinishProvider with it finishes. A new StartProvider replaces a
+	// flow begun.
+	StartProvider(ctx context.Context, start ProviderStart) (chatapi.SignInWithStart, error)
+	FinishProvider(ctx context.Context, code string) (chatapi.User, error)
+	// SignOut signs this device out: its token revoked at the server (when
+	// reachable), dropped from the settings, the cache emptied; the daemon
+	// is SignedOut after it.
+	SignOut(ctx context.Context) error
+
+	// UpdateProfile, Devices, RevokeDevice, SetNotify and SetDoNotDisturb
+	// are chatapi.Server's (ErrOffline while it is away).
+	UpdateProfile(ctx context.Context, update chatapi.ProfileUpdate) (chatapi.User, error)
+	Devices(ctx context.Context) ([]chatapi.Device, error)
+	RevokeDevice(ctx context.Context, id string) error
+	SetNotify(ctx context.Context, notify chatapi.ChannelNotify) error
+	SetDoNotDisturb(ctx context.Context, dnd chatapi.DoNotDisturb) error
+	// Typing says the user is typing in a conversation (every
+	// chatapi.TypingFor/2 while it goes on); nothing is said while the
+	// server is away. The members typing are the TypingStateName state.
+	Typing(ctx context.Context, typing chatapi.Typing) error
+	// SetAway says the user is away (or back) on this device. The daemon
+	// is away by itself while no UI is connected to it.
+	SetAway(ctx context.Context, away bool) error
+}
+
+// SignIn is a sign-in from a UI (Client.SignIn): at Server (the one set up
+// when empty), one of a handle and password (Code after
+// chatapi.ErrCodeNeeded), a passkey's answer, or an admin's token; Device
+// names this device (the machine's name by default).
+type SignIn struct {
+	Server   string                 `json:"server,omitempty"`
+	Handle   string                 `json:"handle,omitempty"`
+	Password string                 `json:"password,omitempty"`
+	Code     string                 `json:"code,omitempty"`
+	Device   string                 `json:"device,omitempty"`
+	Passkey  *chatapi.PasskeyAnswer `json:"passkey,omitempty"`
+	Token    string                 `json:"token,omitempty"`
+}
+
+// ProviderStart begins a provider's flow (Client.StartProvider): at Server
+// (signing in; the one set up when empty), through Provider, as the
+// server's settings name it. Link links the signed-in user's account
+// instead, once Reauth proves it is them. Open asks the daemon to open the
+// browser.
+type ProviderStart struct {
+	Server   string          `json:"server,omitempty"`
+	Provider string          `json:"provider"`
+	Device   string          `json:"device,omitempty"`
+	Link     bool            `json:"link,omitempty"`
+	Reauth   *chatapi.Reauth `json:"reauth,omitempty"`
+	Open     bool            `json:"open,omitempty"`
+}
+
+// TypingStateName is the state the daemon keeps for its UIs of who is
+// typing, a []chatapi.Typing (the user's own typing left out); presence is
+// chatapi.PresenceStateName's, a []chatapi.Presence, passed on from the
+// server (empty while it is away).
+const TypingStateName = "typing"
+
+// ClientStates are the states the daemon keeps for its UIs, for the
+// generated TypeScript (the stub's -states).
+var ClientStates = protocol.States{
+	chatapi.PresenceStateName: []chatapi.Presence(nil),
+	TypingStateName:           []chatapi.Typing(nil),
 }
 
 // Connection is the client daemon's link to the server.
 type Connection struct {
 	// State: "connecting" (never connected yet, or again after a loss),
 	// "syncing" (connected, catching up), "online", "offline" (no server
-	// set up).
+	// set up), "signed-out" (a server set up, and no token for it, or the
+	// server refused it): the UIs show a sign-in screen for the last two.
 	State ConnectionState `json:"state"`
 	// Server is the server's address.
 	Server string `json:"server"`
@@ -129,7 +220,14 @@ const (
 	Syncing    ConnectionState = "syncing"
 	Online     ConnectionState = "online"
 	Offline    ConnectionState = "offline"
+	SignedOut  ConnectionState = "signed-out"
 )
+
+// SignInWanted reports whether the UIs show the sign-in screen: no server
+// set up, or none signed in to.
+func (thisRef Connection) SignInWanted() bool {
+	return thisRef.State == Offline || thisRef.State == SignedOut
+}
 
 // State is what the client daemon knows, at one update.
 type State struct {
@@ -145,6 +243,9 @@ type State struct {
 	Reads    []chatapi.ReadState `json:"reads"`
 	Outbox   []OutboxItem        `json:"outbox"`
 	Drafts   []Draft             `json:"drafts"`
+	// Prefs are the user's preferences: how they hear of each channel,
+	// do-not-disturb.
+	Prefs chatapi.Prefs `json:"prefs,omitzero"`
 	// LastUpdateID is the update the state is current at: follow the
 	// updates on from it (a Reload's cursor).
 	LastUpdateID int64 `json:"lastUpdateId"`

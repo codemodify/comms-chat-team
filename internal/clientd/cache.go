@@ -302,7 +302,7 @@ func (thisRef *cache) applySnapshot(parent context.Context, snapshot chatapi.Sna
 				return err
 			}
 		}
-		for key, value := range map[string]any{"org": snapshot.Org, "me": snapshot.Me} {
+		for key, value := range map[string]any{"org": snapshot.Org, "me": snapshot.Me, "prefs": snapshot.Prefs} {
 			if err := c.setMeta(key, value); err != nil {
 				return err
 			}
@@ -383,6 +383,8 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 		return thisRef.replaceMessage(*event.Message)
 	case chatapi.ReadMoved:
 		return thisRef.moveRead(*event.Read)
+	case chatapi.PrefsChanged:
+		return thisRef.setMeta("prefs", *event.Prefs)
 	}
 	return nil // a kind this version does not know: told to the UIs as it is
 }
@@ -506,8 +508,13 @@ func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
 	if err != nil {
 		return err
 	}
-	// A message in a direct conversation, or one mentioning the user.
-	if !channel.Direct && !slices.Contains(message.Mentions, me.ID) {
+	// As the user hears of the channel: by default a message in a direct
+	// conversation, or one mentioning them; nothing in do-not-disturb.
+	var prefs chatapi.Prefs
+	if _, err := getMeta(thisRef, thisRef, "prefs", &prefs); err != nil {
+		return err
+	}
+	if !wanted(prefs, channel, message, me, thisRef.now) {
 		return nil
 	}
 	name := author.Name
@@ -528,6 +535,47 @@ func (thisRef *wtx) notify(me chatapi.User, event chatapi.Event) error {
 	return thisRef.tell(clientapi.Update{Kind: clientapi.Notify, Notify: &clientapi.Notification{
 		Message: message, Title: title, Body: body,
 	}})
+}
+
+// wanted reports whether the user hears of a message (not their own):
+// never in do-not-disturb, nor in a channel muted (NotifyNone); every
+// message of a channel set to NotifyAll; else (NotifyMentions, the default)
+// one in a direct conversation or mentioning them.
+func wanted(prefs chatapi.Prefs, channel chatapi.Channel, message chatapi.Message, me chatapi.User, now time.Time) bool {
+	if prefs.Quiet(now) {
+		return false
+	}
+	switch prefs.Level(channel.ID) {
+	case chatapi.NotifyNone:
+		return false
+	case chatapi.NotifyAll:
+		return true
+	}
+	return channel.Direct || slices.Contains(message.Mentions, me.ID)
+}
+
+// reset forgets the org (another user signed in, or another server): the
+// next connection reads it again. The outbox and the drafts were the
+// other user's: they go too. The UIs read the state again.
+func (thisRef *cache) reset(parent context.Context) error {
+	return thisRef.update(parent, func(c *wtx) error {
+		for _, table := range []string{"users", "groups_", "channels", "reads", "topics", "messages", "mentions", "outbox", "drafts"} {
+			if _, err := c.ExecContext(c, `DELETE FROM `+table); err != nil {
+				return err
+			}
+		}
+		if _, err := c.ExecContext(c, `DELETE FROM meta WHERE key IN ('org', 'me', 'prefs', 'lastEventId', 'lastEventLog')`); err != nil {
+			return err
+		}
+		return c.tell(clientapi.Update{Kind: clientapi.Resynced})
+	})
+}
+
+// me returns the user the cache holds the org for; empty when none.
+func (thisRef *cache) me(parent context.Context) (chatapi.User, error) {
+	var me chatapi.User
+	_, err := getMeta(parent, thisRef.db, "me", &me)
+	return me, err
 }
 
 // readOwn moves the read pointers past a message the user wrote, as the
@@ -713,6 +761,9 @@ func stateIn(parent context.Context, t querier, connection clientapi.Connection)
 		return state, err
 	}
 	if _, err := getMeta(parent, t, "me", &state.Me); err != nil {
+		return state, err
+	}
+	if _, err := getMeta(parent, t, "prefs", &state.Prefs); err != nil {
 		return state, err
 	}
 	if state.Users, err = all[chatapi.User](parent, t, `SELECT data FROM users ORDER BY id`); err != nil {

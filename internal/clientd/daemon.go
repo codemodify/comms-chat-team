@@ -42,6 +42,16 @@ type Options struct {
 	Warnf func(format string, args ...any)
 	// Now is the clock; time.Now by default.
 	Now func() time.Time
+	// Save keeps the server's address and this device's token (empty:
+	// signed out) where the daemon reads them at its next start: the
+	// settings file. nil keeps them in memory only (tests).
+	Save func(server, token string) error
+	// OpenBrowser opens a provider's page in the person's browser when one
+	// could show it, and reports whether it did. nil opens none.
+	OpenBrowser func(address string) bool
+	// Device names this device at sign-ins that give it no name; the
+	// machine's name by default.
+	Device string
 }
 
 // Daemon is the client daemon: clientapi.Client, offered to the UIs.
@@ -54,13 +64,23 @@ type Daemon struct {
 	connection clientapi.Connection
 	server     chatapi.Server // while online
 	sendWake   chan struct{}
+	// The server's address and this device's token now (Options' at the
+	// start; a sign-in or a sign-out changes them), the connection's
+	// generation (one more at each), and how to end it.
+	address, token string
+	generation     uint64
+	endConnection  context.CancelFunc
 
 	woken   []*clienthost.Clients // the UIs' clients, woken by each change
 	closing atomic.Bool
 
+	root    context.Context // the daemon's, until Close
 	stop    context.CancelFunc
 	stopped sync.WaitGroup
 	client  *client.Connection
+
+	live  live         // presence and typing, passed on to the UIs
+	flows providerFlows // a provider's flow begun from a UI
 }
 
 var _ clientapi.Client = (*Daemon)(nil)
@@ -71,18 +91,27 @@ func Open(options Options) (*Daemon, error) {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	d := &Daemon{options: options, log: options.Log, sendWake: make(chan struct{}, 1)}
+	d := &Daemon{options: options, log: options.Log, sendWake: make(chan struct{}, 1), address: options.Server, token: options.Token}
+	d.live.init()
 	c, err := openCache(options.Cache, func(int64) { d.appended() }, options.Now)
 	if err != nil {
 		return nil, err
 	}
 	d.cache = c
-	state := clientapi.Offline
-	if options.Server != "" {
-		state = clientapi.Connecting
-	}
-	d.connection = clientapi.Connection{State: state, Server: options.Server, Since: options.Now().UTC()}
+	d.connection = clientapi.Connection{State: initialState(options.Server, options.Token), Server: options.Server, Since: options.Now().UTC()}
 	return d, nil
+}
+
+// initialState is the connection's state before connecting: offline with
+// no server, signed out with no token, else connecting.
+func initialState(server, token string) clientapi.ConnectionState {
+	switch {
+	case server == "":
+		return clientapi.Offline
+	case token == "":
+		return clientapi.SignedOut
+	}
+	return clientapi.Connecting
 }
 
 // Start connects to the server, again whenever the connection is lost,
@@ -90,42 +119,115 @@ func Open(options Options) (*Daemon, error) {
 // made in the background.
 func (thisRef *Daemon) Start() {
 	ctx, cancel := context.WithCancel(context.Background())
-	thisRef.stop = cancel
+	thisRef.root, thisRef.stop = ctx, cancel
 	thisRef.go_(func() { thisRef.sendLoop(ctx) })
 	thisRef.go_(func() { thisRef.pruneLoop(ctx) })
-	if thisRef.options.Server == "" {
+	thisRef.startConnection()
+}
+
+// startConnection connects to the server set up with the token held, in
+// the background: a connection of a generation of its own, whose news
+// counts only while it is the current one.
+func (thisRef *Daemon) startConnection() {
+	thisRef.lock.Lock()
+	thisRef.generation++
+	generation, address, token := thisRef.generation, thisRef.address, thisRef.token
+	thisRef.connection.Server = address
+	var ctx context.Context
+	if address != "" && token != "" {
+		ctx, thisRef.endConnection = context.WithCancel(thisRef.root)
+	}
+	thisRef.lock.Unlock()
+	if ctx == nil {
+		thisRef.setConnectionOf(generation, initialState(address, token), nil)
 		return
 	}
-	thisRef.go_(func() { thisRef.connect(ctx) })
+	thisRef.setConnectionOf(generation, clientapi.Connecting, nil)
+	thisRef.go_(func() { thisRef.connect(ctx, generation, address, token) })
+}
+
+// endCurrent ends the connection to the server, if any, and waits until
+// it has.
+func (thisRef *Daemon) endCurrent() {
+	thisRef.lock.Lock()
+	thisRef.generation++ // what the ending connection says counts no more
+	end, connection := thisRef.endConnection, thisRef.client
+	thisRef.endConnection, thisRef.client, thisRef.server = nil, nil, nil
+	thisRef.lock.Unlock()
+	if end != nil {
+		end()
+	}
+	if connection != nil {
+		connection.Close()
+	}
+	thisRef.live.setPresence(nil)
+	thisRef.live.clearTyping()
+	thisRef.publishLive()
 }
 
 // connect keeps the connection to the server, following its kept events
 // into the cache from where the cache is. An event the cache cannot take is
-// refused, and had again after a wait: none is skipped.
-func (thisRef *Daemon) connect(ctx context.Context) {
+// refused, and had again after a wait: none is skipped. A token the server
+// refuses signs the daemon out.
+func (thisRef *Daemon) connect(ctx context.Context, generation uint64, address, token string) {
 	from, err := thisRef.cache.cursor(ctx)
 	if err != nil {
-		thisRef.setConnection(clientapi.Connecting, err)
+		thisRef.setConnectionOf(generation, clientapi.Connecting, err)
 		return
 	}
-	parts := make([]client.Part, 0, len(chatapi.EventKinds))
+	parts := make([]client.Part, 0, len(chatapi.EventKinds)+2)
 	for _, kind := range chatapi.EventKinds {
 		parts = append(parts, client.OnKept(string(kind), thisRef.take))
 	}
+	parts = append(parts, client.OnState(chatapi.PresenceStateName, thisRef.takePresence),
+		client.OnEvent(chatapi.TypingEvent, thisRef.takeTyping))
 	connection, err := client.Connect(ctx, client.Options{
-		Address: thisRef.options.Server, Name: "comms-chat-teamd", Version: thisRef.options.Version,
-		Token: thisRef.options.Token, TLS: thisRef.options.TLS, Reconnect: true, Log: thisRef.log,
-		Connected: thisRef.connected, From: from, Reload: thisRef.reload, CaughtUp: thisRef.caughtUp,
+		Address: address, Name: "comms-chat-teamd", Version: thisRef.options.Version,
+		Token: token, TLS: thisRef.options.TLS, Reconnect: true, Log: thisRef.log,
+		Connected: func(ctx context.Context, connection *client.Connection) { thisRef.connected(ctx, connection, generation) },
+		From:      from, Reload: thisRef.reload,
+		CaughtUp: func(context.Context, *client.Connection) { thisRef.setConnectionOf(generation, clientapi.Online, nil) },
+		Status: func(status client.Status) {
+			if errors.Is(status.Err, protocol.ErrRefused) {
+				// Not in the connection's own goroutine: ending it waits
+				// for that.
+				trycatch.Go(func() { thisRef.refused(generation, status.Err) })
+			}
+		},
 	}, parts...)
 	if err != nil {
-		if ctx.Err() == nil {
-			thisRef.setConnection(clientapi.Connecting, err)
+		if errors.Is(err, protocol.ErrRefused) {
+			thisRef.refused(generation, err)
+		} else if ctx.Err() == nil {
+			thisRef.setConnectionOf(generation, clientapi.Connecting, err)
 		}
 		return
 	}
 	thisRef.lock.Lock()
-	thisRef.client = connection
+	current := thisRef.generation == generation
+	if current {
+		thisRef.client = connection
+	}
 	thisRef.lock.Unlock()
+	if !current {
+		connection.Close() // signed in or out meanwhile
+	}
+}
+
+// refused signs the daemon out: the server refused this device's token
+// (revoked, from another device or by an admin).
+func (thisRef *Daemon) refused(generation uint64, cause error) {
+	thisRef.lock.Lock()
+	current := thisRef.generation == generation
+	thisRef.lock.Unlock()
+	if !current {
+		return
+	}
+	thisRef.endCurrent()
+	thisRef.lock.Lock()
+	generation = thisRef.generation
+	thisRef.lock.Unlock()
+	thisRef.setConnectionOf(generation, clientapi.SignedOut, fmt.Errorf("the server refused this device's token (signed out from elsewhere?): %w", cause))
 }
 
 // take applies a server event to the cache; one it cannot apply is
@@ -162,10 +264,30 @@ func (thisRef *Daemon) Close() error {
 // restarts.
 func (thisRef *Daemon) Clients(config clienthost.ClientsConfig) *clienthost.Clients {
 	config.Kept = clienthost.Kept{Log: updatesLog{thisRef.cache}}
+	// A UI connected means someone looks at this device: the daemon is
+	// away while none is (the command line's calls do not count).
+	connected, disconnected := config.Connected, config.Disconnected
+	config.Connected = func(client *clienthost.Client) {
+		if client.Name() != "cli" {
+			thisRef.uiCame(1)
+		}
+		if connected != nil {
+			connected(client)
+		}
+	}
+	config.Disconnected = func(client *clienthost.Client, err error) {
+		if client.Name() != "cli" {
+			thisRef.uiCame(-1)
+		}
+		if disconnected != nil {
+			disconnected(client, err)
+		}
+	}
 	clients := clienthost.NewClients(config, protocol.Implement[clientapi.Client](thisRef, clientapi.Version))
 	thisRef.lock.Lock()
 	thisRef.woken = append(thisRef.woken, clients)
 	thisRef.lock.Unlock()
+	thisRef.publishLiveTo(clients)
 	return clients
 }
 
@@ -193,24 +315,37 @@ func (thisRef *Daemon) logf(format string, args ...any) {
 }
 
 // connected runs for each connection to the server, until it ends: the
-// daemon is online once it has caught up (caughtUp), syncing while it reads
-// the org again (reload).
-func (thisRef *Daemon) connected(ctx context.Context, connection *client.Connection) {
+// daemon is online once it has caught up (CaughtUp), syncing while it
+// reads the org again (reload). The server is told whether this device is
+// away.
+func (thisRef *Daemon) connected(ctx context.Context, connection *client.Connection, generation uint64) {
+	server := chatapi.NewServer(connection)
 	thisRef.lock.Lock()
-	thisRef.server = chatapi.NewServer(connection)
+	current := thisRef.generation == generation
+	if current {
+		thisRef.server = server
+	}
 	thisRef.lock.Unlock()
+	if !current {
+		return
+	}
 	thisRef.wakeSender()
+	if thisRef.live.isAway() {
+		server.SetAway(ctx, true)
+	}
 	<-ctx.Done()
 	thisRef.lock.Lock()
-	thisRef.server = nil
+	current = thisRef.generation == generation
+	if current {
+		thisRef.server = nil
+	}
 	thisRef.lock.Unlock()
-	thisRef.setConnection(clientapi.Connecting, errors.New("the connection to the server ended"))
-}
-
-// caughtUp says the daemon is online: the cache holds the server's events
-// up to where they stood at connecting (or at reading the org again).
-func (thisRef *Daemon) caughtUp(context.Context, *client.Connection) {
-	thisRef.setConnection(clientapi.Online, nil)
+	if current {
+		thisRef.live.setPresence(nil)
+		thisRef.live.clearTyping()
+		thisRef.publishLive()
+		thisRef.setConnectionOf(generation, clientapi.Connecting, errors.New("the connection to the server ended"))
+	}
 }
 
 // reload reads the org again from a snapshot, when the cache holds none or
@@ -234,11 +369,25 @@ func (thisRef *Daemon) reload(ctx context.Context, connection *client.Connection
 	return protocol.Cursor{Log: newest.Log, ID: uint64(snapshot.LastEventID)}, nil
 }
 
+// setConnection records the current connection's state.
 func (thisRef *Daemon) setConnection(state clientapi.ConnectionState, cause error) {
+	thisRef.lock.Lock()
+	generation := thisRef.generation
+	thisRef.lock.Unlock()
+	thisRef.setConnectionOf(generation, state, cause)
+}
+
+// setConnectionOf records the connection's state, when generation is the
+// current connection's.
+func (thisRef *Daemon) setConnectionOf(generation uint64, state clientapi.ConnectionState, cause error) {
 	if thisRef.closing.Load() {
 		return // the connection ends with the daemon: nobody to tell
 	}
 	thisRef.lock.Lock()
+	if thisRef.generation != generation {
+		thisRef.lock.Unlock()
+		return
+	}
 	if thisRef.connection.State == state && cause == nil {
 		thisRef.lock.Unlock()
 		return

@@ -20,6 +20,11 @@ export interface Channel {
 	members?: string[] | null;
 }
 
+export interface ChannelNotify {
+	channelId: string;
+	level: string;
+}
+
 export interface ChannelUpdate {
 	id: string;
 	name?: string | null;
@@ -58,6 +63,19 @@ export interface Connection {
 	error?: string;
 }
 
+export interface Device {
+	id: string;
+	name: string;
+	created: string;
+	lastSeen?: string;
+	current?: boolean;
+}
+
+export interface DoNotDisturb {
+	on: boolean;
+	until?: string;
+}
+
 export interface Draft {
 	channelId: string;
 	topicId?: string;
@@ -77,6 +95,7 @@ export interface Event {
 	read?: ReadState | null;
 	receipt?: Receipt | null;
 	member?: string;
+	prefs?: Prefs | null;
 }
 
 export interface File {
@@ -226,6 +245,30 @@ export interface PasswordChange {
 	passkey?: PasskeyAnswer | null;
 }
 
+export interface Prefs {
+	notify?: Record<string, string> | null;
+	doNotDisturb?: DoNotDisturb;
+}
+
+export interface Presence {
+	userId: string;
+	state: string;
+	since: string;
+}
+
+export interface ProfileUpdate {
+	name?: string | null;
+}
+
+export interface ProviderStart {
+	server?: string;
+	provider: string;
+	device?: string;
+	link?: boolean;
+	reauth?: Reauth | null;
+	open?: boolean;
+}
+
 export interface Reaction {
 	messageId: string;
 	emoji: string;
@@ -281,6 +324,16 @@ export interface SearchResults {
 	more: boolean;
 }
 
+export interface SignIn {
+	server?: string;
+	handle?: string;
+	password?: string;
+	code?: string;
+	device?: string;
+	passkey?: PasskeyAnswer | null;
+	token?: string;
+}
+
 export interface SignInMethods {
 	password?: boolean;
 	twoStep?: boolean;
@@ -288,6 +341,11 @@ export interface SignInMethods {
 	linked?: LinkedAccount[] | null;
 	passkeysOn?: boolean;
 	passkeys?: Passkey[] | null;
+}
+
+export interface SignInOptions {
+	providers?: string[] | null;
+	passkeys?: boolean;
 }
 
 export interface SignInWithAnswer {
@@ -317,6 +375,7 @@ export interface State {
 	reads: ReadState[] | null;
 	outbox: OutboxItem[] | null;
 	drafts: Draft[] | null;
+	prefs?: Prefs;
 	lastUpdateId: number;
 }
 
@@ -349,6 +408,12 @@ export interface TwoStepKey {
 	secret: string;
 }
 
+export interface Typing {
+	channelId: string;
+	topicId?: string;
+	userId?: string;
+}
+
 export interface Update {
 	id: number;
 	kind: string;
@@ -377,16 +442,19 @@ export interface Client {
 	Approve(input: string, options?: CallOptions): Promise<Message>;
 	BeginPasskey(input: Reauth, options?: CallOptions): Promise<PasskeyStart>;
 	BeginPasskeyCheck(options?: CallOptions): Promise<PasskeyStart>;
+	BeginPasskeySignIn(input: string, options?: CallOptions): Promise<PasskeyStart>;
 	BeginSignInWith(input: SignInWithBegin, options?: CallOptions): Promise<SignInWithStart>;
 	ConfirmTwoStep(input: string, options?: CallOptions): Promise<string[] | null>;
 	CreateChannel(input: NewChannel, options?: CallOptions): Promise<Channel>;
 	CreateGroup(input: NewGroup, options?: CallOptions): Promise<Group>;
 	Delete(input: string, options?: CallOptions): Promise<void>;
+	Devices(options?: CallOptions): Promise<Device[] | null>;
 	Discard(input: string, options?: CallOptions): Promise<void>;
 	Download(input: string, options?: CallOptions): Promise<ByteStream>;
 	Edit(input: MessageEdit, options?: CallOptions): Promise<Message>;
 	EditHistory(input: string, options?: CallOptions): Promise<Revision[] | null>;
 	FinishPasskey(input: PasskeyAnswer, options?: CallOptions): Promise<Passkey>;
+	FinishProvider(input: string, options?: CallOptions): Promise<User>;
 	History(input: HistoryQuery, options?: CallOptions): Promise<HistoryPage>;
 	JoinChannel(input: string, options?: CallOptions): Promise<void>;
 	LeaveChannel(input: string, options?: CallOptions): Promise<void>;
@@ -398,19 +466,29 @@ export interface Client {
 	RemovePasskey(input: string, options?: CallOptions): Promise<void>;
 	RemovePassword(input: string, options?: CallOptions): Promise<void>;
 	Retry(input: string, options?: CallOptions): Promise<void>;
+	RevokeDevice(input: string, options?: CallOptions): Promise<void>;
 	Search(input: SearchQuery, options?: CallOptions): Promise<SearchResults>;
 	Send(input: Outgoing, options?: CallOptions): Promise<OutboxItem>;
 	SendReceipts(input: boolean, options?: CallOptions): Promise<void>;
+	SetAway(input: boolean, options?: CallOptions): Promise<void>;
+	SetDoNotDisturb(input: DoNotDisturb, options?: CallOptions): Promise<void>;
 	SetDraft(input: Draft, options?: CallOptions): Promise<void>;
+	SetNotify(input: ChannelNotify, options?: CallOptions): Promise<void>;
 	SetPassword(input: PasswordChange, options?: CallOptions): Promise<void>;
+	SignIn(input: SignIn, options?: CallOptions): Promise<User>;
 	SignInMethods(options?: CallOptions): Promise<SignInMethods>;
+	SignInOptions(input: string, options?: CallOptions): Promise<SignInOptions>;
+	SignOut(options?: CallOptions): Promise<void>;
+	StartProvider(input: ProviderStart, options?: CallOptions): Promise<SignInWithStart>;
 	StartTwoStep(options?: CallOptions): Promise<TwoStepKey>;
 	State(options?: CallOptions): Promise<State>;
 	StopTwoStep(input: string, options?: CallOptions): Promise<void>;
 	Topics(input: TopicQuery, options?: CallOptions): Promise<Topic[] | null>;
+	Typing(input: Typing, options?: CallOptions): Promise<void>;
 	UnlinkSignInWith(input: string, options?: CallOptions): Promise<void>;
 	UpdateChannel(input: ChannelUpdate, options?: CallOptions): Promise<Channel>;
 	UpdateGroup(input: GroupUpdate, options?: CallOptions): Promise<Group>;
+	UpdateProfile(input: ProfileUpdate, options?: CallOptions): Promise<User>;
 	UpdateTopic(input: TopicUpdate, options?: CallOptions): Promise<Topic>;
 	Upload(input: NewFile, stream: ByteSource, options?: CallOptions): Promise<File>;
 }
@@ -423,16 +501,19 @@ export function newClient(caller: Caller): Client {
 		Approve: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Approve", { value: input }, "value", options) as Promise<Message>,
 		BeginPasskey: (input: Reauth, options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskey", { value: input }, "value", options) as Promise<PasskeyStart>,
 		BeginPasskeyCheck: (options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskeyCheck", {}, "value", options) as Promise<PasskeyStart>,
+		BeginPasskeySignIn: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".BeginPasskeySignIn", { value: input }, "value", options) as Promise<PasskeyStart>,
 		BeginSignInWith: (input: SignInWithBegin, options?: CallOptions) => caller.call(ClientAPI + ".BeginSignInWith", { value: input }, "value", options) as Promise<SignInWithStart>,
 		ConfirmTwoStep: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".ConfirmTwoStep", { value: input }, "value", options) as Promise<string[] | null>,
 		CreateChannel: (input: NewChannel, options?: CallOptions) => caller.call(ClientAPI + ".CreateChannel", { value: input }, "value", options) as Promise<Channel>,
 		CreateGroup: (input: NewGroup, options?: CallOptions) => caller.call(ClientAPI + ".CreateGroup", { value: input }, "value", options) as Promise<Group>,
 		Delete: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Delete", { value: input }, "none", options) as Promise<void>,
+		Devices: (options?: CallOptions) => caller.call(ClientAPI + ".Devices", {}, "value", options) as Promise<Device[] | null>,
 		Discard: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Discard", { value: input }, "none", options) as Promise<void>,
 		Download: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Download", { value: input }, "bytes", options) as Promise<ByteStream>,
 		Edit: (input: MessageEdit, options?: CallOptions) => caller.call(ClientAPI + ".Edit", { value: input }, "value", options) as Promise<Message>,
 		EditHistory: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".EditHistory", { value: input }, "value", options) as Promise<Revision[] | null>,
 		FinishPasskey: (input: PasskeyAnswer, options?: CallOptions) => caller.call(ClientAPI + ".FinishPasskey", { value: input }, "value", options) as Promise<Passkey>,
+		FinishProvider: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".FinishProvider", { value: input }, "value", options) as Promise<User>,
 		History: (input: HistoryQuery, options?: CallOptions) => caller.call(ClientAPI + ".History", { value: input }, "value", options) as Promise<HistoryPage>,
 		JoinChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".JoinChannel", { value: input }, "none", options) as Promise<void>,
 		LeaveChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".LeaveChannel", { value: input }, "none", options) as Promise<void>,
@@ -444,19 +525,29 @@ export function newClient(caller: Caller): Client {
 		RemovePasskey: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".RemovePasskey", { value: input }, "none", options) as Promise<void>,
 		RemovePassword: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".RemovePassword", { value: input }, "none", options) as Promise<void>,
 		Retry: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Retry", { value: input }, "none", options) as Promise<void>,
+		RevokeDevice: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".RevokeDevice", { value: input }, "none", options) as Promise<void>,
 		Search: (input: SearchQuery, options?: CallOptions) => caller.call(ClientAPI + ".Search", { value: input }, "value", options) as Promise<SearchResults>,
 		Send: (input: Outgoing, options?: CallOptions) => caller.call(ClientAPI + ".Send", { value: input }, "value", options) as Promise<OutboxItem>,
 		SendReceipts: (input: boolean, options?: CallOptions) => caller.call(ClientAPI + ".SendReceipts", { value: input }, "none", options) as Promise<void>,
+		SetAway: (input: boolean, options?: CallOptions) => caller.call(ClientAPI + ".SetAway", { value: input }, "none", options) as Promise<void>,
+		SetDoNotDisturb: (input: DoNotDisturb, options?: CallOptions) => caller.call(ClientAPI + ".SetDoNotDisturb", { value: input }, "none", options) as Promise<void>,
 		SetDraft: (input: Draft, options?: CallOptions) => caller.call(ClientAPI + ".SetDraft", { value: input }, "none", options) as Promise<void>,
+		SetNotify: (input: ChannelNotify, options?: CallOptions) => caller.call(ClientAPI + ".SetNotify", { value: input }, "none", options) as Promise<void>,
 		SetPassword: (input: PasswordChange, options?: CallOptions) => caller.call(ClientAPI + ".SetPassword", { value: input }, "none", options) as Promise<void>,
+		SignIn: (input: SignIn, options?: CallOptions) => caller.call(ClientAPI + ".SignIn", { value: input }, "value", options) as Promise<User>,
 		SignInMethods: (options?: CallOptions) => caller.call(ClientAPI + ".SignInMethods", {}, "value", options) as Promise<SignInMethods>,
+		SignInOptions: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".SignInOptions", { value: input }, "value", options) as Promise<SignInOptions>,
+		SignOut: (options?: CallOptions) => caller.call(ClientAPI + ".SignOut", {}, "none", options) as Promise<void>,
+		StartProvider: (input: ProviderStart, options?: CallOptions) => caller.call(ClientAPI + ".StartProvider", { value: input }, "value", options) as Promise<SignInWithStart>,
 		StartTwoStep: (options?: CallOptions) => caller.call(ClientAPI + ".StartTwoStep", {}, "value", options) as Promise<TwoStepKey>,
 		State: (options?: CallOptions) => caller.call(ClientAPI + ".State", {}, "value", options) as Promise<State>,
 		StopTwoStep: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".StopTwoStep", { value: input }, "none", options) as Promise<void>,
 		Topics: (input: TopicQuery, options?: CallOptions) => caller.call(ClientAPI + ".Topics", { value: input }, "value", options) as Promise<Topic[] | null>,
+		Typing: (input: Typing, options?: CallOptions) => caller.call(ClientAPI + ".Typing", { value: input }, "none", options) as Promise<void>,
 		UnlinkSignInWith: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".UnlinkSignInWith", { value: input }, "none", options) as Promise<void>,
 		UpdateChannel: (input: ChannelUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateChannel", { value: input }, "value", options) as Promise<Channel>,
 		UpdateGroup: (input: GroupUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateGroup", { value: input }, "value", options) as Promise<Group>,
+		UpdateProfile: (input: ProfileUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateProfile", { value: input }, "value", options) as Promise<User>,
 		UpdateTopic: (input: TopicUpdate, options?: CallOptions) => caller.call(ClientAPI + ".UpdateTopic", { value: input }, "value", options) as Promise<Topic>,
 		Upload: (input: NewFile, stream: ByteSource, options?: CallOptions) => caller.call(ClientAPI + ".Upload", { value: input, stream }, "value", options) as Promise<File>,
 	};
@@ -487,22 +578,42 @@ export function clientEvents(handlers: { [Name in keyof ClientEvents]?: (payload
 	return handlers as Record<string, (payload: unknown, cursor?: Cursor) => unknown>;
 }
 
+// The states Client's side keeps.
+export const PresenceEvent = "presence";
+export const TypingStateName = "typing";
+
+// ClientStates are the states Client's side keeps, each name to its value's type.
+export interface ClientStates {
+	"presence": Presence[] | null;
+	"typing": Typing[] | null;
+}
+
+// clientStates makes connect's states option from handlers of Client's states, each
+// typed by its value and given its revision (none from an application of
+// an earlier release) and whether it was deleted (its value undefined then).
+export function clientStates(handlers: { [Name in keyof ClientStates]?: (value: ClientStates[Name], revision?: number, deleted?: boolean) => unknown }): Record<string, (value: unknown, revision?: number, deleted?: boolean) => unknown> {
+	return handlers as Record<string, (value: unknown, revision?: number, deleted?: boolean) => unknown>;
+}
+
 // ClientImplementation is Client as a client implements it, to offer it.
 export interface ClientImplementation {
 	AddMembers(input: Members, context: HandlerContext): Promise<void> | void;
 	Approve(input: string, context: HandlerContext): Promise<Message> | Message;
 	BeginPasskey(input: Reauth, context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
 	BeginPasskeyCheck(context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
+	BeginPasskeySignIn(input: string, context: HandlerContext): Promise<PasskeyStart> | PasskeyStart;
 	BeginSignInWith(input: SignInWithBegin, context: HandlerContext): Promise<SignInWithStart> | SignInWithStart;
 	ConfirmTwoStep(input: string, context: HandlerContext): Promise<string[] | null> | string[] | null;
 	CreateChannel(input: NewChannel, context: HandlerContext): Promise<Channel> | Channel;
 	CreateGroup(input: NewGroup, context: HandlerContext): Promise<Group> | Group;
 	Delete(input: string, context: HandlerContext): Promise<void> | void;
+	Devices(context: HandlerContext): Promise<Device[] | null> | Device[] | null;
 	Discard(input: string, context: HandlerContext): Promise<void> | void;
 	Download(input: string, context: HandlerContext): Promise<ByteSource> | ByteSource;
 	Edit(input: MessageEdit, context: HandlerContext): Promise<Message> | Message;
 	EditHistory(input: string, context: HandlerContext): Promise<Revision[] | null> | Revision[] | null;
 	FinishPasskey(input: PasskeyAnswer, context: HandlerContext): Promise<Passkey> | Passkey;
+	FinishProvider(input: string, context: HandlerContext): Promise<User> | User;
 	History(input: HistoryQuery, context: HandlerContext): Promise<HistoryPage> | HistoryPage;
 	JoinChannel(input: string, context: HandlerContext): Promise<void> | void;
 	LeaveChannel(input: string, context: HandlerContext): Promise<void> | void;
@@ -514,19 +625,29 @@ export interface ClientImplementation {
 	RemovePasskey(input: string, context: HandlerContext): Promise<void> | void;
 	RemovePassword(input: string, context: HandlerContext): Promise<void> | void;
 	Retry(input: string, context: HandlerContext): Promise<void> | void;
+	RevokeDevice(input: string, context: HandlerContext): Promise<void> | void;
 	Search(input: SearchQuery, context: HandlerContext): Promise<SearchResults> | SearchResults;
 	Send(input: Outgoing, context: HandlerContext): Promise<OutboxItem> | OutboxItem;
 	SendReceipts(input: boolean, context: HandlerContext): Promise<void> | void;
+	SetAway(input: boolean, context: HandlerContext): Promise<void> | void;
+	SetDoNotDisturb(input: DoNotDisturb, context: HandlerContext): Promise<void> | void;
 	SetDraft(input: Draft, context: HandlerContext): Promise<void> | void;
+	SetNotify(input: ChannelNotify, context: HandlerContext): Promise<void> | void;
 	SetPassword(input: PasswordChange, context: HandlerContext): Promise<void> | void;
+	SignIn(input: SignIn, context: HandlerContext): Promise<User> | User;
 	SignInMethods(context: HandlerContext): Promise<SignInMethods> | SignInMethods;
+	SignInOptions(input: string, context: HandlerContext): Promise<SignInOptions> | SignInOptions;
+	SignOut(context: HandlerContext): Promise<void> | void;
+	StartProvider(input: ProviderStart, context: HandlerContext): Promise<SignInWithStart> | SignInWithStart;
 	StartTwoStep(context: HandlerContext): Promise<TwoStepKey> | TwoStepKey;
 	State(context: HandlerContext): Promise<State> | State;
 	StopTwoStep(input: string, context: HandlerContext): Promise<void> | void;
 	Topics(input: TopicQuery, context: HandlerContext): Promise<Topic[] | null> | Topic[] | null;
+	Typing(input: Typing, context: HandlerContext): Promise<void> | void;
 	UnlinkSignInWith(input: string, context: HandlerContext): Promise<void> | void;
 	UpdateChannel(input: ChannelUpdate, context: HandlerContext): Promise<Channel> | Channel;
 	UpdateGroup(input: GroupUpdate, context: HandlerContext): Promise<Group> | Group;
+	UpdateProfile(input: ProfileUpdate, context: HandlerContext): Promise<User> | User;
 	UpdateTopic(input: TopicUpdate, context: HandlerContext): Promise<Topic> | Topic;
 	Upload(input: NewFile, stream: ByteStream, context: HandlerContext): Promise<File> | File;
 }
@@ -541,16 +662,19 @@ export function implementClient(implementation: ClientImplementation): Implement
 			Approve: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Approve(input as string, context) },
 			BeginPasskey: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskey(input as Reauth, context) },
 			BeginPasskeyCheck: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskeyCheck(context) },
+			BeginPasskeySignIn: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginPasskeySignIn(input as string, context) },
 			BeginSignInWith: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.BeginSignInWith(input as SignInWithBegin, context) },
 			ConfirmTwoStep: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.ConfirmTwoStep(input as string, context) },
 			CreateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateChannel(input as NewChannel, context) },
 			CreateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateGroup(input as NewGroup, context) },
 			Delete: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Delete(input as string, context) },
+			Devices: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Devices(context) },
 			Discard: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Discard(input as string, context) },
 			Download: { input: true, result: "bytes", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Download(input as string, context) },
 			Edit: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Edit(input as MessageEdit, context) },
 			EditHistory: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.EditHistory(input as string, context) },
 			FinishPasskey: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.FinishPasskey(input as PasskeyAnswer, context) },
+			FinishProvider: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.FinishProvider(input as string, context) },
 			History: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.History(input as HistoryQuery, context) },
 			JoinChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.JoinChannel(input as string, context) },
 			LeaveChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LeaveChannel(input as string, context) },
@@ -562,19 +686,29 @@ export function implementClient(implementation: ClientImplementation): Implement
 			RemovePasskey: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.RemovePasskey(input as string, context) },
 			RemovePassword: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.RemovePassword(input as string, context) },
 			Retry: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Retry(input as string, context) },
+			RevokeDevice: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.RevokeDevice(input as string, context) },
 			Search: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Search(input as SearchQuery, context) },
 			Send: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Send(input as Outgoing, context) },
 			SendReceipts: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SendReceipts(input as boolean, context) },
+			SetAway: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetAway(input as boolean, context) },
+			SetDoNotDisturb: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetDoNotDisturb(input as DoNotDisturb, context) },
 			SetDraft: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetDraft(input as Draft, context) },
+			SetNotify: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetNotify(input as ChannelNotify, context) },
 			SetPassword: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SetPassword(input as PasswordChange, context) },
+			SignIn: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SignIn(input as SignIn, context) },
 			SignInMethods: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SignInMethods(context) },
+			SignInOptions: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SignInOptions(input as string, context) },
+			SignOut: { input: false, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.SignOut(context) },
+			StartProvider: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.StartProvider(input as ProviderStart, context) },
 			StartTwoStep: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.StartTwoStep(context) },
 			State: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.State(context) },
 			StopTwoStep: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.StopTwoStep(input as string, context) },
 			Topics: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Topics(input as TopicQuery, context) },
+			Typing: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Typing(input as Typing, context) },
 			UnlinkSignInWith: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UnlinkSignInWith(input as string, context) },
 			UpdateChannel: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateChannel(input as ChannelUpdate, context) },
 			UpdateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateGroup(input as GroupUpdate, context) },
+			UpdateProfile: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateProfile(input as ProfileUpdate, context) },
 			UpdateTopic: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.UpdateTopic(input as TopicUpdate, context) },
 			Upload: { input: true, stream: "bytes", result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Upload(input as NewFile, stream as ByteStream, context) },
 		},

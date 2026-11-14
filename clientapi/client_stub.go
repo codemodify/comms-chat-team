@@ -29,16 +29,19 @@ func init() {
 		protocol.Method{Name: "Approve", Func: Client.Approve},
 		protocol.Method{Name: "BeginPasskey", Func: Client.BeginPasskey},
 		protocol.Method{Name: "BeginPasskeyCheck", Func: Client.BeginPasskeyCheck},
+		protocol.Method{Name: "BeginPasskeySignIn", Func: Client.BeginPasskeySignIn},
 		protocol.Method{Name: "BeginSignInWith", Func: Client.BeginSignInWith},
 		protocol.Method{Name: "ConfirmTwoStep", Func: Client.ConfirmTwoStep},
 		protocol.Method{Name: "CreateChannel", Func: Client.CreateChannel},
 		protocol.Method{Name: "CreateGroup", Func: Client.CreateGroup},
 		protocol.Method{Name: "Delete", Func: Client.Delete},
+		protocol.Method{Name: "Devices", Func: Client.Devices},
 		protocol.Method{Name: "Discard", Func: Client.Discard},
 		protocol.Method{Name: "Download", Func: Client.Download},
 		protocol.Method{Name: "Edit", Func: Client.Edit},
 		protocol.Method{Name: "EditHistory", Func: Client.EditHistory},
 		protocol.Method{Name: "FinishPasskey", Func: Client.FinishPasskey},
+		protocol.Method{Name: "FinishProvider", Func: Client.FinishProvider},
 		protocol.Method{Name: "History", Func: Client.History},
 		protocol.Method{Name: "JoinChannel", Func: Client.JoinChannel},
 		protocol.Method{Name: "LeaveChannel", Func: Client.LeaveChannel},
@@ -50,19 +53,29 @@ func init() {
 		protocol.Method{Name: "RemovePasskey", Func: Client.RemovePasskey},
 		protocol.Method{Name: "RemovePassword", Func: Client.RemovePassword},
 		protocol.Method{Name: "Retry", Func: Client.Retry},
+		protocol.Method{Name: "RevokeDevice", Func: Client.RevokeDevice},
 		protocol.Method{Name: "Search", Func: Client.Search},
 		protocol.Method{Name: "Send", Func: Client.Send},
 		protocol.Method{Name: "SendReceipts", Func: Client.SendReceipts},
+		protocol.Method{Name: "SetAway", Func: Client.SetAway},
+		protocol.Method{Name: "SetDoNotDisturb", Func: Client.SetDoNotDisturb},
 		protocol.Method{Name: "SetDraft", Func: Client.SetDraft},
+		protocol.Method{Name: "SetNotify", Func: Client.SetNotify},
 		protocol.Method{Name: "SetPassword", Func: Client.SetPassword},
+		protocol.Method{Name: "SignIn", Func: Client.SignIn},
 		protocol.Method{Name: "SignInMethods", Func: Client.SignInMethods},
+		protocol.Method{Name: "SignInOptions", Func: Client.SignInOptions},
+		protocol.Method{Name: "SignOut", Func: Client.SignOut},
+		protocol.Method{Name: "StartProvider", Func: Client.StartProvider},
 		protocol.Method{Name: "StartTwoStep", Func: Client.StartTwoStep},
 		protocol.Method{Name: "State", Func: Client.State},
 		protocol.Method{Name: "StopTwoStep", Func: Client.StopTwoStep},
 		protocol.Method{Name: "Topics", Func: Client.Topics},
+		protocol.Method{Name: "Typing", Func: Client.Typing},
 		protocol.Method{Name: "UnlinkSignInWith", Func: Client.UnlinkSignInWith},
 		protocol.Method{Name: "UpdateChannel", Func: Client.UpdateChannel},
 		protocol.Method{Name: "UpdateGroup", Func: Client.UpdateGroup},
+		protocol.Method{Name: "UpdateProfile", Func: Client.UpdateProfile},
 		protocol.Method{Name: "UpdateTopic", Func: Client.UpdateTopic},
 		protocol.Method{Name: "Upload", Func: Client.Upload},
 	)
@@ -276,4 +289,70 @@ func (thisRef clientStub) Download(ctx context.Context, in string) (io.ReadClose
 	var out io.ReadCloser
 	err := thisRef.caller.Invoke(ctx, clientAPI+".Download", in, &out)
 	return out, err
+}
+
+func (thisRef clientStub) SignInOptions(ctx context.Context, in string) (chatapi.SignInOptions, error) {
+	var out chatapi.SignInOptions
+	err := thisRef.caller.Invoke(ctx, clientAPI+".SignInOptions", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) SignIn(ctx context.Context, in SignIn) (chatapi.User, error) {
+	var out chatapi.User
+	err := thisRef.caller.Invoke(ctx, clientAPI+".SignIn", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) BeginPasskeySignIn(ctx context.Context, in string) (chatapi.PasskeyStart, error) {
+	var out chatapi.PasskeyStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".BeginPasskeySignIn", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) StartProvider(ctx context.Context, in ProviderStart) (chatapi.SignInWithStart, error) {
+	var out chatapi.SignInWithStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".StartProvider", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) FinishProvider(ctx context.Context, in string) (chatapi.User, error) {
+	var out chatapi.User
+	err := thisRef.caller.Invoke(ctx, clientAPI+".FinishProvider", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) SignOut(ctx context.Context) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SignOut", nil, nil)
+}
+
+func (thisRef clientStub) UpdateProfile(ctx context.Context, in chatapi.ProfileUpdate) (chatapi.User, error) {
+	var out chatapi.User
+	err := thisRef.caller.Invoke(ctx, clientAPI+".UpdateProfile", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Devices(ctx context.Context) ([]chatapi.Device, error) {
+	var out []chatapi.Device
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Devices", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RevokeDevice(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RevokeDevice", in, nil)
+}
+
+func (thisRef clientStub) SetNotify(ctx context.Context, in chatapi.ChannelNotify) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SetNotify", in, nil)
+}
+
+func (thisRef clientStub) SetDoNotDisturb(ctx context.Context, in chatapi.DoNotDisturb) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SetDoNotDisturb", in, nil)
+}
+
+func (thisRef clientStub) Typing(ctx context.Context, in chatapi.Typing) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".Typing", in, nil)
+}
+
+func (thisRef clientStub) SetAway(ctx context.Context, in bool) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SetAway", in, nil)
 }
