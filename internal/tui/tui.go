@@ -17,6 +17,7 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/attach"
+	"github.com/codemodify/comms-chat-team/internal/live"
 	ui "goframework.io/terminal-ui"
 	text "goframework.io/terminal-ui-text"
 	widgets "goframework.io/terminal-ui-widgets"
@@ -51,7 +52,15 @@ type TUI struct {
 	entries      []entry
 	topicEntries []topicEntry
 
-	root      ui.Widget
+	presence   map[string]chatapi.PresenceState // who is there (clientapi.LiveUI)
+	typing     []chatapi.Typing                 // who is typing
+	lastTyping time.Time                        // when the user's typing was last said
+
+	root       *ui.Flex   // the chat, or the sign-in screen
+	chat       *ui.Flex   // the conversation, the status bar, the key hints
+	signIn     *signInScreen
+	signingIn  bool // the sign-in screen shows
+	typingLine *widgets.Label
 	sidebar   *widgets.List
 	header    *widgets.Label
 	pane      *messagePane
@@ -78,7 +87,8 @@ type topicEntry struct {
 
 // New builds the UI over client, in app.
 func New(app *ui.App, client clientapi.Client) *TUI {
-	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
+	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{},
+		presence: map[string]chatapi.PresenceState{}, dirty: make(chan struct{}, 1)}
 
 	thisRef.sidebar = widgets.NewList(0, thisRef.paintEntry)
 	thisRef.sidebar.SetBorder(true, "Channels")
@@ -105,6 +115,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.composer.SetRows(1, 6)
 	thisRef.composer.SetBorder(true, "")
 	thisRef.composer.OnSubmit(func(text string) { thisRef.send(text) })
+	thisRef.composer.OnChange(thisRef.typed)
 	// Up in an empty composer edits the user's last message, as in other
 	// chats (the text area gives Up on at its start).
 	thisRef.composer.AddCommand(ui.Command{Name: "composer.editLast", Title: "Edit last", Keys: []string{"up"}, Handle: func() bool {
@@ -129,14 +140,21 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 
 	thisRef.status = widgets.NewStatusBar()
 
-	center := ui.Column(thisRef.header, thisRef.pane, thisRef.composer)
+	thisRef.typingLine = widgets.NewLabel("")
+	thisRef.typingLine.SetTone(widgets.ToneMuted)
+	thisRef.typingLine.SetHidden(true)
+	center := ui.Column(thisRef.header, thisRef.pane, thisRef.typingLine, thisRef.composer)
 	center.SetWidth(ui.Fill(1))
 	body := ui.Row(thisRef.sidebar, center, thisRef.topicList)
 	body.SetHeight(ui.Fill(1))
 	hints := widgets.NewKeyHints()
 	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newDirect", "chat.newChannel", "chat.newTopic",
-		"messages.thread", "chat.back", "chat.join", "outbox.retry", "chat.quit")
-	thisRef.root = ui.Column(body, thisRef.status, hints)
+		"messages.thread", "chat.back", "chat.join", "chat.channel", "chat.account", "outbox.retry", "chat.quit")
+	thisRef.chat = ui.Column(body, thisRef.status, hints)
+	thisRef.chat.SetHeight(ui.Fill(1))
+	thisRef.signIn = newSignInScreen(thisRef)
+	thisRef.signIn.root.SetHeight(ui.Fill(1))
+	thisRef.root = ui.Column(thisRef.chat)
 
 	// Enter sends; Alt+Enter starts a line (Shift+Enter where the terminal
 	// tells it apart).
@@ -156,6 +174,8 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 		{Name: "chat.public", Title: "Public/internal", Keys: []string{"ctrl+p"}, Run: thisRef.togglePublic},
 		{Name: "chat.attach", Title: "Attach", Keys: []string{"alt+u"}, Run: thisRef.attachFile},
 		{Name: "chat.receipts", Title: "Read receipts", Keys: []string{"alt+e"}, Run: thisRef.toggleReceipts},
+		{Name: "chat.channel", Title: "Channel", Keys: []string{"alt+c"}, Run: thisRef.showChannel},
+		{Name: "chat.account", Title: "Account", Keys: []string{"alt+m"}, Run: thisRef.showAccount},
 		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
 		{Name: "outbox.retry", Title: "Retry", Keys: []string{"alt+r"}, Run: func() { thisRef.outbox(true) }},
 		{Name: "outbox.discard", Title: "Discard", Keys: []string{"alt+x"}, Run: func() { thisRef.outbox(false) }},
@@ -287,8 +307,39 @@ func (thisRef *TUI) read(ctx context.Context, state clientapi.State, channel, to
 	return v
 }
 
+// showSignIn shows the sign-in screen in place of the chat, or the chat
+// back, as the daemon's connection wants.
+func (thisRef *TUI) showSignIn(connection clientapi.Connection) {
+	wanted := connection.SignInWanted()
+	if wanted {
+		thisRef.signIn.show(connection)
+	}
+	if wanted == thisRef.signingIn {
+		return
+	}
+	thisRef.signingIn = wanted
+	if wanted {
+		thisRef.root.Remove(thisRef.chat)
+		thisRef.root.Add(thisRef.signIn.root)
+		thisRef.signIn.focus()
+		return
+	}
+	thisRef.root.Remove(thisRef.signIn.root)
+	thisRef.root.Add(thisRef.chat)
+	thisRef.composer.Focus()
+}
+
 // apply shows a state and a conversation read for it.
 func (thisRef *TUI) apply(state clientapi.State, v view) {
+	thisRef.showSignIn(state.Connection)
+	if !state.Known && thisRef.known {
+		// Signed out, or another user signed in: nothing of the one before
+		// stays on the screen.
+		thisRef.channel, thisRef.topic, thisRef.threadOf, thisRef.newTopic = "", "", "", ""
+		thisRef.messages, thisRef.topics, thisRef.receipts = nil, nil, nil
+		clear(thisRef.seen)
+		clear(thisRef.marked)
+	}
 	thisRef.state, thisRef.known = state, state.Known
 	clear(thisRef.handles)
 	for _, user := range state.Users {
@@ -319,6 +370,7 @@ func (thisRef *TUI) apply(state clientapi.State, v view) {
 	thisRef.showSidebar()
 	thisRef.showTopics()
 	thisRef.showMessages()
+	thisRef.showTyping()
 	thisRef.showStatus()
 	thisRef.markRead()
 }
@@ -408,15 +460,22 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 	}
 	if e.channel.Direct {
 		label = "@" + thisRef.directName(e.channel)
+		if others := thisRef.others(e.channel); len(others) == 1 {
+			label = thisRef.presenceMark(others[0]) + " " + label
+		}
+	}
+	muted := thisRef.state.Prefs.Level(e.channel.ID) == chatapi.NotifyNone
+	if muted {
+		label += " (muted)"
 	}
 	nameStyle := style
 	switch {
 	case !e.channel.Member:
 		nameStyle = mergeBackground(theme.Muted, style)
-	case e.channel.Unread > 0:
+	case e.channel.Unread > 0 && !muted:
 		nameStyle = bold(style)
 	}
-	if e.channel.Archived {
+	if e.channel.Archived || muted {
 		nameStyle = mergeBackground(theme.Muted, style)
 	}
 	painter.Text(x, 0, label, nameStyle)
@@ -424,7 +483,7 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 	case e.channel.Mentions > 0:
 		count := fmt.Sprintf("@%d", e.channel.Mentions)
 		painter.Text(painter.Size().Width-painter.Width(count)-1, 0, count, bold(mergeBackground(theme.Error, style)))
-	case e.channel.Unread > 0:
+	case e.channel.Unread > 0 && !muted:
 		count := fmt.Sprint(e.channel.Unread)
 		painter.Text(painter.Size().Width-painter.Width(count)-1, 0, count, bold(mergeBackground(theme.Accent, style)))
 	}
@@ -1157,10 +1216,18 @@ func (thisRef *TUI) showStatus() {
 	switch connection.State {
 	case clientapi.Online:
 		left += "● online"
+		if state, ok := thisRef.presence[thisRef.state.Me.ID]; ok && state != chatapi.PresenceOnline {
+			left += " (" + live.Words(state) + ")"
+		}
+		if quiet := live.QuietWords(thisRef.state.Prefs, time.Now()); quiet != "" {
+			left += " · " + quiet
+		}
 	case clientapi.Syncing:
 		left += "◐ catching up"
 	case clientapi.Offline:
 		left += "○ offline: no server set up"
+	case clientapi.SignedOut:
+		left += "○ signed out"
 	default:
 		left += "◌ connecting"
 		if connection.Error != "" {
@@ -1437,6 +1504,17 @@ func (thisRef *TUI) togglePublic() {
 }
 
 // directName is a direct conversation's name: its other people's handles.
+// others are a direct conversation's people but the user.
+func (thisRef *TUI) others(channel *clientapi.Channel) []string {
+	var ids []string
+	for _, id := range channel.Members {
+		if id != thisRef.state.Me.ID {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (thisRef *TUI) directName(channel *clientapi.Channel) string {
 	var names []string
 	for _, id := range channel.Members {
