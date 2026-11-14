@@ -54,7 +54,10 @@ goframework.io lacks for it in goframework's one ledger of app requests (`gofram
 - `cmd/comms-chat-team-tui/`: the terminal UI
 - `cmd/comms-chat-team-wui/`: the web UI
 - `cmd/comms-chat-team/`: the desktop UI
-- `cmd/bridge-fake/`: the fake platform's connector, as a program
+- `cmd/bridge-bluesky/`, `cmd/bridge-mastodon/`, `cmd/bridge-feed/`: the
+  connectors, as programs the server daemon starts
+- `cmd/bridge-fake/`: the fake platform's connector, as a program: for
+  development and tests, not part of the release
 
 # building
 Go 1.27. Until goframework.io's modules are published, comms-chat-team

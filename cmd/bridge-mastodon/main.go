@@ -4,8 +4,21 @@
 package main
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/codemodify/comms-chat-team/internal/bridges/mastodon"
 	plugin "goframework.io/app-plugin"
 )
 
-func main() { plugin.ServeDefinition(mastodon.Definition()) }
+// Version is the connector's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
+
+func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println("bridge-mastodon", Version)
+		return
+	}
+	plugin.ServeDefinition(mastodon.Definition())
+}

@@ -4,8 +4,21 @@
 package main
 
 import (
+	"fmt"
+	"os"
+
 	"github.com/codemodify/comms-chat-team/internal/bridges/feed"
 	plugin "goframework.io/app-plugin"
 )
 
-func main() { plugin.ServeDefinition(feed.Definition()) }
+// Version is the connector's version; a release may set it with
+// -ldflags "-X main.Version=...".
+var Version = "0.0.1"
+
+func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {
+		fmt.Println("bridge-feed", Version)
+		return
+	}
+	plugin.ServeDefinition(feed.Definition())
+}

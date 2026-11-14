@@ -492,3 +492,9 @@ readme's "signing in"):
   sourcemap_test.go checks that no .map is embedded and no script names
   one. The bundle is otherwise byte for byte the same. The stripped
   linux/amd64 WUI is 276 KB smaller.
+- D7: the four bridge connectors answer `--version` (`bridge-bluesky
+  0.0.1`); bridge-fake is a development and test connector, not part of the
+  release (its doc comment and the readme say so). The release programs:
+  comms-chat-team, -teamd, -server, -tui, -wui and bridge-bluesky,
+  -mastodon, -feed (release-plan.md; goframework.io
+  tools/footprint-apps.json).
