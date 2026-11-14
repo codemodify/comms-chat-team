@@ -14,8 +14,8 @@ import (
 )
 
 // The channel dialog (Alt+C): the channel open's name, purpose,
-// notifications, archived, members (added by handle), and leaving or
-// joining.
+// notifications, archived, members (added by handle), leaving or joining,
+// and the topic open resolved or reopened.
 func (thisRef *TUI) showChannel() {
 	channel := thisRef.current()
 	if channel == nil {
@@ -65,6 +65,21 @@ func (thisRef *TUI) showChannel() {
 		}), widgets.NewButton("Leave", func() {
 			dialog.Close()
 			thisRef.background(func(ctx context.Context) error { return thisRef.client.LeaveChannel(ctx, c.ID) }, "Not left", "You left #"+c.Name+".")
+		}))
+	}
+	// The topic open: resolved or reopened here (no key of its own).
+	if topic := thisRef.topicByID(thisRef.topic); topic != nil && c.Member {
+		id, resolved, title := topic.ID, !topic.Resolved, topic.Title
+		words := "Resolve topic"
+		if topic.Resolved {
+			words = "Reopen topic"
+		}
+		actions = append(actions, widgets.NewButton(words, func() {
+			dialog.Close()
+			thisRef.background(func(ctx context.Context) error {
+				_, err := thisRef.client.UpdateTopic(ctx, chatapi.TopicUpdate{ID: id, Resolved: &resolved})
+				return err
+			}, "Not changed", map[bool]string{true: "Resolved: ", false: "Reopened: "}[resolved]+title)
 		}))
 	}
 	if !c.Member && !c.Private {

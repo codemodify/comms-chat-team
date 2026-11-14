@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -99,6 +100,25 @@ func TestAccountAndChannel(t *testing.T) {
 	})
 	driver.Wait(shows(driver, "#lobby"))
 
+	// A topic resolved from the channel dialog, clicked.
+	sent, err := s.core.Send(ctx, s.ana, chatapi.Outgoing{ChannelID: s.help.ID, TopicTitle: "Billing", Text: "the invoice", ClientMsgID: "a1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	driver.App.Do(func() {
+		view.openChannel(s.help.ID)
+		view.openTopic(sent.TopicID)
+	})
+	driver.Wait(shows(driver, "#support › Billing"))
+	driver.Press("alt+c")
+	driver.Wait(shows(driver, "Resolve topic"))
+	clickOn(t, driver, "Resolve topic")
+	driver.Wait(func() bool {
+		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
+		return len(topics) == 1 && topics[0].Resolved
+	})
+	driver.Wait(shows(driver, "✔ resolved"))
+	driver.App.Do(func() { view.openChannel(s.general.ID) })
 	if err := c.SetNotify(ctx, chatapi.ChannelNotify{ChannelID: s.general.ID, Level: chatapi.NotifyNone}); err != nil {
 		t.Fatal(err)
 	}
@@ -107,4 +127,16 @@ func TestAccountAndChannel(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver.Wait(shows(driver, "do not disturb"))
+}
+
+// clickOn clicks the middle of the first text on the screen.
+func clickOn(t *testing.T, driver *uitest.Driver, text string) {
+	t.Helper()
+	for y, line := range driver.Lines() {
+		if x := strings.Index(line, text); x >= 0 {
+			driver.Click(len([]rune(line[:x]))+len([]rune(text))/2, y)
+			return
+		}
+	}
+	t.Fatalf("no %q on the screen", text)
 }
