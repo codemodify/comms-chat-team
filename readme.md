@@ -236,13 +236,57 @@ takes no IP address: open the web UI by `localhost`, not `127.0.0.1`).
   signed in by the admin's token, has nothing to prove it with, and is
   not asked.
 - `passkey remove --id ID` removes one; `sign-in-methods` lists them.
-  Signing in with a passkey needs a sign-in page, which the UIs do not
-  have yet: the server takes it (`SignIn` with a passkey's answer).
+  Signing in with a passkey is the web UI's sign-in screen's "Sign in
+  with a passkey" (a passkey needs a browser).
 
 ```sh
 bin/comms-chat-teamd password remove     # two passkeys at least first
 bin/comms-chat-teamd passkey remove --id ID
 ```
+
+**Signing in from the UIs.** While the client daemon has no server set
+up, or holds no token for it (never signed in, signed out, or its token
+revoked from elsewhere: the server refusing it signs the daemon out),
+every UI shows a sign-in screen in place of the chat: the server's
+address, a handle and password, the authenticator app's code when the
+server asks, a button per provider the server offers (the daemon opens
+the provider's page in the browser, as the command line does, and shows
+the address too; the web UI opens it in a tab), "Sign in with a passkey"
+in the web UI, and a token the admin gave. The daemon keeps the device's
+token in its settings, as `setup` does, and reads the org again when
+another user (or another server) signs in. The UIs never hold the token.
+
+**Account.** The terminal's Alt+M, the desktop's Account menu, the web
+UI's Account button: the user's name, password (set, changed, removed
+holding two passkeys), two-step sign-in (the key as a QR code and as
+text; the recovery codes shown once), providers linked and unlinked,
+passkeys (added in the web UI, removed anywhere), the devices signed in
+(each signed out: its token revoked, its connections ended), do not
+disturb, and signing this device out (its token revoked, its cache
+emptied). The web UI's Sign out ends the page's session only; Account's
+"Sign this device out" signs the device out of the team server.
+
+# channels, presence, notifications
+The terminal's Alt+C, the desktop's Chat › Channel settings, the web UI's
+Settings in the conversation's header: a channel's name, purpose,
+archived, members (added by handle), leaving or joining, how the user
+hears of it, and (terminal) the topic open resolved or reopened.
+
+- **Presence.** A user is online while a device of theirs is connected
+  and someone is at it, away when every device of theirs is (a client
+  daemon with no UI connected is away), busy with do-not-disturb on,
+  offline otherwise. The UIs mark it on direct conversations and members
+  (● online, ◐ away, ⊘ busy, ○ offline) and say the user's own in the
+  status line. The server keeps it in memory, never in the database.
+- **Typing.** "@bob is typing…" above the composer, for the conversation
+  open; told to the channel's members connected, for six seconds unless
+  said again, never kept.
+- **Notifications.** Per channel: the default (direct messages and
+  mentions), every message, mentions only, or nothing (muted: counted,
+  dimmed, not called for). **Do not disturb** for 30 minutes, an hour,
+  8 hours or until switched off: no notifications on any device, and the
+  others see the user as busy. Both are the user's, kept by the server,
+  followed by every device of theirs.
 
 # search
 Every UI searches the messages its user may read (Ctrl+F): words, matched
@@ -482,6 +526,8 @@ bin/comms-chat-team-tui
 | Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J | a direct message, a new channel, a new topic, join the channel open |
 | Alt+R, Alt+X | retry, discard the messages the server refused |
 | Alt+U, Alt+E | attach a file; read receipts on or off |
+| Alt+C | the channel open: name, purpose, notifications, archived, members, leave or join, resolve the topic open |
+| Alt+M | the account: name, password, two-step, providers, passkeys, devices, do not disturb, sign out |
 | +, r, e, Delete, s, a (on a message) | 👍, react, edit, delete, save its files, approve an agent's |
 | Ctrl+Q | quit |
 

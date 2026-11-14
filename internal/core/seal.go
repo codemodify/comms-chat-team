@@ -19,6 +19,8 @@ import (
 // copy of the database alone tells no one's codes, and a sealed key moved
 // to another user's row does not open. auth-totp leaves this to the
 // application (its readme); the standard library has all it takes.
+// goframework ledger R215 asks for a small seal-at-rest helper, which
+// would replace this file.
 
 // sealedPrefix starts a sealed value; a value without it is plain, as
 // stored before the key was given (sealed at the next Open with one).

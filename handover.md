@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-13**, branch
+or any other), and for the owner. State as of **2026-11-14**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and this app's rows in goframework's ledger
 (app-requests.md).
@@ -183,17 +183,15 @@ Done and committed (see `git log`):
    a sign-in page, for password-less accounts linking a provider or
    setting a password (only the web UI's "+ passkey" runs one). (R92
    adopted 2026-11-12: see "R92 adopted" below.)
-2. **Encrypt the TOTP keys at rest.** `users.totp_key` and
-   `totp_pending` hold otpauth:// URIs as they are. auth-totp leaves
-   encryption to the application: AES-GCM under a key kept outside the
-   database (a file beside the server's settings, made at `init`). If
-   goframework has no small "seal with a key file" helper, file a gap.
-3. Sign-in in the UIs: the TUI, GUI and web page use the token the
-   daemon saved at setup and have no sign-in screen. A "not signed in"
-   state with a sign-in form, through new clientapi calls, would let a
-   user set up without the command line, and is what makes **signing in
-   with a passkey** reachable from a browser (the server takes it
-   already).
+2. (Done 2026-11-14: the TOTP keys are sealed at rest, internal/core/seal.go;
+   see "0.0.1 screens" at the end. R215 asks goframework for a helper.)
+3. (Done 2026-11-14: sign-in screens in the TUI, GUI and WUI, account and
+   channel screens, presence, typing, notification levels, do-not-disturb;
+   see "0.0.1 screens" at the end.) Open from it: run the WUI's new screens
+   in the desk VM's headless Chromium (web_cdp.mjs has no checks for them
+   yet: sign-in with a password and a code, a passkey through Chromium's
+   virtual authenticator, the Account and Settings dialogs, presence and
+   typing between two pages).
 4. (Done 2026-11-11, R77: the sign-in tests run on auth-oidc's
    oidctest and auth-webauthn's webauthntest; the tests' own provider
    and authenticator are gone.)
@@ -503,3 +501,83 @@ readme's "signing in"):
 
 ## 2026-11-13 night: the suite's auto-names (R210)
 - 744f72d: attach.Save numbers a name taken by goframework `vfs.AutoName` (report-01.txt, site-01.tar.gz; it was "report (2).txt"); TestSaveNamesACopy. Topic titles keep "title (2)": they are not files (left for the owner). Checked: `go test -race ./...`, vet on linux, windows, darwin, freebsd. The footprint baseline was not recorded again: another session's uncommitted work in the tree did not build then.
+
+## 0.0.1 screens, 2026-11-14 (the owner's list of 2026-11-13)
+Commits (dev): 994e4e0 (TOTP sealed), 624c6bc (server), 5f967d4 (daemon),
+1a601e7 (TUI), 9c12595 (GUI), f216983 (WUI), the TUI's topic resolve,
+62b196d (the WUI's QR code), and the docs commit after them. goframework:
+a3d2924 (ledger R215, the size baseline).
+- **TOTP keys sealed** (release-readiness' open item): `users.totp_key` and
+  `totp_pending` are `sealed1:` + AES-256-GCM (standard library), the key
+  derived with HKDF-SHA256 from `secretsKeyFile` (default
+  `<data>/secrets.key`, made at the first start by transport.TokenFile,
+  0600), the user ID as additional data. Plain keys are sealed at Open.
+  core.Options.SecretsKey nil keeps them plain (tests only). Lose the file,
+  and every user turns two-step on again (readme). Ledger R215 asks for a
+  helper (cryptography-seal, or an auth-totp recipe); seal.go is tagged.
+- **Protocol** (chatapi, stub regenerated): SignInOptions (token-less),
+  UpdateProfile, Devices, RevokeDevice (ends the device's connections after
+  200 ms), Typing (TypingEvent to the channel's members connected, not
+  kept, chatapi.TypingFor 6 s), SetAway and the presence state
+  (chatapi.PresenceStateName, Clients.SetState; internal/server's Live, fed
+  by ClientsConfig.Connected/Disconnected: online, away, busy with
+  do-not-disturb, left out when offline; a do-not-disturb's end read each
+  minute by Live.Run), SetNotify and SetDoNotDisturb (Prefs in the
+  snapshot, PrefsChanged told to the user only; schema 13: notify_levels,
+  users.dnd, dnd_until). TwoStepKey.QR (a PNG data: URI) is filled by the
+  daemon for the page. chatapi.Version and clientapi.Version stay 0.3.0.
+- **Daemon** (clientapi, Go and TypeScript stubs regenerated with
+  `-states Client=ClientStates`): SignInOptions, SignIn (password + code,
+  passkey answer, admin token), BeginPasskeySignIn, StartProvider and
+  FinishProvider (auth-oauth2's Loopback in the daemon; it opens the
+  browser through teamd's openBrowser when asked and wantBrowser allows),
+  SignOut (revokes the current device when online, drops the token, empties
+  the cache), the account calls, Typing, SetAway. Connection state
+  `signed-out` (no token, or refused: client.Options.Status's ErrRefused).
+  Each connection has a generation; a sign-in ends the current one, resets
+  the cache when the user or server changed (cache.reset), and connects
+  again. clientd.Options.Save is teamd's saveSignIn (setup's code).
+  Presence and typing go to the UIs as the daemon's states; the daemon is
+  away while no UI but the CLI is connected. Notifications follow the
+  levels and do-not-disturb (cache.go `wanted`).
+- **UIs**: clientapi.Following gives a LiveUI the states. internal/live
+  holds the shared words and marks. TUI: sign-in screen in place of the
+  chat (SecretInput), Alt+M account dialog, Alt+C channel dialog (with
+  Resolve/Reopen topic), presence marks, typing line, (muted). GUI:
+  sign-in screen, Account menu, Chat › Channel settings, the same marks and
+  lines. WUI: sign-in form (passkey, providers in a tab), Account dialog
+  (beside the handle), Settings in the header, presence dots, typing line;
+  the page's Sign out stays the session's. Bundle rebuilt offline (the
+  committed source rebuilt the committed bundle byte for byte first).
+- **Keys chosen, for the owner's review**: the terminal's **Alt+C**
+  (channel dialog) and **Alt+M** (account dialog). Nothing else: the GUI
+  has menu items without shortcuts, the WUI buttons. (Alt+C is the
+  terminal editor's search-bar "match case" key, which the composer does
+  not have; Alt+D, delete word, and Alt+S, the file picker's sort, were
+  avoided.)
+- **Not done / open**: "Mastodon OAuth" is the bridges' authorization
+  (`server bridge add --authorize`, an admin's), not a user's sign-in: left
+  on the command line. GUI and TUI send a passkey sign-in to the web UI
+  (no browser of their own). A user with only passkeys changes how they
+  sign in from the web UI (the GUI and TUI say so). Bluesky OAuth still
+  not built. Protocol versions untouched (owner: 0.0.1 at release).
+- **Tests added**: core TestTwoStepKeysSealed, TestSealerRefusesAShortKey,
+  TestDoNotDisturb, TestNotifyLevels; server TestPresence, TestTyping,
+  TestAccountOverTheProtocol; clientd TestSignInFromAUI,
+  TestSignedOutWhenRefused, TestProviderFromAUI (oidctest, the test's
+  browser), TestPresenceAndTypingToUIs, TestNotifyLevels; tui
+  TestSignInScreen, TestAccountAndChannel; gui TestSignInScreen,
+  TestAccountAndChannel (shots with COMMS_CHAT_TEAM_SHOTS); live
+  TestTypingLine, TestQuiet; webui TestThePageSignsInAndKeepsAnAccount.
+  The test stacks' servers now wire Live.
+- **Checks**: go vet ./... on linux, windows, darwin, freebsd (clean);
+  go test -race of every package one at a time (pass); tools/e2e signin.sh,
+  basic.sh, feed.sh, bridge.sh and upgrade.sh (old binaries from 744f72d)
+  run on the host under capped.sh, env -i, their folders in the session's
+  scratchpad: all pass. Two script faults seen, not fixed: signin.sh greps
+  `$ROOT/bob/config/...` but the settings land in `bob/.config` (UserPlaces
+  does not read XDG_CONFIG_HOME there); upgrade.sh's last Python reads a
+  `kind` column the cache's updates table does not have. web.sh and gui.sh
+  not run (Chromium; a window). footprint-apps --update: TUI +250 kB
+  (codecs-image-qrcode), GUI +340 kB, teamd +250 kB, server +106 kB, WUI
+  +16 kB.

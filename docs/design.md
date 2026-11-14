@@ -259,6 +259,24 @@ last resort and is named here.
   and prints the address too; `--no-browser`,
   `COMMS_CHAT_TEAM_NO_BROWSER`, SSH or no display open none.
 
+### D16. Sign-in in the UIs, account, presence, notifications (2026-11-14, the owner's 0.0.1 list)
+- The client daemon signs in for the UIs (clientapi's SignIn,
+  StartProvider/FinishProvider, BeginPasskeySignIn, SignOut) and keeps
+  the device's token in its settings; the UIs never hold it. A token the
+  server refuses signs the daemon out (connection state `signed-out`).
+- Presence and typing are never kept: the server's presence is a
+  protocol state (Clients.SetState) worked out from the devices
+  connected, each saying whether it is away; typing is an event to the
+  channel's members connected. The daemon passes both on to the UIs as
+  states of its own.
+- Notification levels and do-not-disturb are the user's preferences, kept
+  by the server (schema 13) and told to their devices only (PrefsChanged),
+  so every device follows them; the client daemon decides what to notify.
+- The two-step keys are kept sealed (AES-256-GCM under `secretsKeyFile`;
+  goframework ledger R215 asks for a helper).
+- Keys: the terminal's Alt+C (channel) and Alt+M (account); the desktop
+  and web UIs add menu items and buttons, no shortcut.
+
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.
