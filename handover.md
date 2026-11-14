@@ -504,8 +504,8 @@ readme's "signing in"):
 
 ## 0.0.1 screens, 2026-11-14 (the owner's list of 2026-11-13)
 Commits (dev): 994e4e0 (TOTP sealed), 624c6bc (server), 5f967d4 (daemon),
-1a601e7 (TUI), 9c12595 (GUI), f216983 (WUI), the TUI's topic resolve,
-62b196d (the WUI's QR code), and the docs commit after them. goframework:
+1a601e7 (TUI), 9c12595 (GUI), f216983 (WUI), 0dcf349 (the TUI's topic resolve),
+62b196d (the WUI's QR code), 4143631 (docs). goframework:
 a3d2924 (ledger R215, the size baseline).
 - **TOTP keys sealed** (release-readiness' open item): `users.totp_key` and
   `totp_pending` are `sealed1:` + AES-256-GCM (standard library), the key
