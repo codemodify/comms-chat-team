@@ -18,6 +18,7 @@ import (
 	client "goframework.io/app-plugin/client"
 	"goframework.io/app-spec/kit/clienthost"
 	"goframework.io/app-spec/protocol"
+	password "goframework.io/auth-password"
 	"goframework.io/desktop-ui-widgets/uitest"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
@@ -31,9 +32,18 @@ type stack struct {
 	ana, bob      core.Actor
 	general, help chatapi.Channel
 	daemon        *clientd.Daemon
+	address       string // the server's
+	bobToken      string
 }
 
 func newStack(t *testing.T) *stack {
+	t.Helper()
+	return newStackWith(t, false)
+}
+
+// newStackWith is newStack, ana's daemon signed out when signedOut says so
+// (ana's password then "correct horse").
+func newStackWith(t *testing.T, signedOut bool) *stack {
 	t.Helper()
 	ctx := context.Background()
 	wake := &server.Wake{}
@@ -42,7 +52,8 @@ func newStack(t *testing.T) *stack {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { blobs.Close() })
-	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: wake.Appended, Blobs: blobs})
+	c, err := core.Open(filepath.Join(t.TempDir(), "server.db"), core.Options{Appended: wake.Appended, Blobs: blobs,
+		Passwords: password.Policy{Memory: 1024, Passes: 1, Lanes: 1}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,19 +74,34 @@ func newStack(t *testing.T) *stack {
 	}
 
 	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))
-	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c), Kept: server.Kept(c)},
-		protocol.Implement[chatapi.Server](server.New(c), chatapi.Version))
+	served := server.New(c)
+	live := served.Live()
+	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c), Kept: server.Kept(c),
+		Connected: live.Connected, Disconnected: live.Disconnected},
+		protocol.Implement[chatapi.Server](served, chatapi.Version))
 	wake.Follow(clients)
+	live.Follow(clients)
+	s.address, s.bobToken = address, bobToken
 	if err := clients.Start(ctx, protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { clients.Stop(context.Background()) })
-	s.daemon, err = clientd.Open(clientd.Options{Cache: filepath.Join(t.TempDir(), "client.db"), Server: address, Token: anaToken, Version: "test"})
+	token := anaToken
+	if signedOut {
+		token = ""
+		if err := c.ResetPassword(ctx, "ana", "correct horse"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.daemon, err = clientd.Open(clientd.Options{Cache: filepath.Join(t.TempDir(), "client.db"), Server: address, Token: token, Version: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.daemon.Close() })
 	s.daemon.Start()
+	if signedOut {
+		return s
+	}
 	for deadline := time.Now().Add(20 * time.Second); ; {
 		state, _ := s.daemon.State(ctx)
 		if state.Connection.State == clientapi.Online {

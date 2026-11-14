@@ -16,6 +16,7 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/attach"
+	"github.com/codemodify/comms-chat-team/internal/live"
 	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
@@ -52,6 +53,15 @@ type GUI struct {
 	rows     []sideRow
 	topicIDs []string // the topic list's rows: "" for the whole channel
 
+	presence   map[string]chatapi.PresenceState // who is there (clientapi.LiveUI)
+	typing     []chatapi.Typing                 // who is typing
+	lastTyping time.Time                        // when the user's typing was last said
+	signIn     *signInScreen
+	signingIn  bool             // the sign-in screen shows
+	frame      *widgets.FlexBox // the chat, or the sign-in screen
+	chat       widget.Component // the menu bar, the panes, the status bar
+	typingLine *widgets.Label
+
 	root        widget.Component
 	org         *widgets.Label
 	channelList *widgets.ListView
@@ -87,7 +97,8 @@ type sideRow struct {
 func New(client clientapi.Client, post func(func())) *GUI {
 	ctx, stop := context.WithCancel(context.Background())
 	thisRef := &GUI{client: client, post: post, ctx: ctx, stop: stop, handles: map[string]chatapi.User{},
-		marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{}, dirty: make(chan struct{}, 1)}
+		marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{}, presence: map[string]chatapi.PresenceState{},
+		dirty: make(chan struct{}, 1)}
 
 	thisRef.org = widgets.NewTitle("comms-chat-team")
 	thisRef.channelList = widgets.NewListView(0, func(i int) string { return thisRef.rowText(i) }, func(i int) { thisRef.openRow(i) })
@@ -113,6 +124,9 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	thisRef.composer = widgets.NewTextField("", "Message", nil)
 	thisRef.composer.SetAccessibleName("Message")
 	thisRef.composer.OnSubmit = func(string) { thisRef.send() }
+	thisRef.composer.OnInput = thisRef.typed
+	thisRef.typingLine = widgets.NewLabel("")
+	thisRef.typingLine.SetAccessibleName("Who is typing")
 	composerRow := widgets.NewRow().WithGap(8).WithPadding(14, 8, 14, 12)
 	composerRow.AddFlex(thisRef.composer, 1)
 	composerRow.Add(widgets.NewButton("Send", thisRef.send))
@@ -120,6 +134,7 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	center := widgets.NewColumn(header, widgets.NewSeparator()).WithGap(0)
 	center.AddFlex(thisRef.transcript, 1)
 	center.Add(widgets.NewSeparator())
+	center.Add(widgets.NewRow(thisRef.typingLine).WithPadding(14, 4, 14, 0))
 	center.Add(composerRow)
 
 	thisRef.topicTitle = widgets.NewTitle("Threads")
@@ -139,7 +154,11 @@ func New(client clientapi.Client, post func(func())) *GUI {
 	body := widgets.NewColumn(thisRef.menuBar()).WithGap(0)
 	body.AddFlex(outer, 1)
 	body.Add(thisRef.status)
-	thisRef.root = newRoot(body, thisRef.handleKey)
+	thisRef.chat = body
+	thisRef.signIn = newSignInScreen(thisRef)
+	thisRef.frame = widgets.NewColumn().WithGap(0)
+	thisRef.frame.AddFlex(body, 1)
+	thisRef.root = newRoot(thisRef.frame, thisRef.handleKey)
 	return thisRef
 }
 
@@ -177,6 +196,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("New &direct message…", "Ctrl+O", thisRef.newDirect),
 			item("New &channel…", "Ctrl+N", thisRef.newChannel),
 			item("&Join channel", "Ctrl+J", thisRef.join),
+			item("Channel se&ttings…", "", thisRef.channelSettings),
 		),
 		widgets.NewMenu("&Conversation",
 			item("New &topic…", "Ctrl+T", thisRef.newTopicDialog),
@@ -201,6 +221,13 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			&widgets.MenuItem{Separator: true},
 			item("Retry &unsent", "Alt+R", func() { thisRef.outbox(true) }),
 			item("&Discard unsent", "Alt+X", func() { thisRef.outbox(false) }),
+		),
+		widgets.NewMenu("&Account",
+			item("&Account and sign-in…", "", thisRef.account),
+			item("&Devices…", "", thisRef.devices),
+			item("Do &not disturb…", "", thisRef.doNotDisturb),
+			&widgets.MenuItem{Separator: true},
+			item("Sign &out…", "", thisRef.confirmSignOut),
 		),
 	)
 }
@@ -306,7 +333,41 @@ func (thisRef *GUI) reload() {
 	thisRef.post(func() { thisRef.apply(state, channel, topic, topics, page, receipts) })
 }
 
+// showSignIn shows the sign-in screen in place of the chat, or the chat
+// back, as the daemon's connection wants.
+func (thisRef *GUI) showSignIn(connection clientapi.Connection) {
+	wanted := connection.SignInWanted()
+	if wanted {
+		thisRef.signIn.show(connection)
+	}
+	if wanted == thisRef.signingIn {
+		return
+	}
+	thisRef.signingIn = wanted
+	thisRef.frame.ClearChildren()
+	if wanted {
+		thisRef.close()
+		thisRef.frame.AddFlex(thisRef.signIn.root, 1)
+		thisRef.frame.RequestLayout()
+		thisRef.focus(thisRef.signIn.first())
+		return
+	}
+	thisRef.frame.AddFlex(thisRef.chat, 1)
+	thisRef.frame.RequestLayout()
+	thisRef.composer.RequestFocus()
+}
+
 func (thisRef *GUI) apply(state clientapi.State, channel, topic string, topics []chatapi.Topic, page chatapi.HistoryPage, receipts []chatapi.Receipt) {
+	thisRef.showSignIn(state.Connection)
+	if !state.Known && thisRef.state.Known {
+		// Signed out, or another user signed in: nothing of the one before
+		// stays in the window.
+		thisRef.channel, thisRef.topic, thisRef.threadOf, thisRef.newTopic = "", "", "", ""
+		thisRef.messages, thisRef.topics, thisRef.receipts = nil, nil, nil
+		clear(thisRef.seen)
+		clear(thisRef.marked)
+		thisRef.org.SetText("comms-chat-team")
+	}
 	thisRef.state = state
 	clear(thisRef.handles)
 	for _, user := range state.Users {
@@ -344,6 +405,7 @@ func (thisRef *GUI) draw() {
 	thisRef.drawHeader()
 	thisRef.drawMessages()
 	thisRef.drawTopics()
+	thisRef.drawTyping()
 	thisRef.drawStatus()
 }
 
@@ -407,8 +469,22 @@ func (thisRef *GUI) rowText(i int) string {
 	if row.channel == nil {
 		return strings.ToUpper(row.group)
 	}
+	muted := ""
+	if thisRef.state.Prefs.Level(row.channel.ID) == chatapi.NotifyNone {
+		muted = "  (muted)"
+	}
 	if row.channel.Direct {
-		return "   @ " + thisRef.directName(row.channel)
+		mark := "@"
+		var others []string
+		for _, id := range row.channel.Members {
+			if id != thisRef.state.Me.ID {
+				others = append(others, id)
+			}
+		}
+		if len(others) == 1 {
+			mark = live.Mark(thisRef.presence[others[0]])
+		}
+		return "   " + mark + " " + thisRef.directName(row.channel) + muted
 	}
 	mark := "# "
 	if row.channel.Private {
@@ -425,7 +501,7 @@ func (thisRef *GUI) rowText(i int) string {
 	if !row.channel.Member {
 		name += "  (not joined)"
 	}
-	return name
+	return name + muted
 }
 
 func (thisRef *GUI) rowDetail(i int) string {
@@ -436,7 +512,7 @@ func (thisRef *GUI) rowDetail(i int) string {
 	switch {
 	case c.Mentions > 0:
 		return fmt.Sprintf("@%d", c.Mentions)
-	case c.Unread > 0:
+	case c.Unread > 0 && thisRef.state.Prefs.Level(c.ID) != chatapi.NotifyNone:
 		return fmt.Sprint(c.Unread)
 	}
 	return ""
@@ -718,10 +794,18 @@ func (thisRef *GUI) topicDetail(i int) string {
 func (thisRef *GUI) drawStatus() {
 	c := thisRef.state.Connection
 	words := map[clientapi.ConnectionState]string{clientapi.Online: "● online", clientapi.Syncing: "◐ catching up",
-		clientapi.Offline: "○ offline: no server set up", clientapi.Connecting: "◌ connecting"}
+		clientapi.Offline: "○ offline: no server set up", clientapi.Connecting: "◌ connecting", clientapi.SignedOut: "○ signed out"}
 	left := words[c.State]
 	if c.State == clientapi.Connecting && c.Error != "" {
 		left += " (" + c.Error + ")"
+	}
+	if c.State == clientapi.Online {
+		if state, ok := thisRef.presence[thisRef.state.Me.ID]; ok && state != chatapi.PresenceOnline {
+			left += " (" + live.Words(state) + ")"
+		}
+		if quiet := live.QuietWords(thisRef.state.Prefs, time.Now()); quiet != "" {
+			left += " · " + quiet
+		}
 	}
 	if thisRef.state.Known {
 		left = thisRef.state.Org.Name + " · @" + thisRef.state.Me.Handle + " · " + left
