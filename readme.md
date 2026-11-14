@@ -263,8 +263,9 @@ text; the recovery codes shown once), providers linked and unlinked,
 passkeys (added in the web UI, removed anywhere), the devices signed in
 (each signed out: its token revoked, its connections ended), do not
 disturb, and signing this device out (its token revoked, its cache
-emptied). The web UI's Sign out (with its sign-in on) ends the page's session only; Account's
-"Sign this device out" signs the device out of the team server.
+emptied). The web UI has no Sign out of its own launch session (that
+ends by idle or lifetime); Account's "Sign this device out" signs the
+device out of the team server.
 
 # channels, presence, notifications
 The terminal's Alt+C, the desktop's Chat › Channel settings, the web UI's
@@ -564,11 +565,9 @@ bin/comms-chat-team-wui --sign-in open   # opens one in the default browser
 (`comms-chat-teamd web` prints one too, with the setting). The browser
 exchanges the link for a session cookie (`comms-chat-team-wui-<port>`,
 HttpOnly, SameSite=Strict), which ends after 12 hours unused, 7 days at
-most, or at `POST /logout` (goframework's networking-http-server
-`Launch`), which the page's **Sign out** item (in the sidebar, beside
-your handle; shown only with sign-in on) sends. When the session ends,
-signed out here or in another tab, comms-chat-team-wui restarted, or
-expired, the page says so ("Session ended") and stops reconnecting;
+most (goframework's networking-http-server `Launch`; the page has no
+Sign out, the owner 2026-11-14). When the session ends,
+comms-chat-team-wui restarted, or expired, the page says so ("Session ended") and stops reconnecting;
 `comms-chat-team-wui open` opens a new one. The links are signed with
 `comms-chat-team-wui.key` in the runtime folder; `open` goes through a
 page there, so a link is on no command line. The page holds no secret.

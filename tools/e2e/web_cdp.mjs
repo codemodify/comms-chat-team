@@ -207,15 +207,17 @@ if (process.env.PLATFORM) {
 	await shot("9-bridged.png");
 }
 
-// Sign out (the sidebar's item beside the handle): the page says the
-// session ended and how to open a new one, with no "connecting" left, and
-// is refused afterwards.
-await evaluate(`document.getElementById('sign-out').click()`);
+// The session's end (the page has no Sign out since 2026-11-14; the
+// server's POST /logout ends it as idle or lifetime would): the page says
+// the session ended and how to open a new one, with no "connecting" left,
+// and is refused afterwards.
+console.log("no Sign out on the page:", await evaluate(`document.getElementById('sign-out') === null`));
+await evaluate(`fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store" }).then(() => true)`);
 const ended = await waitFor("the session ended", `(() => { const e = document.getElementById('session-ended'); return !!e && e.offsetParent !== null && e.textContent.includes('comms-chat-team-wui open'); })()`, 10000);
-console.log("Sign out: the page says the session ended:", ended);
+console.log("the session ended: the page says so:", ended);
 console.log("no connecting left:", await evaluate(`!/connecting/i.test(document.body.innerText)`));
 console.log("the page refused after it:", await evaluate(`fetch("/", { cache: "no-store", redirect: "manual" }).then((r) => r.status === 401)`));
-await shot("10-signed-out.png");
+await shot("10-session-ended.png");
 
 console.log("console:", consoleLines.length ? consoleLines : "(nothing)");
 ws.close();

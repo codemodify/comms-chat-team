@@ -22,8 +22,9 @@
 // (COMMS_CHAT_TEAMD_WUI__SIGNIN=true), or --sign-in, the page is for the
 // person given its link: a launch link, good once, for ten minutes, which
 // the browser exchanges for a session
-// (goframework.io/networking-http-server's Launch), with Sign out on the
-// page. comms-chat-team-wui prints one at start when its output is a
+// (goframework.io/networking-http-server's Launch), ended after 12 hours
+// unused or 7 days at most (the page has no Sign out, the owner
+// 2026-11-14). comms-chat-team-wui prints one at start when its output is a
 // terminal; while it runs, link prints a new one (as comms-chat-teamd web
 // does) and open opens one, through a page in the user's runtime folder,
 // so that the link is on no command line (give them --sign-in too when

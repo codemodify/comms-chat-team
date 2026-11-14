@@ -383,9 +383,7 @@ function drawSidebar(): void {
 			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
 				"+ passkey") : null,
 			state.known ? h("button", { class: "receipts", id: "account", title: "Your profile, how you sign in, your devices, do not disturb", onclick: () => void account() },
-				"Account") : null,
-			signOutButton));
-	signOutButton.hidden = !signIn;
+				"Account") : null));
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
 	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -1251,7 +1249,6 @@ let signInBusy = false;
 
 function drawSignIn(state: State): void {
 	const root = $("root");
-	signOutButton.hidden = !signIn;
 	document.title = "Sign in · comms-chat-team";
 	let form = root.querySelector<HTMLFormElement>("form.signin");
 	if (!form) {
@@ -1354,18 +1351,17 @@ async function signInWithToken(): Promise<void> {
 
 // --- the session
 //
-// The page is let in by comms-chat-team-wui's session. Sign out ends it
-// (POST /logout); it also ends in another tab, when comms-chat-team-wui
-// restarts (the cookie is unknown to it then) or when it expires. Each
+// The page is let in by comms-chat-team-wui's session (no Sign out, the
+// owner 2026-11-14): it ends when comms-chat-team-wui restarts (the cookie
+// is unknown to it then) or when it expires (idle or lifetime). Each
 // time the WebSocket is lost the page asks for itself again: a 401 or 403
 // (or a redirect, to a sign-in) means the session ended, and the page
 // stops reconnecting and says how to open a new one; anything else means
 // the daemon or the connection is down, and the page reconnects as before.
 // The session is comms-chat-team-wui's own sign-in (the launch link), off
-// by default (GET /sign-in says): then there is no session, no Sign out,
-// and nothing ends the page. The team server's sign-in is another matter.
+// by default (GET /sign-in says): then there is no session, and nothing
+// ends the page. The team server's sign-in is another matter.
 
-const signOutButton = $("sign-out") as HTMLButtonElement;
 let ended = false;
 let signIn = false;
 const stopConnecting = new AbortController();
@@ -1398,7 +1394,6 @@ function sessionEnded(): void {
 	void live?.close().catch(() => {});
 	clearTimeout(scheduled);
 	for (const dialog of document.querySelectorAll("dialog")) dialog.remove();
-	signOutButton.hidden = true;
 	const root = $("root");
 	root.replaceChildren();
 	root.hidden = true;
@@ -1406,8 +1401,8 @@ function sessionEnded(): void {
 	document.title = "Session ended · comms-chat-team";
 }
 
-// askSignIn asks comms-chat-team-wui whether its sign-in is on, and offers
-// Sign out if so; a 401 is a session already over.
+// askSignIn asks comms-chat-team-wui whether its sign-in is on, so that the
+// page's end is noticed only then; a 401 is a session already over.
 async function askSignIn(): Promise<void> {
 	try {
 		const answer = await fetch("/sign-in", { cache: "no-store", redirect: "manual", credentials: "same-origin" });
@@ -1418,22 +1413,11 @@ async function askSignIn(): Promise<void> {
 		}
 		if (!answer.ok) return;
 		signIn = ((await answer.json()) as { on: boolean }).on === true;
-		if (!ended) signOutButton.hidden = !signIn;
 	} catch {
-		// comms-chat-team-wui itself is away: Sign out stays hidden
+		// comms-chat-team-wui itself is away: sign-in taken as off
 	}
 }
 void askSignIn();
-
-// Sign out sends the logout (POST /logout, same origin, as the server's
-// origin check wants) and shows the notice on the click, not after the
-// answer. keepalive lets the request outlive the tab, closed right after.
-// A logout that fails leaves the page ended all the same: the person asked
-// to leave, and the page has given up its connection.
-signOutButton.addEventListener("click", () => {
-	void fetch("/logout", { method: "POST", credentials: "same-origin", redirect: "manual", cache: "no-store", keepalive: true }).catch(() => undefined);
-	sessionEnded();
-});
 
 // --- starting
 

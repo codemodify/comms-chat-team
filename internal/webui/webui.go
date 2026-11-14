@@ -14,7 +14,9 @@
 // for ten minutes, which the browser exchanges for a session cookie
 // (HttpOnly, SameSite=Strict, named after the port); POST /logout ends it,
 // and the page's WebSocket with it. GET /sign-in tells the page which
-// ({"on": bool}), so that it offers Sign out only with a session.
+// ({"on": bool}), so that it notices a session's end only with sign-in.
+// The page has no Sign out (the owner, 2026-11-14): a session ends by
+// Idle and Lifetime; POST /logout stays, unlinked.
 // The page holds no secret: its WebSocket goes on to the daemon with the
 // daemon's token (Config.Token, comms-chat-teamd.token), in place of any
 // the browser sent, never the session cookie.

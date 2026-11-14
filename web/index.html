@@ -157,8 +157,8 @@ dialog.search { width: min(760px, 90vw); }
 .search-list mark { background: #f2c744; color: #1d1c1d; border-radius: 2px; padding: 0 1px; }
 .gate { display: grid; place-items: center; height: 100vh; text-align: center; color: var(--muted); padding: 20px; }
 .gate code { background: var(--hover); padding: 2px 6px; border-radius: 4px; color: var(--text); }
-/* the session: Sign out (in the sidebar, beside the handle) and the notice once it ended */
-#sign-out[hidden], #session-ended[hidden], #root[hidden] { display: none; }
+/* the session: the notice once it ended (no Sign out: the owner, 2026-11-14) */
+#session-ended[hidden], #root[hidden] { display: none; }
 #session-ended h2 { color: var(--text); margin: 0 0 8px; }
 /* presence, typing, muted channels */
 .presence { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; border: 1px solid #8b8d90; vertical-align: 1px; flex: none; align-self: center; }
@@ -191,7 +191,6 @@ dialog input[type=password] { width: 100%; font: inherit; padding: 8px 10px; bor
 </style>
 </head>
 <body>
-<button type="button" id="sign-out" class="receipts" title="End this browser's session" hidden>Sign out</button>
 <div id="session-ended" class="gate" role="alert" hidden><div>
 <h2>Session ended</h2>
 <p>This page's session has ended. To open a new one, run <code>comms-chat-team-wui open</code> in a terminal.</p>

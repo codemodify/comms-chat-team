@@ -73,7 +73,7 @@ type WUI struct {
 	// SignIn turns on comms-chat-team-wui's launch-link sign-in
 	// (comms-chat-team-wui --sign-in does too): off by default, any user
 	// account on this machine reaches the page; on, only the person given
-	// a link, who can sign out. Turn it on where the machine's other
+	// a link. Turn it on where the machine's other
 	// accounts are not trusted. It is not the team server's sign-in.
 	SignIn bool `json:"signIn,omitempty"`
 }

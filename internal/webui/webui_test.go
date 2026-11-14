@@ -143,18 +143,18 @@ func TestThePageHasNoInlineScript(t *testing.T) {
 	}
 }
 
-// The page has a Sign out item (id sign-out, named "Sign out") that
-// POSTs /logout, and a notice for a session that ended, which names the
-// command opening a new one (comms-chat-team-wui open): the page shows it
-// in place of reconnecting when its WebSocket is lost and the page itself
-// is refused.
-func TestThePageCanSignOut(t *testing.T) {
+// The page has no Sign out (the owner, 2026-11-14, in either mode: the
+// launch session ends by idle and lifetime; the team server's own sign-out
+// in Account is another matter), and a notice for a session that ended,
+// which names the command opening a new one (comms-chat-team-wui open):
+// the page shows it in place of reconnecting when its WebSocket is lost
+// and the page itself is refused.
+func TestThePageHasNoSignOut(t *testing.T) {
 	index, err := fsReadFile("index.html")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`<button type="button" id="sign-out"`, `>Sign out</button>`,
 		`<div id="session-ended" class="gate" role="alert" hidden>`,
 		`<h2>Session ended</h2>`,
 		`<p>This page's session has ended. To open a new one, run <code>comms-chat-team-wui open</code> in a terminal.</p>`,
@@ -163,37 +163,25 @@ func TestThePageCanSignOut(t *testing.T) {
 			t.Errorf("index.html has no %s", want)
 		}
 	}
+	if strings.Contains(index, `id="sign-out"`) {
+		t.Error("index.html still has Sign out")
+	}
 	script, err := fsReadFile("app.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"/logout"`, `method:"POST"`, `"session-ended"`, `"sign-out"`, `redirect:"manual"`} {
+	for _, gone := range []string{`"/logout"`, `"sign-out"`} {
+		if strings.Contains(script, gone) {
+			t.Errorf("app.js still has %s", gone)
+		}
+	}
+	for _, want := range []string{`"session-ended"`, `redirect:"manual"`, `"/sign-in"`, `.on===!0`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("app.js has no %s", want)
 		}
 	}
 	if strings.Contains(script, "comms-chat-team-wui link") {
 		t.Errorf("app.js still sends a page whose session ended to comms-chat-team-wui link")
-	}
-	// The notice comes on the click, not after the answer: the handler fires
-	// the logout (keepalive, not awaited, its failure dropped) and ends the
-	// page's session in its next statement.
-	if !signOutAtOnce.MatchString(script) {
-		t.Errorf("app.js's Sign out does not fire the logout and end the page at once")
-	}
-	if strings.Contains(script, `await fetch("/logout"`) {
-		t.Errorf("app.js's Sign out waits for the logout's answer")
-	}
-	// sign-in off by default (the owner, 2026-11-14): Sign out hidden in
-	// index.html and shown only when GET /sign-in says on; the page's end
-	// does nothing without it
-	if !strings.Contains(index, `id="sign-out" class="receipts" title="End this browser's session" hidden>`) {
-		t.Errorf("index.html's Sign out is not hidden until sign-in is known on")
-	}
-	for _, want := range []string{`"/sign-in"`, `.on===!0`} {
-		if !strings.Contains(script, want) {
-			t.Errorf("app.js has no %s", want)
-		}
 	}
 	if !endsOnlySignedIn.MatchString(script) {
 		t.Errorf("app.js's end of the session is not held back with sign-in off")
@@ -202,12 +190,7 @@ func TestThePageCanSignOut(t *testing.T) {
 
 // endsOnlySignedIn is the page's end of the session in the minified app.js:
 // nothing done when it has ended already or sign-in is off.
-var endsOnlySignedIn = regexp.MustCompile(`function \w+\(\)\{if\(\w+\|\|!\w+\)return;\w+=!0,\w+\.abort\(\)`)
-
-// signOutAtOnce is Sign out's click handler in the minified app.js: the
-// logout fetched with keepalive, its promise's failure dropped, then a call
-// (the page's end) right after, nothing chained to the answer.
-var signOutAtOnce = regexp.MustCompile(`\w+\.addEventListener\("click",\(\)=>\{fetch\("/logout",\{[^}]*keepalive:!0[^}]*\}\)\.catch\(\(\)=>\{\}\),\w+\(\)\}\)`)
+var endsOnlySignedIn = regexp.MustCompile(`function [\w$]+\(\)\{if\([\w$]+\|\|![\w$]+\)return;[\w$]+=!0,[\w$]+\.abort\(\)`)
 
 // A name that is not a Host value, or a server with no names, is an error,
 // not a panic or a server refusing everything.
