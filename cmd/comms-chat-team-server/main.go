@@ -41,6 +41,7 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/server"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
+	"goframework.io/app-spec/protocol/transport"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // ws:// and wss:// listeners
 	"goframework.io/cliflags"
 	config "goframework.io/config-json"
@@ -96,6 +97,12 @@ type Config struct {
 	// Passkeys set passkeys up (WebAuthn): the domain they are bound to,
 	// and the origins of the pages that add and use them; none by default.
 	Passkeys *core.PasskeySettings `json:"passkeys,omitempty"`
+	// SecretsKeyFile holds the key the users' two-step keys are sealed
+	// under in the database (AES-256-GCM): secrets.key in the data folder
+	// by default, made at the first start, only this user may read it. Back
+	// it up apart from the database: without it no two-step key opens (each
+	// user turns two-step sign-in on again).
+	SecretsKeyFile string `json:"secretsKeyFile,omitempty"`
 }
 
 // ProviderSettings are a provider users sign in through: the name users
@@ -252,14 +259,23 @@ func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
 	if settings.MCP == "" {
 		settings.MCP = "127.0.0.1:7483"
 	}
+	if settings.SecretsKeyFile == "" {
+		settings.SecretsKeyFile = filepath.Join(places.Data, "secrets.key")
+	}
 	return settings, places, nil
 }
 
-// open opens the database, making its folder.
+// open opens the database, making its folder, with the secrets key
+// (secretsKeyFile, made when missing).
 func open(settings Config, options core.Options) (*core.Core, error) {
 	if err := disk.MkdirAll(filepath.Dir(settings.Database), 0o700); err != nil {
 		return nil, err
 	}
+	key, err := transport.TokenFile(settings.SecretsKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("the secrets key %s: %w", settings.SecretsKeyFile, err)
+	}
+	options.SecretsKey = []byte(key)
 	return core.Open(settings.Database, options)
 }
 

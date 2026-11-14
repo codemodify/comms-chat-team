@@ -82,17 +82,26 @@ func (thisRef *tries) limiter(name string) *resilience.Limiter {
 	return limiter
 }
 
-// secrets are what a user signs in with, as stored.
+// secrets are what a user signs in with: key and pending opened (the
+// otpauth:// URIs), storedPending as stored (sealed), for a compare-and-set.
 type secrets struct {
 	password, key, recovery, pending string
+	storedPending                    string
 	step                             int64
 }
 
-func secretsOf(ctx context.Context, q querier, userID string) (secrets, error) {
+func (thisRef *Core) secretsOf(ctx context.Context, q querier, userID string) (secrets, error) {
 	var s secrets
 	err := q.QueryRowContext(ctx, `SELECT password, totp_key, totp_step, recovery, totp_pending FROM users WHERE id = ?`, userID).
-		Scan(&s.password, &s.key, &s.step, &s.recovery, &s.pending)
-	return s, notFound(err, "user")
+		Scan(&s.password, &s.key, &s.step, &s.recovery, &s.storedPending)
+	if err != nil {
+		return s, notFound(err, "user")
+	}
+	if s.key, err = thisRef.sealer.open(userID, s.key); err != nil {
+		return s, err
+	}
+	s.pending, err = thisRef.sealer.open(userID, s.storedPending)
+	return s, err
 }
 
 // SignIn proves a user by their password, and their authenticator app's
@@ -122,7 +131,7 @@ func (thisRef *Core) signIn(ctx context.Context, handle string, in chatapi.SignI
 	user, err := userByHandle(ctx, thisRef.db, handle)
 	var s secrets
 	if err == nil {
-		s, err = secretsOf(ctx, thisRef.db, user.ID)
+		s, err = thisRef.secretsOf(ctx, thisRef.db, user.ID)
 	}
 	if errors.Is(err, chatapi.ErrNotFound) || (err == nil && (user.Deactivated || s.password == "")) {
 		// The same work as for a user who has a password: the time does
@@ -181,7 +190,7 @@ func (thisRef *Core) admit(ctx context.Context, userID string, in chatapi.SignIn
 	if err != nil {
 		return chatapi.SignedIn{}, err
 	}
-	s, err := secretsOf(ctx, thisRef.db, user.ID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, user.ID)
 	if err != nil {
 		return chatapi.SignedIn{}, err
 	}
@@ -265,7 +274,7 @@ func (thisRef *Core) SetPassword(ctx context.Context, actor Actor, change chatap
 // nothing (a user an admin made, signed in by the admin's token, has
 // nothing to prove it with).
 func (thisRef *Core) reauthenticate(ctx context.Context, actor Actor, reauth chatapi.Reauth) error {
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return err
 	}
@@ -299,7 +308,7 @@ func (thisRef *Core) checkPassword(ctx context.Context, actor Actor, s secrets, 
 // provider). Two-step sign-in stays as it was: a provider's sign-in still
 // asks the code, and turning it off needs a password set again.
 func (thisRef *Core) RemovePassword(ctx context.Context, actor Actor, pw string) error {
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return err
 	}
@@ -362,7 +371,7 @@ func (thisRef *Core) StartTwoStep(ctx context.Context, actor Actor) (chatapi.Two
 	if err != nil {
 		return chatapi.TwoStepKey{}, err
 	}
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return chatapi.TwoStepKey{}, err
 	}
@@ -383,7 +392,7 @@ func (thisRef *Core) StartTwoStep(ctx context.Context, actor Actor) (chatapi.Two
 		return chatapi.TwoStepKey{}, err
 	}
 	err = thisRef.update(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE users SET totp_pending = ? WHERE id = ?`, key.URI(), actor.UserID)
+		_, err := t.ExecContext(ctx, `UPDATE users SET totp_pending = ? WHERE id = ?`, thisRef.sealer.seal(actor.UserID, key.URI()), actor.UserID)
 		return err
 	})
 	return chatapi.TwoStepKey{URI: key.URI(), Secret: key.SecretText()}, err
@@ -396,7 +405,7 @@ const RecoveryCodes = 10
 // ConfirmTwoStep turns two-step sign-in on with the key StartTwoStep made,
 // given a code of it, and returns the recovery codes.
 func (thisRef *Core) ConfirmTwoStep(ctx context.Context, actor Actor, code string) ([]string, error) {
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return nil, err
 	}
@@ -420,7 +429,7 @@ func (thisRef *Core) ConfirmTwoStep(ctx context.Context, actor Actor, code strin
 		return nil, err
 	}
 	err = thisRef.compareAndSet(ctx, `UPDATE users SET totp_key = totp_pending, totp_pending = '', totp_step = ?, recovery = ? WHERE id = ? AND totp_pending = ?`,
-		step, stored, actor.UserID, s.pending)
+		step, stored, actor.UserID, s.storedPending)
 	if errors.Is(err, chatapi.ErrSignIn) {
 		return nil, invalid("the two-step key changed meanwhile: start again")
 	}
@@ -429,7 +438,7 @@ func (thisRef *Core) ConfirmTwoStep(ctx context.Context, actor Actor, code strin
 
 // StopTwoStep turns two-step sign-in off, given the actor's password.
 func (thisRef *Core) StopTwoStep(ctx context.Context, actor Actor, pw string) error {
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return err
 	}

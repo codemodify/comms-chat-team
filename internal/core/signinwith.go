@@ -231,7 +231,7 @@ func (thisRef *Core) UnlinkSignInWith(ctx context.Context, actor Actor, provider
 
 // SignInMethods tells how actor may sign in.
 func (thisRef *Core) SignInMethods(ctx context.Context, actor Actor) (chatapi.SignInMethods, error) {
-	s, err := secretsOf(ctx, thisRef.db, actor.UserID)
+	s, err := thisRef.secretsOf(ctx, thisRef.db, actor.UserID)
 	if err != nil {
 		return chatapi.SignInMethods{}, err
 	}

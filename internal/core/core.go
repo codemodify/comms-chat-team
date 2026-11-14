@@ -39,6 +39,7 @@ type Core struct {
 
 	passwords *password.Hasher
 	tries     *tries
+	sealer    *sealer // the two-step keys' (nil: kept plain)
 	// providers are the OpenID Connect providers users sign in through,
 	// flows the sign-ins begun at them; party is passkeys' relying party
 	// (nil: none), ceremonies their ceremonies begun.
@@ -72,6 +73,10 @@ type Options struct {
 	SignInWith []Provider
 	// Passkeys set passkeys up; nil: none.
 	Passkeys *PasskeySettings
+	// SecretsKey seals the two-step keys at rest (the server's
+	// secretsKeyFile, 16 bytes at least); nil keeps them plain (tests).
+	// Keys stored plain before are sealed at Open.
+	SecretsKey []byte
 }
 
 // Open opens the database at path, creating it, and brings its schema up
@@ -100,7 +105,12 @@ func Open(path string, options Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
-	core := &Core{db: db, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
+	sealer, err := newSealer(options.SecretsKey)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	core := &Core{db: db, sealer: sealer, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
 		passwords: passwords, tries: newTries(), providers: providers, party: party}
 	if core.maxFile <= 0 {
 		core.maxFile = DefaultMaxFile
@@ -115,6 +125,10 @@ func Open(path string, options Options) (*Core, error) {
 		core.now = time.Now
 	}
 	if err := core.migrate(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := core.sealPlainKeys(context.Background()); err != nil {
 		db.Close()
 		return nil, err
 	}

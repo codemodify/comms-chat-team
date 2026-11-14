@@ -294,9 +294,9 @@ UPDATE event_log SET identity = lower(hex(randomblob(8)));
 `,
 
 	// 11: signing in. A user's password as auth-password's hash (PHC, "" for
-	// none); two-step sign-in's key (an otpauth:// URI, "" while off), the
-	// last step a code was used at, the recovery codes' stored form; and a
-	// key begun, not yet confirmed.
+	// none); two-step sign-in's key (an otpauth:// URI, "" while off; kept
+	// sealed since 2026-11-13, seal.go), the last step a code was used at,
+	// the recovery codes' stored form; and a key begun, not yet confirmed.
 	`
 ALTER TABLE users ADD COLUMN password TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN totp_key TEXT NOT NULL DEFAULT '';

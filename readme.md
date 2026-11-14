@@ -129,7 +129,12 @@ codes, each good once in place of a code. Each sign-in gives the device a
 token of its own, which the client daemon keeps. The server keeps
 passwords as Argon2id hashes and recovery codes hashed one by one
 (goframework.io's auth-password and auth-totp), takes each code once, and
-slows a handle down after five wrong tries.
+slows a handle down after five wrong tries. The authenticator apps' keys
+are kept sealed in the database (AES-256-GCM, each bound to its user)
+under a key in a file of its own, `secrets.key` in the server's data
+folder (the settings' `secretsKeyFile`), made at the first start, only the
+server's user may read it. Back it up apart from the database: without it
+no two-step key opens, and each user turns two-step sign-in on again.
 
 ```sh
 bin/comms-chat-teamd password       # the current one (if any), then the new one twice
