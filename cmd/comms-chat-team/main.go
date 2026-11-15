@@ -71,7 +71,7 @@ func main() {
 		fail(err)
 	}
 	a := ui.New(ui.Options{Look: look, Theme: gui.StartTheme(themeFile), Headless: *headless != "", WatchLook: true, AppID: "comms-chat-team"})
-	win, err := a.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1280, Height: 800, MinWidth: 900, MinHeight: 520})
+	win, err := a.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1200, Height: 700, MinWidth: 900, MinHeight: 520})
 	if err != nil {
 		fail(err)
 	}

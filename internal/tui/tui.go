@@ -145,7 +145,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.typingLine.SetHidden(true)
 	center := ui.Column(thisRef.header, thisRef.pane, thisRef.typingLine, thisRef.composer)
 	center.SetWidth(ui.Fill(1))
-	body := ui.Row(thisRef.sidebar, center, thisRef.topicList)
+	body := &panes{Flex: ui.Row(thisRef.sidebar, center, thisRef.topicList), sidebar: thisRef.sidebar, topics: thisRef.topicList}
 	body.SetHeight(ui.Fill(1))
 	hints := widgets.NewKeyHints()
 	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newDirect", "chat.newChannel", "chat.newTopic",
@@ -161,6 +161,11 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	app.Bind("textarea.submit", "enter")
 	app.Retitle("textarea.submit", "Send") // the hints and the palette say "Enter Send"
 	app.Bind("edit.newline", "alt+enter", "shift+enter")
+	// Ctrl+K is the app's Switch, shown in the key hints: the text areas
+	// (the composer has the focus by default) would take it first as their
+	// delete-to-line-end, so they give it up (Ctrl+Shift+K still deletes the
+	// line; the owner's pre-try gate, 2026-11-15).
+	app.Bind("edit.deleteToLineEnd")
 	for _, command := range []ui.Command{
 		{Name: "chat.switch", Title: "Switch", Keys: []string{"ctrl+k"}, Run: thisRef.showSwitcher},
 		{Name: "chat.next", Title: "Next", Keys: []string{"alt+down"}, Run: func() { thisRef.step(1, false) }},
@@ -185,6 +190,34 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	}
 	thisRef.status.SetLeft("connecting to the client daemon…")
 	return thisRef
+}
+
+// panes is the row of the sidebar, the conversation and the topics: the
+// side panes take a share of the width, within their old widths (28 and
+// 30 cells, from 140 and 180 columns), so the conversation keeps most of a
+// terminal of 80 to 100 columns (the owner's pre-try gate, 2026-11-15:
+// at 100 it had about 22).
+type panes struct {
+	*ui.Flex
+	sidebar, topics *widgets.List
+	width           int // the width the side panes were sized for
+}
+
+// Arrange sizes the side panes for the width, then lays the row out.
+func (thisRef *panes) Arrange(content ui.Rect) {
+	if width := content.Width; width != thisRef.width {
+		thisRef.width = width
+		side, topics := sidePanes(width)
+		thisRef.sidebar.SetWidth(ui.Cells(side))
+		thisRef.topics.SetWidth(ui.Cells(topics))
+	}
+	thisRef.Flex.Arrange(content)
+}
+
+// sidePanes is the sidebar's and the topics' widths in a row of width
+// cells: a fifth and a sixth of it, at least 16 and 14, at most 28 and 30.
+func sidePanes(width int) (sidebar, topics int) {
+	return min(max(width/5, 16), 28), min(max(width/6, 14), 30)
 }
 
 // Root is the UI's widget, to run in the app.
