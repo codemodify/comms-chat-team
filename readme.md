@@ -619,11 +619,19 @@ thread" starts a thread.
 With the client daemon serving:
 
 ```sh
-bin/comms-chat-team            # the look every desktop-ui program shares (look.json)
+bin/comms-chat-team            # Breeze light, until a theme is picked in Account › Appearance
 bin/comms-chat-team --headless shot.png   # paints offscreen once the org is read
 ```
 
-It needs cgo on Linux (Wayland and X11), as desktop-ui does. The commands
+It builds without cgo (`CGO_ENABLED=0`; Wayland and X11 are spoken in Go).
+Its look is **Breeze light** by default, whatever the look every
+desktop-ui program shares (look.json) says. Account › Appearance lists
+every theme goframework has (desktop-ui-themes-all, about 7 MB of the
+program's 26 MB) and a pick applies at once to this window alone, kept in
+`comms-chat-team-gui-theme.json` in the settings folder
+(`~/.config/comms-chat-team/` on Linux); "Use the shared theme" there gives
+the window look.json's. Corners, icons and fonts follow look.json either
+way. The commands
 are in its menus, their shortcuts working anywhere in the window: Ctrl+K
 switches channel, Ctrl+F searches, Alt+Up, Alt+Down and Alt+A go through the channels,
 Ctrl+N and Ctrl+T make a channel and a topic, Ctrl+J joins, Ctrl+R (or

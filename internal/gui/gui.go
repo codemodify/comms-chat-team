@@ -17,7 +17,9 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/attach"
 	"github.com/codemodify/comms-chat-team/internal/live"
+	ui "goframework.io/desktop-ui"
 	widgets "goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui-widgets/owntheme"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
 )
@@ -78,6 +80,12 @@ type GUI struct {
 	// notify shows a desktop notification; open, run on the UI thread
 	// when it is clicked, opens the conversation. nil shows none.
 	notify func(title, body string, open func())
+
+	// The window's own theme (Account › Appearance, theme.go): the
+	// application, the file the pick is kept in, the page while it shows.
+	app       *ui.Application
+	themeFile string
+	look      *owntheme.Page
 }
 
 // SetNotifier gives the window a way to show desktop notifications; it is
@@ -226,6 +234,7 @@ func (thisRef *GUI) menuBar() *widgets.MenuBar {
 			item("&Account and sign-in…", "", thisRef.account),
 			item("&Devices…", "", thisRef.devices),
 			item("Do &not disturb…", "", thisRef.doNotDisturb),
+			item("Appearance…", "", thisRef.appearance), // no mnemonic: keys await the owner's review
 			&widgets.MenuItem{Separator: true},
 			item("Sign &out…", "", thisRef.confirmSignOut),
 		),

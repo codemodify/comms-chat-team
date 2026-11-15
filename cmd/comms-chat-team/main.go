@@ -10,8 +10,13 @@
 // app-plugin/client/ensure, R115), saying so in the window, and why when
 // it cannot, with Retry.
 //
-// The look is the one every desktop-ui program on the machine shares
-// (look.json), followed while it changes.
+// The look is Breeze light (the owner's light default for every app,
+// 2026-11-15) until a theme is picked in Account › Appearance, kept in
+// comms-chat-team-gui-theme.json in the client side's settings folder
+// (goframework R218, desktop-ui-widgets/owntheme); "Use the shared theme"
+// there gives the window the look every desktop-ui program on the machine
+// shares (look.json). What the pick leaves out (corners, icons, fonts)
+// follows look.json while it changes.
 package main
 
 import (
@@ -28,9 +33,9 @@ import (
 	client "goframework.io/app-plugin/client"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
 	ui "goframework.io/desktop-ui"
-	_ "goframework.io/desktop-ui-platform-all"   // Wayland and X11, Win32 or AppKit
-	_ "goframework.io/desktop-ui-text-complex"   // shaping, right-to-left text, colour emoji, font fallback
-	_ "goframework.io/desktop-ui-themes-desktop" // the looks of the desktop it runs on; any other pack look.json names shows as the nearest of them
+	_ "goframework.io/desktop-ui-platform-all" // Wayland and X11, Win32 or AppKit
+	_ "goframework.io/desktop-ui-text-complex" // shaping, right-to-left text, colour emoji, font fallback
+	_ "goframework.io/desktop-ui-themes-all"   // every theme, for Account › Appearance (the owner: the full list in every app), Breeze light the default
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 )
@@ -61,7 +66,11 @@ func main() {
 	if *light {
 		look = style.WithTheme(look, style.ThemeLight)
 	}
-	a := ui.New(ui.Options{Look: look, Headless: *headless != "", WatchLook: true, AppID: "comms-chat-team"})
+	themeFile, err := gui.ThemeFile()
+	if err != nil {
+		fail(err)
+	}
+	a := ui.New(ui.Options{Look: look, Theme: gui.StartTheme(themeFile), Headless: *headless != "", WatchLook: true, AppID: "comms-chat-team"})
 	win, err := a.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1280, Height: 800, MinWidth: 900, MinHeight: 520})
 	if err != nil {
 		fail(err)
@@ -111,6 +120,7 @@ func main() {
 				}
 				connection = made
 				view = gui.New(clientapi.NewClient(connection), a.Post)
+				view.SetAppearance(a, themeFile)
 				following.Set(view)
 				view.SetNotifier(func(title, body string, open func()) {
 					notifier.Send(platform.DesktopNotification{Title: title, Body: body, IconName: "mail-message-new",

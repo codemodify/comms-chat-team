@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-14**, branch
+or any other), and for the owner. State as of **2026-11-15**, branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and this app's rows in goframework's ledger
 (app-requests.md).
@@ -274,7 +274,9 @@ Commits: 6c657a6 (R18), bba6dfb (R34's tag). Framework: auth-oidc
 - R33: nothing in comms-chat-team spells a `GOFRAMEWORK_DESKTOP_UI_*`
   name. R34: the one workaround with an open row, the every-theme import
   in `cmd/comms-chat-team/main.go`, carried `R28`.
-- R28 (2026-11-11, closed): the GUI imports `desktop-ui-themes-desktop`
+- R28 (2026-11-11, closed; **undone 2026-11-15**: the GUI links
+  desktop-ui-themes-all again for Account › Appearance, see "Breeze light"
+  at the end): the GUI imported `desktop-ui-themes-desktop`
   (Adwaita and Breeze on Linux and the BSDs, Fluent on Windows, macos on
   macOS) in place of `desktop-ui-themes-all`. A look.json naming any
   other pack shows the nearest pack the build has
@@ -593,3 +595,52 @@ a3d2924 (ledger R215, the size baseline).
 - **The page has no Sign out of comms-chat-team-wui's launch session, in either mode** (the owner, 2026-11-14). `#sign-out` (in the sidebar beside the handle), its CSS and click handler are gone from web/ (index.html, src/main.ts); the bundle rebuilt with web/build.sh (no sourcemap). With sign-in on, a session still ends by Idle (12 h) and Lifetime (7 days), or a restart; the "Session ended" notice and its guarded detection stay (GET /sign-in, sessionEnded only with sign-in on). The team server's own sign-out (Account's "Sign this device out", the devices list) is untouched.
 - **The server keeps `POST /logout`** (behind Origins, harmless, unlinked): session_test still ends a session through it, and tools/e2e/web_cdp.mjs now ends the session by fetching it from the page (checking first there is no `#sign-out`), then waits for the notice; `node --check` passes, not run.
 - Tests: webui TestThePageHasNoSignOut (replaces TestThePageCanSignOut: no `#sign-out`, no `"/logout"` in app.js, the notice, `/sign-in`, the guarded end). readme and doc comments say a session ends by idle or lifetime.
+
+## Breeze light and Account › Appearance, 2026-11-15 (the owner; goframework R218)
+- **The GUI is Breeze light ("breeze6") by default**, the owner's light
+  look for every app, whatever look.json says (the owner's says hangar)
+  or with none. internal/gui/theme.go: `StartTheme(path)` is the pick kept
+  in `comms-chat-team-gui-theme.json` in the client side's settings folder
+  (`gui.ThemeFile`: `~/.config/comms-chat-team/` on Linux), else
+  `lightPack()`: breeze6 wherever Breeze is linked, else the system's light
+  look (Fluent on Windows, Tahoe on macOS), else any light pack. With
+  desktop-ui-themes-all Breeze is linked everywhere, so it is breeze6 on
+  every system. main.go gives it to `ui.Options.Theme` (desktop-ui's
+  application level of the cascade): corners, icons and fonts keep
+  following look.json, watched. `--light` is unchanged.
+- **Account › Appearance** (the GUI has no settings dialog; its
+  preferences, do-not-disturb and notifications, live in the Account
+  menu): `GUI.appearance`, a dialog over owntheme's page
+  (`goframework.io/desktop-ui-widgets/owntheme`, `New(app, path,
+  "comms-chat-team")`): every linked theme, the light/dark filter, a click
+  applies at once and is kept in the GUI's file, never in look.json; "Use
+  the shared theme" writes `{}` and look.json rules from then on.
+  main.go passes the application and file with `view.SetAppearance(a,
+  themeFile)`. The menu item has **no mnemonic and no shortcut** (no new
+  keys before the owner's review; Alt+C and Alt+M still await it).
+- **Size:** main.go links desktop-ui-themes-all (was themes-desktop, R28):
+  the GUI 19,030,176 -> 25,960,608 bytes stripped, linux/amd64, CGO_ENABLED=0
+  (+6.93 MB, +36%); goframework's tools/footprint/apps-baseline.json
+  recorded 2026-11-15.
+- **cgo:** the GUI builds with CGO_ENABLED=0 on Linux (the readme said it
+  needed cgo; corrected). Only desktop-ui-platform-appkit (macOS) uses cgo.
+- **Presence glyphs in breeze6:** drawn in the text's ink (dark on light),
+  legible, as in hangar. But with the machine's faces (Noto Sans here)
+  ◐ (away) and ✔ (resolved) draw as missing-glyph boxes, ● comes out
+  small (bullet-sized); ⊘ and ○ draw. With
+  GOFRAMEWORK_DESKTOP_UI_SYSTEM_FONTS=0 (GoFramework UI) ● ⊘ ○ draw but ◐,
+  ◌ (connecting) and ✔ are boxes too: the bundled faces lack them as
+  well, so R226's fallback to GoFramework UI will not cover these three
+  unless GoFramework UI or Glyphs gains them. Noted in R218's row; not
+  worked around. Same in any pack: it is the faces, not Breeze.
+- **Tests:** internal/gui/theme_test.go TestTheDefaultThemeIsBreezeLight
+  (no look.json, hangar, adwaita, breeze6-night: breeze6; a kept win95 and
+  a kept "" win), TestAppearance (a headless window over a real stack with
+  look.json's hangar: starts in breeze6, bob's presence mark shown, the
+  page lists 100+ packs with breeze6 chosen, win95 picked is worn and kept,
+  the next start in it, look.json untouched, "" back to hangar).
+  Frames with COMMS_CHAT_TEAM_SHOTS=<folder>: breeze6.png,
+  appearance.png, appearance-win95.png. `go test -race ./...` all ok; vet
+  linux, windows, darwin, freebsd ok.
+- **Not run:** a real window in the desk VM (desk's lock was held by
+  another agent); the owner's try/ build is the coordinator's to rebuild.
