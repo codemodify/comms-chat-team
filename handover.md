@@ -684,8 +684,16 @@ a3d2924 (ledger R215, the size baseline).
   row, Ctrl+Q, the window closed with the daemon serving on, no console
   error in either page. A window larger than the screen fails the one step
   that checks the first window; later pictures note it (vm.py `shoot`).
-- **The gate's verdict (2026-11-15): FAIL**, on two faults of the app,
-  left for their own rounds (not fixed here):
+- **The gate's verdict after 7c3f8d8 (2026-11-15): PASS**, the first run
+  (tests 54 s, build 10 s, vm 71 s; all 29 VM steps ok). 7c3f8d8 fixed the
+  two faults below: the GUI's first window asks for 1200x700; the text
+  areas give up Ctrl+K (`app.Bind("edit.deleteToLineEnd")`, Ctrl+Shift+K
+  still deletes the line), so the app's Switch gets it from the composer;
+  and the TUI's side panes take a share of the width (`sidePanes`: a fifth
+  and a sixth, 16/14 to 28/30 cells; at 100 columns the conversation has
+  64). TestSwitchFromTheComposerAndThePanes. Appearance's scroll to the
+  chosen theme is owntheme's: goframework R253 (no workaround).
+- The first verdict (2026-11-15): FAIL, on two faults of the app:
   1. *GUI: the first window fits the screen*: the window opens at 1280x800
      (cmd/comms-chat-team/main.go `Width: 1280, Height: 800`), 1284x802
      with its frame, on the 1366x768 screen: the composer's lower half,
