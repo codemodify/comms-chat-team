@@ -1,0 +1,347 @@
+"""comms-chat-team's smoke in the desktop VM, run by goframework's
+tools/pretry.py (its docstring says what `s` gives): a team server on the
+loopback interface, its org made with init and bob added with user add
+and a password; ana's client daemon set up with her token (handed from
+init's output straight to setup, never printed or kept in a log), bob's
+with none, so that he signs in with his password in the terminal UI.
+Each has a home and a client daemon of their own. ana uses the desktop
+UI and her web page, bob his terminal UI and his web page; what one does
+is checked where the other reads it. Every GUI picture checks the window
+fits the screen and keeps its first size.
+
+    python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team
+"""
+
+import json
+import os
+import subprocess
+
+SERVER = "ws://127.0.0.1:7480/clients"
+ANA_PAGE, BOB_PAGE = "http://127.0.0.1:7482/", "http://127.0.0.1:7492/"
+PASSWORD = "a smoke test's password"
+
+
+def settings(home, web_clients, wui):
+    """The client side's settings (comms-chat-teamd.json), which the daemon
+    and the three UIs read: the server, the UIs' socket, the web UI's
+    places. setup adds the token to it."""
+    path = home.folder / ".config" / "comms-chat-team" / "comms-chat-teamd.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    runtime = home.runtime or None
+    listen = []
+    if runtime:
+        listen = ["unix://" + str(runtime / "comms-chat-team" / "client.sock")]
+    data = {"server": SERVER, "webClients": web_clients, "wui": {"listen": wui}}
+    if listen:
+        data["listen"] = listen
+    path.write_text(json.dumps(data, indent=2))
+    path.chmod(0o600)
+    return str(path)
+
+
+def command(s, home, binary, args, stdin=""):
+    """A command-line command, its output returned and never logged (init's
+    and user add's hold a token). On the Smoke's private _env until
+    pretry.py has such a helper (goframework R239)."""
+    done = subprocess.run([str(s.bins / binary), *args], env=s._env(home, None), input=stdin, capture_output=True, text=True,
+                          timeout=60, cwd=str(home.folder))
+    if done.returncode != 0:
+        raise AssertionError(f"{binary} {args[2] if len(args) > 2 else args[0]}: exit {done.returncode} (output withheld: it may hold a token)")
+    return done.stdout
+
+
+def token_in(output):
+    for line in output.splitlines():
+        if "(shown once): " in line:
+            return line.split("(shown once): ", 1)[1].strip()
+    raise AssertionError("no token in the output (withheld)")
+
+
+def has_text(gui, text):
+    return any(text in t for t in gui.texts())
+
+
+def click_node(gui, name, exact=True, role=None):
+    """A click in the middle of the object named name, where the window draws it."""
+    found = gui.find(name, role, exact)
+    if not found:
+        raise AssertionError(f"no {name!r} in the window")
+    x, y, w, h = found[0]["box"]
+    gui.click(x + w // 2, y + h // 2)
+
+
+def composer(s, gui):
+    """The composer focused, as it is after a dialog: else a click on it."""
+    found = s.wait("the composer", lambda: gui.find("Message", "entry"), timeout=8)
+    if "focused" not in found[0]["states"]:
+        click_node(gui, "Message", role="entry")
+        s.wait("the composer focused", lambda: "focused" in gui.find("Message", "entry")[0]["states"], timeout=5,
+               seen=lambda: gui.find("Message", "entry"))
+
+
+def shoot(s, gui, name, **options):
+    """gui.shot, but a window larger than the screen fails only the step
+    that checks the first window ("the first window fits the screen"):
+    after it the same fault is a note, so each later step fails for what
+    it does."""
+    try:
+        gui.shot(name, **options)
+    except AssertionError as error:
+        if "larger than the" not in str(error):
+            raise
+        s.note(f"{name}: {error}")
+
+
+def page_message(page, text):
+    return f"[...document.querySelectorAll('.message')].find(m => m.innerText.includes({json.dumps(text)}))"
+
+
+def page_open(page, name):
+    page.wait(f"{name!r} in the list", f"[...document.querySelectorAll('.channel')].some(b => b.textContent.includes({json.dumps(name)}))")
+    page.eval(f"[...document.querySelectorAll('.channel')].find(b => b.textContent.includes({json.dumps(name)})).click(); true")
+    page.wait(f"{name!r} open", f"document.querySelector('.header h1')?.textContent.includes({json.dumps(name)})")
+
+
+def page_write(page, text):
+    page.eval("document.getElementById('composer').focus(); true")
+    page.send("Input.insertText", {"text": text})
+    page.key("Enter")
+
+
+def smoke(s):
+    server_home, ana, bob = s.home("server", runtime=True), s.home("ana"), s.home("bob", runtime=True)
+    gui = tui = ana_page = bob_page = None
+    # ana's runtime is the session's, which the desktop UI is given whatever
+    # its home says: her daemon's socket and token are there
+    ana_settings = settings(ana, "ws://127.0.0.1:7481/clients", "127.0.0.1:7482")
+    bob_settings = settings(bob, "ws://127.0.0.1:7491/clients", "127.0.0.1:7492")
+    server_settings = server_home.folder / ".config" / "comms-chat-team-server.json"
+    server_settings.parent.mkdir(parents=True, exist_ok=True)
+    server_settings.write_text(json.dumps({"listen": [SERVER], "mcp": "off"}))
+    server = ["--config", str(server_settings)]
+
+    with s.step("server: init makes the org and ana, user add bob, user password his; it serves", critical=True):
+        ana_token = token_in(command(s, server_home, "comms-chat-team-server", server + ["init", "--org", "Acme", "--handle", "ana", "--name", "Ana"]))
+        token_in(command(s, server_home, "comms-chat-team-server", server + ["user", "add", "--handle", "bob", "--name", "Bob"]))
+        command(s, server_home, "comms-chat-team-server", server + ["user", "password", "--handle", "bob"], stdin=PASSWORD + "\n")
+        s.program("server", "comms-chat-team-server", server + ["serve"], home=server_home)
+        s.wait_port(7480)
+    with s.step("ana's client daemon: setup with her token, then serve", critical=True):
+        command(s, ana, "comms-chat-teamd", ["--config", ana_settings, "setup", "--server", SERVER, "--token", ana_token])
+        del ana_token
+        s.program("teamd-ana", "comms-chat-teamd", ["--config", ana_settings, "serve"], home=ana)
+        s.wait_port(7481)
+    with s.step("bob's client daemon serves, signed out", critical=True):
+        s.program("teamd-bob", "comms-chat-teamd", ["--config", bob_settings, "serve"], home=bob)
+        s.wait_port(7491)
+
+    with s.step("GUI: ana's window opens on the org, online", critical=True):
+        gui = s.gui("gui-ana", "comms-chat-team", ["--config", ana_settings], home=ana)
+        s.wait("the org online", lambda: has_text(gui, "Acme · @ana · ● online"), timeout=20, seen=lambda: gui.texts()[:30])
+        gui.dump("main")
+    with s.step("GUI: the first window fits the screen"):
+        gui.shot("main")
+    with s.step("GUI: Ctrl+N makes #general"):
+        gui.key("n", mods=["ctrl"])
+        s.wait("the channel name field", lambda: gui.find("Channel name"), timeout=8)
+        gui.type("general")
+        gui.key("Return")
+        s.wait("#general open", lambda: has_text(gui, "# general"), timeout=10, seen=lambda: gui.texts()[:30])
+        shoot(s, gui, "general")
+
+    with s.step("TUI: bob's terminal opens on the sign-in screen", critical=True):
+        tui = s.terminal("tui-bob", ["comms-chat-team-tui", "--config", bob_settings], home=bob)
+        s.wait("the sign-in screen", lambda: "Sign in to comms-chat-team" in tui.screen_text(), timeout=15, seen=lambda: tui.screen_text()[:400])
+        tui.shot("sign-in-default-size")
+    with s.step("TUI: the terminal made as large as the screen, as one does for three panes", critical=True):
+        s.session.msg(f"[con_id={tui.window()['id']}] resize set 1340 700")
+        s.wait("larger", lambda: tui.size()[0] > tui.first[0], timeout=8, seen=lambda: tui.size())
+        s.session.msg(f"[con_id={tui.window()['id']}] move position 0 0")
+        seen = []
+        s.wait("settled", lambda: seen.append(tui.size()) or (len(seen) > 3 and len(set(seen[-4:])) == 1), timeout=8, every=0.15)
+        tui.first = tui.size()  # its first size from here on: the size the person gave it (goframework R239 asks for a helper)
+        s.note(f"tui-bob: resized to {tui.first[0]}x{tui.first[1]}")
+    with s.step("TUI: bob signs in with his handle and password", critical=True):
+        tui.type("bob")
+        tui.key("Return")
+        tui.type(PASSWORD)
+        tui.key("Return")
+        s.wait("the org online", lambda: "● online" in tui.screen_text() and "#general" in tui.screen_text(), timeout=15,
+               seen=lambda: tui.screen_text()[-600:])
+        tui.shot("main")
+    with s.step("TUI: the keys reach it (Ctrl+K, Ctrl+F, Alt+M open their dialogs)"):
+        missing = []
+        for keys, mods, shows in ((["k"], ["ctrl"], "Switch to"), (["f"], ["ctrl"], "from:@handle"), (["m"], ["alt"], "Do not disturb")):
+            tui.key(*keys, mods=mods)
+            try:
+                s.wait(f"{'+'.join(mods + keys)}'s dialog", lambda: shows in tui.screen_text(), timeout=4)
+            except AssertionError:
+                missing.append("+".join(mods + keys))
+            tui.key("Escape")
+            s.wait("closed", lambda: not any(w in tui.screen_text() for w in ("Switch to", "from:@handle", "Do not disturb")), timeout=4)
+        s.check(not missing, "keys that opened nothing", missing)
+    with s.step("TUI: bob joins #general (Ctrl+J)"):
+        s.wait("not joined", lambda: "You are not in #general" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        tui.key("j", mods=["ctrl"])
+        try:
+            s.wait("joined", lambda: "You are not in #general" not in tui.screen_text(), timeout=6)
+        except AssertionError:
+            tui.shot("join-refused")
+            # joined by the command line, so the steps after this one test what they do
+            command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "join", "--channel", "general"])
+            s.wait("joined from the command line", lambda: "You are not in #general" not in tui.screen_text(), timeout=10)
+            raise AssertionError("Ctrl+J did not join #general (joined with comms-chat-teamd join for the steps after)")
+
+    with s.step("GUI: ana writes in #general, bob's terminal reads it"):
+        composer(s, gui)
+        gui.type("hello from ana")
+        gui.key("Return")
+        s.wait("in bob's terminal", lambda: "hello from ana" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+    with s.step("TUI: bob answers, ana's window shows it (a screen reader reads it)"):
+        tui.type("hi ana, bob here")
+        tui.key("Return")
+        s.wait("in ana's window", lambda: has_text(gui, "hi ana, bob here"), timeout=10)
+        shoot(s, gui, "answered")
+        tui.shot("general")
+    with s.step("GUI: ana starts a topic (Ctrl+T) and writes its first message; bob's terminal lists it"):
+        gui.key("t", mods=["ctrl"])
+        s.wait("the topic field", lambda: gui.find("New topic"), timeout=8)
+        gui.type("Release")
+        gui.key("Return")
+        s.wait("the new topic", lambda: has_text(gui, "Release (new)"), timeout=8, seen=lambda: gui.texts()[:30])
+        composer(s, gui)
+        gui.type("the release notes are in")
+        gui.key("Return")
+        s.wait("the topic open", lambda: has_text(gui, "#general  ›  Release") or has_text(gui, "# general  ›  Release"), timeout=10,
+               seen=lambda: gui.texts()[:30])
+        s.wait("in bob's terminal", lambda: "Release" in tui.screen_text(), timeout=10)
+        shoot(s, gui, "topic")
+        gui.key("Escape")
+        s.wait("back in the channel", lambda: not has_text(gui, "›  Release"), timeout=8)
+
+    with s.step("web: bob's page opens, sign-in off, on #general"):
+        s.program("wui-bob", "comms-chat-team-wui", ["--config", bob_settings], home=bob)
+        s.wait_port(7492)
+        bob_page = s.browser().open(BOB_PAGE, 1200, 760, name="wui-bob")
+        page_open(bob_page, "general")
+        bob_page.wait("ana's message", "document.body.innerText.includes('hello from ana')", timeout=15)
+        bob_page.shot("main")
+    with s.step("web: bob replies in a thread on ana's message; ana's window counts the reply"):
+        bob_page.eval(page_message(bob_page, "hello from ana") + ".querySelector('.tools button[title=\"Reply in thread\"]').click(); true")
+        bob_page.wait("the new thread", "document.querySelector('.header h1').textContent.includes('new thread')")
+        page_write(bob_page, "a reply in the thread")
+        bob_page.wait("the thread", "document.querySelector('.header h1').textContent.includes('› hello from ana')")
+        bob_page.shot("thread")
+        bob_page.key("Escape")
+        s.wait("the count in ana's window", lambda: has_text(gui, "1 reply"), timeout=10, seen=lambda: gui.texts()[:40])
+    with s.step("web: bob reacts 👍 to ana's message; ana's window shows it"):
+        bob_page.wait("ana's message", page_message(bob_page, "hello from ana") + " !== undefined")
+        bob_page.eval(page_message(bob_page, "hello from ana") + ".querySelector('.tools button[title=\"React with 👍\"]').click(); true")
+        bob_page.wait("the chip", "document.querySelector('.chip.mine')?.textContent === '👍 1'")
+        s.wait("the reaction in ana's window", lambda: has_text(gui, "👍"), timeout=10, seen=lambda: gui.texts()[:40])
+        shoot(s, gui, "reacted")
+
+    with s.step("GUI: ana edits her last message (Up in the empty composer); bob's page shows it edited"):
+        composer(s, gui)
+        gui.type("a message to edit")
+        gui.key("Return")
+        bob_page.wait("the message", "document.body.innerText.includes('a message to edit')")
+        gui.key("Up")
+        s.wait("the edit dialog", lambda: gui.find("Edit message"), timeout=8)
+        gui.key("a", mods=["ctrl"])
+        gui.type("a message, edited")
+        gui.key("Return")
+        bob_page.wait("the edit", "document.body.innerText.includes('a message, edited (edited)')")
+    with s.step("web: ana's page opens, sign-in off; she deletes the edited message; bob's page and her window show it gone"):
+        s.program("wui-ana", "comms-chat-team-wui", ["--config", ana_settings], home=ana)
+        s.wait_port(7482)
+        ana_page = s.browser().open(ANA_PAGE, 1200, 760, name="wui-ana")
+        page_open(ana_page, "general")
+        ana_page.wait("the message", page_message(ana_page, "a message, edited") + " !== undefined", timeout=15)
+        ana_page.shot("main")
+        ana_page.eval("window.confirm = () => true; true")  # the browser's own question, answered yes
+        ana_page.eval(page_message(ana_page, "a message, edited") + ".querySelector('.tools button[title=\"Delete\"]').click(); true")
+        bob_page.wait("the tombstone", "!document.body.innerText.includes('a message, edited') && document.body.innerText.includes('(deleted)')")
+        s.wait("gone from ana's window", lambda: not has_text(gui, "a message, edited"), timeout=10)
+    with s.step("web: ana attaches a file in #general; bob's terminal shows it"):
+        note = ana.folder / "notes.txt"
+        note.write_text("meeting notes\n")
+        ana_page.send("DOM.enable")
+        root = ana_page.send("DOM.getDocument", {})["root"]["nodeId"]
+        node = ana_page.send("DOM.querySelector", {"nodeId": root, "selector": "#attach"})["nodeId"]
+        ana_page.send("DOM.setFileInputFiles", {"nodeId": node, "files": [str(note)]})
+        ana_page.wait("the pending file", "document.querySelector('#pending .file')?.textContent.includes('notes.txt')", timeout=10)
+        page_write(ana_page, "the notes")
+        s.wait("in bob's terminal", lambda: "📎 notes.txt" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        ana_page.shot("file")
+        tui.shot("file")
+
+    with s.step("GUI: ana opens a direct message to bob (Ctrl+O); bob's terminal is told"):
+        gui.key("o", mods=["ctrl"])
+        s.wait("the people field", lambda: gui.find("People"), timeout=8)
+        gui.type("@bob")
+        gui.key("Return")
+        s.wait("the conversation", lambda: has_text(gui, "@ Bob"), timeout=10, seen=lambda: gui.texts()[:30])
+        composer(s, gui)
+        gui.type("are you around?")
+        gui.key("Return")
+        s.wait("bob told", lambda: "are you around?" in tui.screen_text() and "Direct messages" in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[-600:])
+        shoot(s, gui, "direct")
+        tui.shot("direct")
+    with s.step("GUI: Search (Ctrl+F) finds the topic's message"):
+        gui.key("f", mods=["ctrl"])
+        s.wait("the search field", lambda: gui.find("Search"), timeout=8)
+        gui.type("release")
+        gui.key("Return")
+        s.wait("one found", lambda: has_text(gui, "1 found."), timeout=10, seen=lambda: gui.texts()[:40])
+        gui.dump("search")
+        shoot(s, gui, "search")
+        gui.key("Escape")
+        s.wait("closed", lambda: not gui.find("Messages found"), timeout=8)
+    with s.step("TUI: Alt+Down opens the direct conversation, Alt+Up goes back to #general"):
+        tui.key("Down", mods=["alt"])
+        s.wait("the direct conversation", lambda: "Message ana" in tui.screen_text(), timeout=6, seen=lambda: tui.screen_text()[-400:])
+        tui.key("Up", mods=["alt"])
+        s.wait("#general", lambda: "Message #general" in tui.screen_text(), timeout=6, seen=lambda: tui.screen_text()[-400:])
+    with s.step("TUI: bob mentions ana in #general while she reads her direct conversation: her window marks it, her page counts it"):
+        s.wait("ana in the direct conversation", lambda: gui.find("@ Bob", "heading"), timeout=8, seen=lambda: gui.texts()[:20])
+        page_open(ana_page, "Bob")
+        tui.type("@ana the build is green")
+        tui.key("Return")
+        s.wait("the mention in ana's list", lambda: has_text(gui, "# general, @1"), timeout=10,
+               seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "list item"][:8])
+        ana_page.wait("the page's title counts it", "document.title.startsWith('(1)')", timeout=10)
+        ana_page.wait("the page's mention badge", "[...document.querySelectorAll('.channel')].some(b => b.textContent.includes('general') && b.querySelector('.badge.mention')?.textContent === '@1')")
+        shoot(s, gui, "mentioned")
+        ana_page.shot("mentioned")
+    with s.step("GUI: Account › Do not disturb…; bob's terminal sees ana busy"):
+        gui.press("Account", role="menu item")
+        gui.press("Do not disturb…", exact=False)
+        s.wait("the lengths", lambda: gui.find("Off"), timeout=8, seen=lambda: gui.texts()[:30])
+        gui.dump("dnd")
+        shoot(s, gui, "dnd")
+        gui.key("Return")
+        s.wait("ana's status bar", lambda: has_text(gui, "do not disturb"), timeout=10, seen=lambda: gui.texts()[:30])
+        s.wait("ana busy in bob's terminal", lambda: "⊘" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        tui.shot("ana-busy")
+    with s.step("GUI: Account › Appearance lists the themes, Breeze light chosen, within the screen"):
+        gui.press("Account", role="menu item")
+        gui.press("Appearance…", exact=False)
+        s.wait("the themes, Breeze light (Plasma 6) the one chosen",
+               lambda: any(n["role"] == "table row" and n["name"].startswith("Breeze (Plasma 6),") and "selected" in n["states"] for n in gui.tree()),
+               timeout=10, seen=lambda: [n["name"] for n in gui.tree() if "selected" in n["states"]])
+        gui.dump("appearance")
+        shoot(s, gui, "appearance", window="all")
+        gui.key("Escape")
+
+    with s.step("TUI: Ctrl+Q quits bob's terminal UI"):
+        tui.key("q", mods=["ctrl"])
+        s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
+    with s.step("GUI: closing the window ends it, the daemon serves on"):
+        s.session.msg(f"[pid={gui.pid}] kill")
+        s.wait("the GUI ended", lambda: not gui.alive(), timeout=10)
+        ana_page.wait("the page still has #general", "[...document.querySelectorAll('.channel')].some(b => b.textContent.includes('general'))")
+    with s.step("web: no console error or uncaught exception in either page all along"):
+        bob_page.check_errors("bob's page")
+        ana_page.check_errors("ana's page")

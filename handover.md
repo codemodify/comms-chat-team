@@ -644,3 +644,60 @@ a3d2924 (ledger R215, the size baseline).
   linux, windows, darwin, freebsd ok.
 - **Not run:** a real window in the desk VM (desk's lock was held by
   another agent); the owner's try/ build is the coordinator's to rebuild.
+
+## The pre-try gate, 2026-11-15 (the owner: smoke tests, also the regression tests)
+- **After every change:** `go test ./e2e/` (quick, no VM; under capped.sh,
+  env -i, GOPROXY=off, dead D-Bus, as everywhere). **Before a hand-off:**
+  `python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team` (the race
+  suite, the eight programs built as the try folder's build.sh builds them,
+  then the smoke in desk under its lock; results, screenshots and a verdict
+  in ./pretry-<date>/ or --out).
+- **e2e/smoke_test.go, TestSmoke** (the host part, 23 named steps, ~15-30 s):
+  a server on a free loopback port with its own settings (`--config`,
+  `listen` one ws://, `mcp` off: never the default ports, which the owner's
+  try server uses), `init` and `user add` with their tokens read from the
+  output and handed to `setup --token` (never logged; a failure withholds
+  the output), `user password` for bob from standard input; ana's daemon
+  with her token, bob's with none, so he signs in on the terminal UI's
+  sign-in screen. Both terminal UIs in pseudo-terminals (e2e/tty_test.go,
+  comms-chat-lan's copy until goframework R236): Ctrl+N a channel, Ctrl+J
+  joined, messages both ways, an edit (Up in the empty composer), a delete
+  (Delete, confirmed), Ctrl+T a topic, a thread (a click on the message,
+  Enter), 👍 (+), Ctrl+O a direct message told to bob, Alt+Down and Alt+Up,
+  Alt+U a file, Ctrl+F a search, a mention's toast while ana reads another
+  conversation, Alt+M › Do not disturb (bob sees ⊘); the web UI's page and
+  `/sign-in` off; the desktop UI's `--headless` frame; Ctrl+Q quits both.
+  Screens go to $SMOKE_OUT when set.
+- **e2e/smoke/** (smoke.json: the eight programs of build.sh; vm.py: 29
+  steps in desk): the server, ana's daemon (her token straight from init's
+  output to setup) and bob's (signed out), each in a fresh home, bob's
+  runtime folder his own; ana in the desktop UI and her page, bob in the
+  terminal UI (desktop-ui-sample-terminal, resized to the screen: at its
+  first 100 columns the conversation pane gets ~22) and his page. Steps:
+  the window on the org online, its first size, Ctrl+N, bob's password
+  sign-in, the terminal's keys, Ctrl+J, messages both ways, Ctrl+T a topic,
+  a thread and 👍 from bob's page, Up to edit in the window, a delete and a
+  file from ana's page (`#attach` through DevTools), Ctrl+O, Ctrl+F, Alt+Down
+  and Alt+Up in the terminal, a mention marked "@1" in the window's list and
+  counted in the page's title and badge, Account › Do not disturb (bob's
+  terminal shows ⊘), Account › Appearance with Breeze (Plasma 6) the chosen
+  row, Ctrl+Q, the window closed with the daemon serving on, no console
+  error in either page. A window larger than the screen fails the one step
+  that checks the first window; later pictures note it (vm.py `shoot`).
+- **The gate's verdict (2026-11-15): FAIL**, on two faults of the app,
+  left for their own rounds (not fixed here):
+  1. *GUI: the first window fits the screen*: the window opens at 1280x800
+     (cmd/comms-chat-team/main.go `Width: 1280, Height: 800`), 1284x802
+     with its frame, on the 1366x768 screen: the composer's lower half,
+     Send, the status bar and the New channel/New topic buttons are under
+     the screen's edge (vm/gui-ana-main.png, gui-ana-reacted.png).
+  2. *TUI: the keys reach it*: Ctrl+K (chat.switch, "^K Switch" in the key
+     hints) opens nothing while the composer has the focus, which it has by
+     default: terminal-ui-text's TextArea takes Ctrl+K as
+     edit.deleteToLineEnd first. Seen in desk and on the host (a pty step
+     sending Ctrl+K from the composer never shows "Switch to").
+  Everything else passed, twice in a row; tests 66 s, build 10 s, the VM
+  part ~58 s of driving (plus desk's lock and boot).
+- Minor, seen in the pictures: the terminal draws 📎 and 👍 small or as
+  another glyph (the faces, R226/R235's family); owntheme's page opens with
+  the chosen theme (Breeze (Plasma 6)) scrolled out of sight.

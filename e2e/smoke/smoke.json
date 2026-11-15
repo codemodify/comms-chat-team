@@ -1,0 +1,17 @@
+{
+  "app": "comms-chat-team",
+  "programs": [
+    {"name": "comms-chat-team", "dir": ".", "package": "./cmd/comms-chat-team"},
+    {"name": "comms-chat-teamd", "dir": ".", "package": "./cmd/comms-chat-teamd"},
+    {"name": "comms-chat-team-server", "dir": ".", "package": "./cmd/comms-chat-team-server"},
+    {"name": "comms-chat-team-tui", "dir": ".", "package": "./cmd/comms-chat-team-tui"},
+    {"name": "comms-chat-team-wui", "dir": ".", "package": "./cmd/comms-chat-team-wui"},
+    {"name": "bridge-bluesky", "dir": ".", "package": "./cmd/bridge-bluesky"},
+    {"name": "bridge-feed", "dir": ".", "package": "./cmd/bridge-feed"},
+    {"name": "bridge-mastodon", "dir": ".", "package": "./cmd/bridge-mastodon"}
+  ],
+  "tests": [
+    {"dir": ".", "go": "-race ./..."}
+  ],
+  "vm": {"timeout": 900, "screen": [1366, 768]}
+}

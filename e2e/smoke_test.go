@@ -1,0 +1,339 @@
+// Package e2e runs comms-chat-team's programs as they ship, each person in
+// folders of their own, and uses them as people do.
+package e2e
+
+// The smoke test's host part (the owner, 2026-11-15: the pre-try gate,
+// which is also the app's regression test): a team server on the loopback
+// interface, its org made with init and a second person with user add;
+// ana's client daemon set up with her token (handed straight from init's
+// output to setup, never printed), bob's with none, so that he signs in
+// with his password in the terminal UI's sign-in screen. Both terminal
+// UIs in pseudo-terminals, driven by their keys: a channel, joined,
+// messages both ways, a topic, a thread, a reaction, an edit, a delete, a
+// direct message, a file, a search, a mention's notification,
+// do-not-disturb; the web UI's server; the desktop UI's headless frame.
+// Each step is small and named. The real windows, the real terminals and
+// the browser are the VM part: e2e/smoke/vm.py, run by goframework's
+// tools/pretry.py.
+//
+// After every change: go test ./e2e/. Before a hand-off:
+// python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team.
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"goframework.io/app-plugin/apptest"
+)
+
+// step runs one named step as a subtest, so a failure names what broke;
+// the steps after a failed one are skipped (they build on it).
+func step(t *testing.T, name string, do func(t *testing.T)) {
+	t.Helper()
+	if t.Failed() {
+		t.Run(name, func(t *testing.T) { t.Skip("an earlier step failed") })
+		return
+	}
+	if !t.Run(name, do) {
+		t.Fail()
+	}
+}
+
+const smokeWait = 15 * time.Second
+
+// The keys' sequences beyond tty_test.go's, as xterm sends them.
+const (
+	keyDelete = "\x1b[3~"
+	keyAltU   = "\x1bu"
+	keyAltM   = "\x1bm"
+)
+
+// run runs a command-line command of a program and returns its output.
+// The output is never logged: init's and user add's hold a token.
+func run(t *testing.T, env []string, stdin string, program string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	command := exec.CommandContext(ctx, program, args...)
+	command.Env = env
+	command.Stdin = strings.NewReader(stdin)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %s: %v (its output withheld: it may hold a token)", filepath.Base(program), args[min(2, len(args)-1)], err)
+	}
+	return string(output)
+}
+
+// tokenIn is the token a line "token for ... (shown once): <token>" gives.
+func tokenIn(t *testing.T, output string) string {
+	t.Helper()
+	for _, line := range strings.Split(output, "\n") {
+		if _, token, found := strings.Cut(line, "(shown once): "); found && strings.TrimSpace(token) != "" {
+			return strings.TrimSpace(token)
+		}
+	}
+	t.Fatal("no token in the output (withheld)")
+	return ""
+}
+
+// person is one person's machine: their folders, settings and client daemon.
+type person struct {
+	handle string
+	places *apptest.Places
+	config string // comms-chat-teamd.json, which the daemon and the UIs read
+	wui    string // where their web UI serves the page
+}
+
+func newPerson(t *testing.T, handle, server string) *person {
+	made := &person{handle: handle, places: apptest.NewPlaces(t), wui: apptest.Address(t)}
+	made.config = filepath.Join(made.places.Config, "comms-chat-team", "comms-chat-teamd.json")
+	settings := map[string]any{
+		"server":     "ws://" + server + "/clients",
+		"listen":     []string{"unix://" + filepath.Join(made.places.Runtime, "comms-chat-team", "client.sock")},
+		"webClients": "ws://" + apptest.Address(t) + "/clients",
+		"wui":        map[string]any{"listen": made.wui},
+	}
+	data, _ := json.MarshalIndent(settings, "", "  ")
+	os.MkdirAll(filepath.Dir(made.config), 0o700)
+	if err := os.WriteFile(made.config, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(made.places.Home, "Downloads"), 0o700)
+	return made
+}
+
+func TestSmoke(t *testing.T) {
+	top := t // what is started lives for the whole smoke, not for the step that starts it
+	serverBinary := apptest.Build(t, "../cmd/comms-chat-team-server")
+	teamdBinary := apptest.Build(t, "../cmd/comms-chat-teamd")
+	tuiBinary := apptest.Build(t, "../cmd/comms-chat-team-tui")
+	wuiBinary := apptest.Build(t, "../cmd/comms-chat-team-wui")
+	guiBinary := apptest.Build(t, "../cmd/comms-chat-team")
+
+	server := apptest.Address(t)
+	serverPlaces := apptest.NewPlaces(t)
+	serverConfig := filepath.Join(serverPlaces.Config, "comms-chat-team-server.json")
+	os.WriteFile(serverConfig, []byte(`{"listen": ["ws://`+server+`/clients"], "mcp": "off"}`), 0o600)
+	ana, bob := newPerson(t, "ana", server), newPerson(t, "bob", server)
+	const bobPassword = "a smoke test's password"
+	var anaTUI, bobTUI *tty
+	var anaToken string
+
+	step(t, "server: init makes the org and ana, user add bob, user password his", func(t *testing.T) {
+		anaToken = tokenIn(t, run(t, serverPlaces.Environ(), "", serverBinary, "--config", serverConfig, "init", "--org", "Acme", "--handle", "ana", "--name", "Ana"))
+		tokenIn(t, run(t, serverPlaces.Environ(), "", serverBinary, "--config", serverConfig, "user", "add", "--handle", "bob", "--name", "Bob"))
+		run(t, serverPlaces.Environ(), bobPassword+"\n", serverBinary, "--config", serverConfig, "user", "password", "--handle", "bob")
+	})
+	step(t, "server serves", func(t *testing.T) {
+		apptest.Start(top, serverBinary, apptest.Options{Env: serverPlaces.Environ(), Args: []string{"--config", serverConfig, "serve"},
+			Addresses: []string{server}})
+	})
+	step(t, "ana's client daemon: setup with her token, then serve", func(t *testing.T) {
+		run(t, ana.places.Environ(), "", teamdBinary, "--config", ana.config, "setup", "--server", "ws://"+server+"/clients", "--token", anaToken)
+		apptest.Start(top, teamdBinary, apptest.Options{Env: ana.places.Environ(), Args: []string{"--config", ana.config, "serve"}})
+	})
+	step(t, "ana's terminal UI: the org, online, no channel yet", func(t *testing.T) {
+		anaTUI = startTTY(top, "tui-ana", tuiBinary, ana.places.Environ(), "--config", ana.config)
+		anaTUI.waitFor(t, "the org online", smokeWait, "Acme", "● online", "Ctrl+N makes one")
+		anaTUI.save("main")
+	})
+	step(t, "ana's terminal UI: Ctrl+N makes #general", func(t *testing.T) {
+		anaTUI.send(t, ctrl('n'))
+		anaTUI.waitFor(t, "the dialog", smokeWait, "New channel")
+		anaTUI.typeText(t, "general")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the channel", smokeWait, "#general", "Message #general")
+	})
+	step(t, "bob's client daemon serves, signed out", func(t *testing.T) {
+		apptest.Start(top, teamdBinary, apptest.Options{Env: bob.places.Environ(), Args: []string{"--config", bob.config, "serve"}})
+	})
+	step(t, "bob's terminal UI: signs in with his handle and password", func(t *testing.T) {
+		bobTUI = startTTY(top, "tui-bob", tuiBinary, bob.places.Environ(), "--config", bob.config)
+		bobTUI.waitFor(t, "the sign-in screen", smokeWait, "Sign in to comms-chat-team", "Handle", "Password")
+		bobTUI.save("sign-in")
+		bobTUI.typeText(t, "bob")
+		bobTUI.send(t, keyEnter)
+		bobTUI.typeText(t, bobPassword)
+		bobTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the org online", smokeWait, "Acme", "● online", "#general")
+	})
+	step(t, "bob's terminal UI: Ctrl+J joins #general", func(t *testing.T) {
+		bobTUI.waitFor(t, "not joined", smokeWait, "Ctrl+J joins it")
+		bobTUI.send(t, ctrl('j'))
+		bobTUI.waitUntil(t, "joined", smokeWait, func(screen string) bool { return !strings.Contains(screen, "Ctrl+J joins it") })
+	})
+	step(t, "ana writes in #general, bob reads it", func(t *testing.T) {
+		anaTUI.typeText(t, "hello from ana")
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "ana's message", smokeWait, "hello from ana")
+	})
+	step(t, "bob answers, ana reads it", func(t *testing.T) {
+		bobTUI.typeText(t, "hi ana, bob here")
+		bobTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "bob's answer", smokeWait, "hi ana, bob here")
+		anaTUI.save("general")
+	})
+	step(t, "ana edits a message (Up in the empty composer), bob sees it edited", func(t *testing.T) {
+		anaTUI.typeText(t, "a message to edit")
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the message", smokeWait, "a message to edit")
+		anaTUI.waitFor(t, "the composer empty", smokeWait, "Message #general")
+		anaTUI.send(t, "\x1b[A")
+		anaTUI.waitFor(t, "the edit dialog", smokeWait, "Edit")
+		anaTUI.send(t, ctrl('u'))
+		anaTUI.typeText(t, "a message, edited")
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the edit", smokeWait, "(edited) a message, edited")
+	})
+	step(t, "ana deletes it (Delete, confirmed), bob sees it deleted", func(t *testing.T) {
+		anaTUI.click(t, "a message, edited")
+		anaTUI.send(t, keyDelete)
+		anaTUI.waitFor(t, "the question", smokeWait, "Delete the message?")
+		anaTUI.send(t, keyTab)
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the tombstone", smokeWait, "(deleted)")
+		anaTUI.click(t, "Message #general") // the composer again
+	})
+	step(t, "ana starts a topic (Ctrl+T), bob sees it among the topics", func(t *testing.T) {
+		anaTUI.send(t, ctrl('t'))
+		anaTUI.waitFor(t, "the dialog", smokeWait, "New topic")
+		anaTUI.typeText(t, "Release")
+		anaTUI.send(t, keyEnter)
+		anaTUI.typeText(t, "the release notes are in")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the topic open", smokeWait, "#general › Release", "the release notes are in")
+		bobTUI.waitFor(t, "the topic", smokeWait, "Release")
+		anaTUI.send(t, keyEscape)
+		anaTUI.waitUntil(t, "back in the channel", smokeWait, func(screen string) bool { return !strings.Contains(screen, "#general › Release") })
+	})
+	step(t, "bob replies in a thread on ana's message, ana sees the reply count", func(t *testing.T) {
+		bobTUI.click(t, "hello from ana")
+		bobTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the new thread", smokeWait, "new thread")
+		bobTUI.typeText(t, "a reply in the thread")
+		bobTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the thread", smokeWait, "› hello from ana", "a reply in the thread")
+		anaTUI.waitFor(t, "the reply count", smokeWait, "↳ 1 reply")
+		bobTUI.save("thread")
+		bobTUI.send(t, keyEscape)
+		bobTUI.waitFor(t, "back in the channel", smokeWait, "Message #general")
+		bobTUI.click(t, "Message #general") // the composer again
+	})
+	step(t, "ana reacts 👍 to bob's message, bob sees it", func(t *testing.T) {
+		anaTUI.click(t, "hi ana, bob here")
+		anaTUI.send(t, "+")
+		bobTUI.waitFor(t, "the reaction", smokeWait, "👍 1")
+		anaTUI.click(t, "Message #general")
+		anaTUI.save("general-reacted")
+	})
+	step(t, "ana sends bob a direct message (Ctrl+O), bob is told, opens it (Alt+Down) and goes back (Alt+Up)", func(t *testing.T) {
+		anaTUI.send(t, ctrl('o'))
+		anaTUI.waitFor(t, "the dialog", smokeWait, "New direct message")
+		anaTUI.typeText(t, "@bob")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the conversation", smokeWait, "Direct messages", "Message bob")
+		anaTUI.typeText(t, "are you around?")
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "told, the conversation listed", smokeWait, "Direct messages", "are you around?")
+		bobTUI.save("direct-told")
+		bobTUI.send(t, "\x1b[1;3B") // Alt+Down: the next conversation
+		bobTUI.waitFor(t, "the conversation", smokeWait, "Message ana", "@ana are you around?")
+		bobTUI.send(t, "\x1b[1;3A") // Alt+Up: back to #general
+		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
+	})
+	step(t, "ana attaches a file (Alt+U) in #general, bob sees it", func(t *testing.T) {
+		anaTUI.send(t, "\x1b[1;3A") // Alt+Up: back to #general
+		anaTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		notes := filepath.Join(ana.places.Home, "notes.txt")
+		if err := os.WriteFile(notes, []byte("meeting notes\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		anaTUI.send(t, keyAltU)
+		anaTUI.waitFor(t, "the dialog", smokeWait, "Attach a file")
+		anaTUI.typeText(t, notes)
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the file pending", smokeWait, "📎 notes.txt", "(Enter sends)")
+		anaTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the file", smokeWait, "📎 notes.txt (14 B)")
+	})
+	step(t, "bob searches (Ctrl+F) and finds the topic's message", func(t *testing.T) {
+		bobTUI.send(t, ctrl('f'))
+		bobTUI.waitFor(t, "the search", smokeWait, "Search")
+		bobTUI.typeText(t, "release")
+		bobTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "the hit", smokeWait, "1 found.", "the release notes are in")
+		bobTUI.save("search")
+		bobTUI.send(t, keyEscape)
+	})
+	step(t, "bob mentions ana while she reads another conversation: ana is notified", func(t *testing.T) {
+		anaTUI.send(t, "\x1b[1;3B") // Alt+Down: to the direct conversation
+		anaTUI.waitFor(t, "the direct conversation", smokeWait, "Message bob")
+		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		bobTUI.typeText(t, "@ana the build is green")
+		bobTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the notification", smokeWait, "Bob in #general: @ana the build is") // the toast wraps the rest
+		anaTUI.save("notified")
+	})
+	step(t, "ana turns do-not-disturb on (Alt+M), bob sees her busy", func(t *testing.T) {
+		anaTUI.send(t, keyAltM)
+		anaTUI.waitFor(t, "the account dialog", smokeWait, "Account", "@ana", "Do not disturb…")
+		anaTUI.click(t, "Do not disturb…")
+		anaTUI.waitFor(t, "the lengths", smokeWait, "No notifications while it lasts")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the status bar", smokeWait, "do not disturb")
+		bobTUI.waitFor(t, "ana busy", smokeWait, "⊘")
+		bobTUI.save("ana-busy")
+	})
+	step(t, "ana's web UI serves its page, sign-in off", func(t *testing.T) {
+		apptest.Start(top, wuiBinary, apptest.Options{Env: ana.places.Environ(), Args: []string{"--config", ana.config}, Addresses: []string{ana.wui}})
+		response, err := http.Get("http://" + ana.wui + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || !strings.Contains(string(body), `id="root"`) {
+			t.Fatalf("GET /: %d\n%.300s", response.StatusCode, body)
+		}
+		response, err = http.Get("http://" + ana.wui + "/sign-in")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var signIn struct{ On bool }
+		json.NewDecoder(response.Body).Decode(&signIn)
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK || signIn.On {
+			t.Fatalf("GET /sign-in: %d, on %v", response.StatusCode, signIn.On)
+		}
+	})
+	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
+		picture := filepath.Join(t.TempDir(), "gui.png")
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		command := exec.CommandContext(ctx, guiBinary, "--config", ana.config, "--headless", picture)
+		command.Env = ana.places.Environ()
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, output)
+		}
+		data, err := os.ReadFile(picture)
+		if err != nil || len(data) < 1000 {
+			t.Fatalf("the frame: %d bytes, %v", len(data), err)
+		}
+		if out := os.Getenv("SMOKE_OUT"); out != "" {
+			os.MkdirAll(out, 0o755)
+			os.WriteFile(filepath.Join(out, "gui-ana-headless.png"), data, 0o644)
+		}
+	})
+	step(t, "both terminal UIs: Ctrl+Q quits", func(t *testing.T) {
+		bobTUI.quit(t, ctrl('q'))
+		anaTUI.quit(t, ctrl('q'))
+	})
+}
