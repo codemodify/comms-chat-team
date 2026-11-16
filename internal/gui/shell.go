@@ -206,6 +206,9 @@ func (thisRef *GUI) back() bool {
 		thisRef.showPanel(panelNone)
 		thisRef.composer.RequestFocus()
 	case thisRef.view != viewChat:
+		if thisRef.view == viewSearch {
+			thisRef.search.SetText("")
+		}
 		thisRef.showView(viewChat)
 		thisRef.draw()
 		thisRef.composer.RequestFocus()

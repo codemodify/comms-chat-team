@@ -210,7 +210,7 @@ func (thisRef *GUI) buildExplore() widget.Component {
 	thisRef.exploreJoin = widgets.NewButton("Join", nil)
 	thisRef.exploreJoin.Primary = true
 	thisRef.exploreHover = newExploreList(thisRef)
-	top := widgets.NewColumn(thisRef.exploreQuery, thisRef.exploreShow, thisRef.exploreNone).WithGap(10).WithPadding(18, 14, 18, 8)
+	top := widgets.NewColumn(thisRef.exploreQuery, widgets.NewRow(thisRef.exploreShow), thisRef.exploreNone).WithGap(10).WithPadding(18, 14, 18, 8)
 	body := widgets.NewColumn(top).WithGap(0)
 	body.AddFlex(thisRef.exploreHover, 1)
 	thisRef.exploreView = widgets.NewColumn(header).WithGap(0)

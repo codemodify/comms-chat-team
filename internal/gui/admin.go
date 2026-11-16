@@ -247,7 +247,7 @@ func (thisRef *GUI) adminPeople(page *widgets.FlexBox) {
 	top.AddFlex(query, 1)
 	top.Add(invite)
 	page.Add(top)
-	page.Add(show)
+	page.Add(widgets.NewRow(show))
 	list := newClickList(nil, nil)
 	list.RowHeight = 50
 	list.SetAccessibleName("People")
@@ -313,7 +313,7 @@ func (thisRef *GUI) paintAdminPerson(ctx *paint2d.Context, lk style.LookAndFeel,
 	d := func(v float32) float32 { return style.Dip(lk, v) }
 	thisRef.paintPerson(ctx, lk, paint2d.XYWH(b.Min.X, b.Min.Y, b.Dx()-d(250), b.Dy()), p.User, st)
 	small := face(lk, style.WeightRegular, 0.88)
-	words := []string{roleName(p.Role)}
+	var words []string // the role is the person's badge
 	if p.TwoStep {
 		words = append(words, "two-step")
 	}

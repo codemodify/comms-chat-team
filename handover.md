@@ -936,4 +936,11 @@ round's clientapi 0.4.0).
   (Shift+Enter sends, the topic field, the people picker, the title bar's
   search, ana's card for do not disturb, Ctrl+I About and members, Browse,
   Ctrl+K, Admin, Settings › Appearance).
-- **Next:** adopt F1-F8 as they land; the owner tries it.
+- **The gate's verdict: PASS** (2026-11-15 23:50, at a20ecc9, the commit
+  "The details panel 400 wide"; 33 steps; tests, build, vm 1339 s with
+  desk's waits). Earlier runs failed on the gate's own timing (a key
+  pressed before the input method's text arrived: vm.py `typed()` now
+  waits for the text) and two vm.py slips, fixed.
+- **Next:** adopt F1-F8 as they land; the owner tries it. Keys to propose
+  (none added): Ctrl+Shift+N new direct message? (Ctrl+O kept), Ctrl+E
+  emoji in the composer.
