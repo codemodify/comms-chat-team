@@ -20,6 +20,8 @@ package e2e
 // python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team.
 
 import (
+	"regexp"
+	"fmt"
 	"context"
 	"encoding/json"
 	"io"
@@ -84,6 +86,8 @@ func tokenIn(t *testing.T, output string) string {
 	t.Fatal("no token in the output (withheld)")
 	return ""
 }
+
+var inviteCode = regexp.MustCompile(`cct-inv-[a-z2-7]{26}`)
 
 // codeIn is the code a line "code (shown once): <code>" gives.
 func codeIn(t *testing.T, output string) string {
@@ -186,6 +190,7 @@ func TestSmoke(t *testing.T) {
 	os.WriteFile(serverConfig, []byte(`{"listen": ["ws://`+server+`/clients"], "mcp": "off"}`), 0o600)
 	ana, bob := newPerson(t, "ana", server), newPerson(t, "bob", server)
 	const bobPassword = "a smoke test's password"
+	const anaPassword = "ana's smoke test password"
 	var anaTUI, bobTUI *tty
 	var anaToken string
 
@@ -193,6 +198,8 @@ func TestSmoke(t *testing.T) {
 		anaToken = tokenIn(t, run(t, serverPlaces.Environ(), "", serverBinary, "--config", serverConfig, "init", "--org", "Acme", "--handle", "ana", "--name", "Ana"))
 		tokenIn(t, run(t, serverPlaces.Environ(), "", serverBinary, "--config", serverConfig, "user", "add", "--handle", "bob", "--name", "Bob"))
 		run(t, serverPlaces.Environ(), bobPassword+"\n", serverBinary, "--config", serverConfig, "user", "password", "--handle", "bob")
+		// ana's too: Admin's sensitive changes ask it again
+		run(t, serverPlaces.Environ(), anaPassword+"\n", serverBinary, "--config", serverConfig, "user", "password", "--handle", "ana")
 	})
 	step(t, "server serves", func(t *testing.T) {
 		apptest.Start(top, serverBinary, apptest.Options{Env: serverPlaces.Environ(), Args: []string{"--config", serverConfig, "serve"},
@@ -480,6 +487,108 @@ func TestSmoke(t *testing.T) {
 		if output, err := refused.CombinedOutput(); err == nil || !strings.Contains(string(output), "default channel") {
 			t.Fatalf("#general deleted: %v\n%s", err, output)
 		}
+	})
+	// Admin in the terminal UI (ana, the owner): an invite made and
+	// redeemed on dee's sign-in screen, a feed bridge added, edited and
+	// removed, a channel deleted with its name typed back.
+	adminTUI := func(t *testing.T, section string) {
+		anaTUI.send(t, keyEscape)
+		anaTUI.send(t, keyAltM)
+		anaTUI.waitFor(t, "the account dialog", smokeWait, "Admin…")
+		anaTUI.click(t, "Admin…")
+		anaTUI.waitFor(t, "Admin's sections", smokeWait, "Admin · Acme", "Bridges")
+		anaTUI.click(t, section)
+		anaTUI.send(t, keyEnter)
+	}
+	var code string
+	step(t, "ana's terminal UI: Admin › Invites makes an invite, its code shown once", func(t *testing.T) {
+		adminTUI(t, "Invites")
+		anaTUI.waitFor(t, "Invites", smokeWait, "Create invite…")
+		anaTUI.click(t, "Create invite…")
+		anaTUI.waitFor(t, "the form", smokeWait, "Create an invite", "Good for")
+		column, row := 0, 0
+		for y, line := range anaTUI.screen.Screen() {
+			if at := strings.LastIndex(line, "Create"); at >= 0 && !strings.Contains(line, "Create an invite") {
+				column, row = len([]rune(line[:at])), y
+			}
+		}
+		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", column+4, row+1))
+		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", column+4, row+1))
+		anaTUI.waitUntil(t, "the code", smokeWait, func(screen string) bool { code = inviteCode.FindString(screen); return code != "" })
+		anaTUI.send(t, keyEscape)
+	})
+	dee := newPerson(t, "dee", server)
+	step(t, "dee's terminal UI: I have an invite… makes her account and signs her in", func(t *testing.T) {
+		apptest.Start(top, teamdBinary, apptest.Options{Env: dee.places.Environ(), Args: []string{"--config", dee.config, "serve"}})
+		deeTUI := startTTY(top, "tui-dee", tuiBinary, dee.places.Environ(), "--config", dee.config)
+		deeTUI.waitFor(t, "the sign-in screen", smokeWait, "Sign in to comms-chat-team", "I have an invite…")
+		deeTUI.click(t, "I have an invite…") // the server's address is her settings'
+
+		deeTUI.waitFor(t, "the invite's form", smokeWait, "Make my account")
+		for _, typed := range []string{code, "dee", "Dee", "dee's own password", "dee's own password"} {
+			deeTUI.typeText(t, typed)
+			deeTUI.send(t, keyEnter)
+		}
+		deeTUI.waitFor(t, "dee online", smokeWait, "Acme", "● online", "#general")
+		deeTUI.save("invited")
+		deeTUI.quit(t, ctrl('q'))
+	})
+	step(t, "ana's terminal UI: Admin › Bridges adds a feed bridge to a new channel, edits it to another feed, removes it", func(t *testing.T) {
+		adminTUI(t, "Bridges")
+		anaTUI.waitFor(t, "Bridges", smokeWait, "New bridge…")
+		anaTUI.click(t, "New bridge…")
+		anaTUI.waitFor(t, "the platforms", smokeWait, "New bridge: the platform", "Web feed")
+		anaTUI.click(t, "Web feed")
+		anaTUI.click(t, "Next")
+		anaTUI.waitFor(t, "the feed's form", smokeWait, "Feed address *", "Replies by default")
+		anaTUI.typeText(t, feeds+"/a.xml")
+		anaTUI.click(t, "new channel's name")
+		anaTUI.typeText(t, "feeds")
+		anaTUI.click(t, "Save")
+		anaTUI.waitFor(t, "the bridge listed, working", smokeWait, "#feeds ⇄ feed · working")
+		waitOutput(t, "the first feed's entry in #feeds", func() string { return teamdCLI(t, ana, "", "history", "--channel", "feeds") }, "example.invalid/a1")
+		anaTUI.save("bridge-added")
+		anaTUI.click(t, "Edit…")
+		anaTUI.waitFor(t, "the editor", smokeWait, "Bridge of #feeds", "Remove…")
+		anaTUI.send(t, ctrl('u'))
+		anaTUI.typeText(t, feeds+"/b.xml")
+		anaTUI.click(t, "Save")
+		waitOutput(t, "the second feed's entry in #feeds", func() string { return teamdCLI(t, ana, "", "history", "--channel", "feeds") }, "example.invalid/b1")
+		anaTUI.waitFor(t, "the list again", smokeWait, "#feeds ⇄ feed", "Edit…")
+		anaTUI.click(t, "Edit…")
+		anaTUI.waitFor(t, "the editor", smokeWait, "Remove…")
+		anaTUI.click(t, "Remove…")
+		anaTUI.waitFor(t, "asked", smokeWait, "Remove the bridge?")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "no bridge", smokeWait, "No bridges yet.")
+		if list := serverCLI(t, "", "bridge", "list"); strings.Contains(list, "bridge-feed") {
+			t.Fatalf("the bridges after remove:\n%s", list)
+		}
+	})
+	step(t, "ana's terminal UI: Admin › Channels deletes #feeds, its name typed back, her password asked", func(t *testing.T) {
+		adminTUI(t, "Channels")
+		anaTUI.waitFor(t, "Channels", smokeWait, "#feeds ·", "Delete…")
+		_, row, _ := anaTUI.where("#feeds ·")
+		line := anaTUI.screen.Screen()[row]
+		at := strings.Index(line, "Delete…")
+		x := len([]rune(line[:at])) + 3
+		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", x, row+1))
+		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", x, row+1))
+		anaTUI.waitFor(t, "the name asked", smokeWait, "Delete #feeds?", "Type its name")
+		anaTUI.typeText(t, "feeds")
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "the password asked", smokeWait, "Confirm it's you")
+		anaTUI.typeText(t, anaPassword)
+		anaTUI.send(t, keyEnter)
+		anaTUI.waitUntil(t, "#feeds gone from the sidebar and Channels", smokeWait, func(screen string) bool {
+			for _, line := range strings.Split(screen, "\n") {
+				if strings.Contains(line, "#feeds") && !strings.Contains(line, "is deleted") {
+					return false
+				}
+			}
+			return strings.Contains(screen, "#news · 1 member") // Channels again, without it
+		})
+		anaTUI.send(t, keyEscape)
 	})
 	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
 		picture := filepath.Join(t.TempDir(), "gui.png")

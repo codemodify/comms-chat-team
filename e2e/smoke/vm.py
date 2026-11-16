@@ -476,6 +476,137 @@ def smoke(s):
         shoot(s, gui, "appearance", window="all")
         gui.key("Escape")
 
+    # Admin in the web UI (ana's page) and the terminal UI (bob, made an
+    # admin): an invite made and redeemed on a new person's sign-in screen, a
+    # feed bridge added, edited and removed against a loopback feed, channels
+    # deleted with their names typed back and the password asked again.
+    # Codes are read from the page or the screen, never logged or shot.
+    feeds_folder = server_home.folder / "feeds"
+    feeds_folder.mkdir(parents=True, exist_ok=True)
+    for name, title, link in (("a.xml", "First feed", "http://example.invalid/a1"), ("b.xml", "Second feed", "http://example.invalid/b1")):
+        (feeds_folder / name).write_text(f'<?xml version="1.0"?><rss version="2.0"><channel><title>{title}</title><link>http://example.invalid/</link>'
+                                         f'<item><title>{title} entry</title><link>{link}</link><guid>{link}</guid><description>Read it.</description></item></channel></rss>')
+    feeds = subprocess.Popen(["python3", "-m", "http.server", "7510", "--bind", "127.0.0.1"], cwd=str(feeds_folder),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    code = ""
+
+    def history(channel):
+        try:
+            return command(s, ana, "comms-chat-teamd", ["--config", ana_settings, "history", "--channel", channel])
+        except AssertionError:
+            return ""  # not known to her daemon yet
+
+    with s.step("web: ana's Admin page (the sidebar's Admin) opens on People; Invites makes a code, shown once"):
+        ana_page.eval("document.getElementById('admin').click(); true")
+        ana_page.wait("Admin on People", "document.querySelector('.admin-nav') !== null && document.querySelector('.admin-page h1')?.textContent === 'People'"
+                      " && document.querySelector('[data-handle=bob]') !== null", timeout=10)
+        ana_page.shot("admin-people")
+        ana_page.eval("document.querySelector('[data-section=invites]').click(); true")
+        ana_page.wait("Invites", "document.getElementById('invite-create') !== null")
+        ana_page.eval("document.getElementById('invite-create').click(); true")
+        ana_page.wait("the code shown", "document.getElementById('shown-once')?.value.startsWith('cct-inv-')", timeout=10)
+        code = ana_page.eval("document.getElementById('shown-once').value")
+        ana_page.eval("document.querySelector('dialog[open] .buttons button.primary').click(); true")
+        ana_page.wait("listed", "document.querySelector('.admin-page').innerText.includes('0/1 used')", timeout=10)
+        ana_page.shot("admin-invites")
+    with s.step("web: eve's page, signed out: I have an invite… makes her account and signs her in"):
+        eve = s.home("eve", runtime=True)
+        eve_settings = settings(eve, "ws://127.0.0.1:7501/clients", "127.0.0.1:7502")
+        s.program("teamd-eve", "comms-chat-teamd", ["--config", eve_settings, "serve"], home=eve)
+        s.wait_port(7501)
+        s.program("wui-eve", "comms-chat-team-wui", ["--config", eve_settings], home=eve)
+        s.wait_port(7502)
+        eve_page = s.browser().open("http://127.0.0.1:7502/", 1200, 760, name="wui-eve")
+        eve_page.wait("the sign-in screen", "document.getElementById('signin-invite') !== null", timeout=15)
+        eve_page.shot("sign-in")
+        eve_page.eval("document.getElementById('signin-invite').click(); true")
+        eve_page.wait("the invite's form", "document.getElementById('invite-code') !== null")
+        values = {"invite-code": code, "invite-handle": "eve", "invite-name": "Eve", "invite-password": "eve's own password", "invite-again": "eve's own password"}
+        eve_page.eval("(() => { const v = " + json.dumps(values) + "; for (const [id, value] of Object.entries(v)) document.getElementById(id).value = value; "
+                      "document.querySelector('dialog[open] .buttons button.primary').click(); return true; })()")
+        del values
+        eve_page.wait("eve signed in, the org", "document.getElementById('org')?.textContent.includes('Acme') && document.getElementById('org').textContent.includes('@eve')", timeout=20)
+        eve_page.shot("invited")
+        eve_page.check_errors("eve's page")
+    with s.step("web: ana's Admin › Bridges adds a feed bridge to a new channel (the feed connector's own form), edits it to another feed, removes it"):
+        ana_page.eval("document.querySelector('[data-section=bridges]').click(); true")
+        ana_page.wait("Bridges", "document.getElementById('bridge-new') !== null", timeout=10)
+        ana_page.eval("document.getElementById('bridge-new').click(); true")
+        ana_page.wait("the editor", "document.getElementById('bridge-platform') !== null")
+        ana_page.eval("(() => { const p = document.getElementById('bridge-platform'); p.value = 'bridge-feed'; p.dispatchEvent(new Event('change')); return true; })()")
+        ana_page.wait("the feed's form", "document.querySelector('[data-key=url]') !== null")
+        # no picture while a modal dialog is open: desk's Chromium does not answer Page.captureScreenshot then
+        ana_page.eval("(() => { document.querySelector('[data-key=url]').value = 'http://127.0.0.1:7510/a.xml'; document.getElementById('bridge-channel').value = '';"
+                      " document.getElementById('bridge-new-channel').value = 'feeds-web';"
+                      " [...document.querySelectorAll('dialog[open] .buttons button')].find(b => b.textContent === 'Save').click(); return true; })()")
+        ana_page.wait("the card", "document.querySelector('[data-bridge=\"feeds-web\"]') !== null", timeout=15)
+        s.wait("the first feed's entry in #feeds-web", lambda: "example.invalid/a1" in history("feeds-web"), timeout=30)
+        ana_page.eval("document.querySelector('[data-section=bridges]').click(); true")
+        ana_page.wait("working", "document.querySelector('[data-bridge=\"feeds-web\"] .state')?.textContent.includes('Working')", timeout=15)
+        ana_page.shot("bridges")
+        ana_page.eval("[...document.querySelectorAll('[data-bridge=\"feeds-web\"] button')].find(b => b.textContent === 'Edit…').click(); true")
+        ana_page.wait("the editor", "document.querySelector('[data-key=url]')?.value.endsWith('/a.xml')")
+        ana_page.eval("(() => { document.querySelector('[data-key=url]').value = 'http://127.0.0.1:7510/b.xml';"
+                      " [...document.querySelectorAll('dialog[open] .buttons button')].find(b => b.textContent === 'Save').click(); return true; })()")
+        s.wait("the second feed's entry in #feeds-web", lambda: "example.invalid/b1" in history("feeds-web"), timeout=30)
+        ana_page.eval("window.confirm = () => true; [...document.querySelectorAll('[data-bridge=\"feeds-web\"] button')].find(b => b.textContent === 'Edit…').click(); true")
+        ana_page.wait("the editor", "document.querySelector('dialog[open].bridge-editor') !== null")
+        ana_page.eval("[...document.querySelectorAll('dialog[open] .buttons button')].find(b => b.textContent === 'Remove…').click(); true")
+        ana_page.wait("no bridge", "document.querySelector('[data-bridge]') === null && document.querySelector('.admin-page').innerText.includes('No bridges yet.')", timeout=15)
+    with s.step("web: ana's Admin › Channels deletes #feeds-web, its name typed back, her password asked; Back to chat"):
+        ana_page.eval("document.querySelector('[data-section=channels]').click(); true")
+        ana_page.wait("Channels", "document.querySelector('[data-channel=\"feeds-web\"]') !== null && document.querySelector('[data-channel=general]') === null", timeout=10)
+        ana_page.eval("document.querySelector('[data-channel=\"feeds-web\"]').click(); true")
+        ana_page.wait("the name asked", "document.getElementById('delete-name') !== null")
+        ana_page.eval("document.getElementById('delete-name').value = 'feeds-web'; document.querySelector('dialog[open] .buttons button.primary').click(); true")
+        ana_page.wait("the password asked", "document.querySelector('dialog[open] input[type=password]') !== null")
+        ana_page.eval("document.querySelector('dialog[open] input[type=password]').value = " + json.dumps(PASSWORD) + "; document.querySelector('dialog[open] .buttons button.primary').click(); true")
+        ana_page.wait("#feeds-web gone", "document.querySelector('[data-channel=\"feeds-web\"]') === null && document.querySelector('.admin-row') !== null", timeout=15)
+        ana_page.eval("document.getElementById('admin-back').click(); true")
+        ana_page.wait("back to chat", "document.querySelector('.app') !== null && ![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('feeds-web'))", timeout=10)
+    feeds.terminate()
+    with s.step("TUI: bob, made an admin: Alt+M, Tab, Enter opens Admin; Invites makes a code (Enter, Enter)"):
+        command(s, server_home, "comms-chat-team-server", server + ["user", "role", "--handle", "bob", "--role", "admin"])
+        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "archive-me"])  # deleted below
+        time.sleep(2)  # the role reaches bob's daemon and terminal (UserUpdated)
+        tui.key("m", mods=["alt"])
+        s.wait("Admin… in the account dialog", lambda: "Admin…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
+        tui.key("Tab")
+        tui.key("Return")
+        s.wait("Admin's sections", lambda: "Admin · Acme" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
+        tui.shot("admin")
+        tui.key("Down")
+        tui.key("Return")
+        s.wait("Invites", lambda: "Create invite…" in tui.screen_text(), timeout=8)
+        tui.key("Return")
+        s.wait("the form", lambda: "Create an invite" in tui.screen_text(), timeout=8)
+        tui.key("Return")
+        s.wait("a code shown", lambda: "cct-inv-" in tui.screen_text(), timeout=8)
+        tui.key("Escape")
+        s.wait("closed", lambda: "cct-inv-" not in tui.screen_text(), timeout=8)
+    with s.step("TUI: bob's Admin › Channels deletes #archive-me (its first row), its name typed back, his password asked"):
+        tui.key("m", mods=["alt"])
+        s.wait("the account dialog", lambda: "Admin…" in tui.screen_text(), timeout=8)
+        tui.key("Tab")
+        tui.key("Return")
+        s.wait("Admin's sections", lambda: "Admin · Acme" in tui.screen_text(), timeout=8)
+        for _ in range(4):
+            tui.key("Down")
+        tui.key("Return")
+        s.wait("Channels", lambda: "#archive-me ·" in tui.screen_text() and "Delete…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-600:])
+        tui.key("Return")
+        s.wait("the name asked", lambda: "Delete #archive-me?" in tui.screen_text(), timeout=8)
+        tui.type("archive-me")
+        tui.key("Return")
+        s.wait("the password asked", lambda: "Confirm it's you" in tui.screen_text(), timeout=8)
+        tui.type(PASSWORD)
+        time.sleep(0.5)
+        tui.key("Return")
+        s.wait("#archive-me gone", lambda: "#archive-me ·" not in tui.screen_text() and "#general ·" in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[-600:])
+        tui.shot("admin-channels")
+        tui.key("Escape")
+
     with s.step("TUI: Ctrl+Q quits bob's terminal UI"):
         tui.key("q", mods=["ctrl"])
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)

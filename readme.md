@@ -663,6 +663,18 @@ A channel whose every message is in a topic asks for one when a message
 has none. What is typed is kept as a draft per conversation, in the client
 daemon, while another is open.
 
+**Admin in the terminal UI** (admins and owners): Alt+M › Admin… (Tab,
+Enter from the account dialog; it has no key of its own yet). A list of
+sections, each a dialog of rows: People (Manage…: role, devices, a
+password or a bot's token, deactivate), Invites (Create invite…: the code
+shown once; Revoke), Roles, Groups, Channels (Delete…: the name typed
+back), Bridges (each with its status; New bridge…: the connector's own
+form; Edit…, Pause, Retry, Test, Remove…; Authorize… prints Mastodon's
+address), Imports (owners: an export's path), Agents (the token with the
+`claude mcp add` line), Server. Changes like a role, a password, a token,
+a bridge's credentials or a channel's delete ask your password first
+(it holds five minutes). The sign-in screen has **I have an invite…**.
+
 # the web UI
 `comms-chat-team-wui` serves it on `127.0.0.1:7482`, with the client
 daemon serving.
@@ -741,6 +753,13 @@ unread one, Escape leaves a thread or a topic; a message's "Reply in
 thread" starts a thread.
 
 ![the web UI](docs/screenshots/web-thread.png)
+
+**Admin in the web UI** (admins and owners): the sidebar's Admin opens a
+page in place of the chat, its sections on the left (← Back to chat, or
+Escape): the same sections as the terminal's and the desktop's, bridges
+as cards with their status, Authorize in the browser… opening Mastodon's
+page in a new tab, an import's file chosen in the browser. The sign-in
+form has **I have an invite…**.
 
 # the desktop UI
 With the client daemon serving:

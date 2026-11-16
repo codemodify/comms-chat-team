@@ -1113,3 +1113,49 @@ the server's token-less list; TestSmoke's delete step. Nothing new to fuzz
   at the commit before the last, gate10 01:50; the VM part at the last,
   gate11 01:53, every step).
 - Follow-up c561ec4: no Delete channel on #general (DMs never had it); after the open channel is deleted the window goes to #general by name (generalOr), else the first channel. Gate PASS at c561ec4 (02:03, tests, build and every VM step).
+
+## Admin in the TUI and the WUI, 2026-11-16 (the owner, overnight)
+The owner approved the web UI and the TUI getting the GUI's admin
+features, following internal/gui's Admin page and bridge editor.
+
+- **TUI** (internal/tui/admin.go, 75f65a1): Alt+M › Admin… (beside Name…,
+  so Tab, Enter; **no key of its own: proposed Alt+G "Admin", for the
+  owner's review**). Sections as dialogs of rows (a line, its buttons):
+  People (Manage…), Invites (Create invite…, Enter for the default; the
+  code shown once), Roles, Groups, Channels (Delete…, name typed back),
+  Bridges (status, New bridge… over Connectors' forms, Edit…, Pause,
+  Retry, Test, Remove…, Authorize… prints the address), Imports (owners,
+  a path), Agents (token + claude line), Server. `sensitive` asks the
+  password (Confirm it's you), keeps the grant, asks again on ErrReauth.
+  Sign-in: I have an invite… (signin.go askInvite). Tests: TestAdmin,
+  TestAdminByKeys, TestSignInWithAnInvite; the test stack now runs the
+  bridges' host over the fake connector.
+- **WUI** (web/src/main.ts "Admin", a145400): the sidebar's Admin (id
+  `admin`) → a page (`.admin`, nav `.admin-nav` with `data-section`, ←
+  Back to chat `#admin-back`, Escape), the same sections; bridges as
+  `.bridge-card[data-bridge=<channel>]`; the editor `dialog.bridge-editor`
+  (`#bridge-platform`, inputs `[data-key=…]`, `#bridge-channel`,
+  `#bridge-new-channel`); Channels' `[data-channel=…]` Delete…
+  (`#delete-name`); Invites' `#invite-create`, the code in `#shown-once`.
+  Authorize opens Mastodon's page in a new tab. Sign-in:
+  `#signin-invite` → `#invite-code`, `#invite-handle`, `#invite-name`,
+  `#invite-password`, `#invite-again`. Test: webui TestThePageHasAdmin.
+- **Gate**: TestSmoke adds ana's TUI Admin steps (an invite made and
+  redeemed on dee's TUI sign-in screen; a feed bridge added, edited,
+  removed against the loopback feed; #feeds deleted with its name typed
+  back and her password); e2e/tty_test.go redacts codes and tokens from
+  any screen it prints or saves. vm.py adds: ana's page Admin (People,
+  an invite; eve's page redeems it with I have an invite…; a feed bridge
+  added, edited, removed against a loopback feed in the VM, python's
+  http.server on 7510; #feeds-web deleted), bob (made an admin) in the TUI
+  by keys: Admin, an invite, #archive-me deleted.
+- **Fixed on the way** (bf6be51): bridge-feed sent the first feed's
+  validators to a second address after an edit (python's http.server
+  answered 304, nothing came); the cursor names its address now.
+- **The gate after bf6be51: PASS** (tests 73 s, build 12 s, VM 576 s with
+  desk's lock wait; 43 VM steps ok). Earlier runs: a page screenshot
+  while a modal dialog is open hangs desk's Chromium (no shots then);
+  one run's TestGUI and GUI release-notes step failed once and passed in
+  the next run (the GUI session's; told to the coordinator).
+- **Commits**: 75f65a1 (TUI), a145400 (WUI), bf6be51 (feed), and this
+  section's commit (TestSmoke, tty redaction, vm.py, docs).

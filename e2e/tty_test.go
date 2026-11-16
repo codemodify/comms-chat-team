@@ -7,6 +7,7 @@ package e2e
 // office-calculator's e2e; goframework R236 asks apptest for it (until then, a copy per app).
 
 import (
+	"regexp"
 	"errors"
 	"fmt"
 	"io"
@@ -136,12 +137,12 @@ func (thisRef *tty) waitUntil(t testing.TB, step string, timeout time.Duration, 
 		select {
 		case <-thisRef.ended:
 			thisRef.save("failed-" + step)
-			t.Fatalf("%s: %s: the program ended; the screen:\n%s", thisRef.name, step, screen)
+			t.Fatalf("%s: %s: the program ended; the screen:\n%s", thisRef.name, step, redacted(screen))
 		default:
 		}
 		if time.Now().After(deadline) {
 			thisRef.save("failed-" + step)
-			t.Fatalf("%s: %s: not within %v; the screen:\n%s", thisRef.name, step, timeout, screen)
+			t.Fatalf("%s: %s: not within %v; the screen:\n%s", thisRef.name, step, timeout, redacted(screen))
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -163,7 +164,7 @@ func (thisRef *tty) click(t testing.TB, text string) {
 	t.Helper()
 	column, row, found := thisRef.where(text)
 	if !found {
-		t.Fatalf("%s: no %q on the screen:\n%s", thisRef.name, text, thisRef.text())
+		t.Fatalf("%s: no %q on the screen:\n%s", thisRef.name, text, redacted(thisRef.text()))
 	}
 	x, y := column+len([]rune(text))/2+1, row+1
 	thisRef.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", x, y))
@@ -182,8 +183,8 @@ func (thisRef *tty) save(step string) {
 		return
 	}
 	base := filepath.Join(folder, thisRef.name+"-"+step)
-	os.WriteFile(base+".html", []byte(thisRef.screen.HTML()), 0o644)
-	os.WriteFile(base+".txt", []byte(thisRef.text()+"\n"), 0o644)
+	os.WriteFile(base+".html", []byte(redacted(thisRef.screen.HTML())), 0o644)
+	os.WriteFile(base+".txt", []byte(redacted(thisRef.text())+"\n"), 0o644)
 }
 
 // quit ends the program with keys, and fails when it does not end.
@@ -199,3 +200,10 @@ func (thisRef *tty) quit(t testing.TB, keys string) {
 		t.Errorf("%s: ended with %d (%v)", thisRef.name, code, err)
 	}
 }
+
+// secretsShown are what a screen may show that no log or file keeps: an
+// invite's code, a device's token.
+var secretsShown = regexp.MustCompile(`cct-inv-[a-z2-7]+|cct_[A-Za-z0-9_-]+`)
+
+// redacted is a screen without its secrets.
+func redacted(screen string) string { return secretsShown.ReplaceAllString(screen, "<secret>") }
