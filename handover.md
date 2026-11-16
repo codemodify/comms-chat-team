@@ -1177,3 +1177,8 @@ features, following internal/gui's Admin page and bridge editor.
 - Tests: TestAdmin (pages from Settings), TestAdminByKeys,
   TestSettingsWithoutAdmin; TestSmoke and vm.py reach Admin through
   Settings.
+- Commits: e4275f2 (Settings), 85dce92 (TestSmoke's move step waits no
+  longer on a commit nobody makes). **The gate after 85dce92: PASS**
+  (tests, build 14 s, VM 170 s). Seen on the way: TestGUI's "#customer-
+  feedback made and open" failed 1 run in 4 under -race (internal/gui,
+  the GUI session's: told to the coordinator).
