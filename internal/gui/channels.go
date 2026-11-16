@@ -61,7 +61,7 @@ func (thisRef *GUI) newChannel(groupID string) {
 	if !thisRef.state.Known {
 		return
 	}
-	name := widgets.NewTextField("", "e.g. customer-feedback", nil)
+	name := widgets.NewTextField("", "e.g. #customer-feedback", nil)
 	name.SetAccessibleName("Channel name")
 	exists := widgets.NewLabel("")
 	exists.Tone, exists.Scale = widgets.ToneWarning, 0.9
@@ -71,8 +71,8 @@ func (thisRef *GUI) newChannel(groupID string) {
 	name.OnChange = func(typed string) {
 		s := channelSlug(typed)
 		slug.SetText("")
-		if s != "" && s != strings.TrimPrefix(strings.TrimSpace(typed), "#") {
-			slug.SetText("It will be #" + s)
+		if s != "" {
+			slug.SetText("#" + s)
 		}
 		found := false
 		for _, c := range thisRef.state.Channels {
@@ -145,9 +145,8 @@ func (thisRef *GUI) newChannel(groupID string) {
 		}()
 	}
 	name.OnSubmit = func(string) { create() }
-	nameBox := widgets.NewFieldBox([]widget.Component{widgets.NewLabel("#")}, name, nil)
 	body := widgets.NewColumn(
-		labelled("Name", widgets.NewColumn(nameBox, slug, exists).WithGap(4)),
+		labelled("Name", widgets.NewColumn(name, slug, exists).WithGap(4)),
 		labelled("What it's for", purpose),
 		labelled("Who can find it", widgets.NewColumn(who, whoLine).WithGap(4)),
 		labelled("How conversations work", mode),

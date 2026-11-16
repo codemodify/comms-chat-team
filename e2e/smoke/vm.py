@@ -152,7 +152,8 @@ def smoke(s):
         gui.shot("main")
     with s.step("GUI: Ctrl+N makes #general"):
         gui.key("n", mods=["ctrl"])
-        s.wait("the channel name field", lambda: gui.find("Channel name"), timeout=8)
+        s.wait("the channel name field focused", lambda: gui.find("Channel name") and "focused" in gui.find("Channel name")[0]["states"], timeout=8,
+               seen=lambda: gui.find("Channel name"))
         gui.type("general")
         gui.key("Return")
         s.wait("#general open", lambda: has_text(gui, "# general"), timeout=10, seen=lambda: gui.texts()[:30])

@@ -510,7 +510,10 @@ func TestGUI(t *testing.T) {
 
 	// New channel: its name made a slug as typed.
 	w.shortcut("ctrl+n")
-	w.waitFor("the dialog", func() bool { return w.session.Host.Overlay() != nil })
+	w.waitFor("the dialog, the keyboard in its name field", func() bool {
+		f, ok := w.session.Host.Focus().(interface{ AccessibleName() string })
+		return w.session.Host.Overlay() != nil && ok && f.AccessibleName() == "Channel name"
+	})
 	w.session.Type("Customer Feedback")
 	w.shot("9-new-channel.png")
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})

@@ -901,3 +901,39 @@ Not run: tools/e2e scripts, pretry.py's VM part, a real Mastodon.
   a new bridge (remove, add).
 - goframework: R215 (the seal helper) now has two users in this app (the
   two-step keys, the bridges' credentials, each its own HKDF purpose).
+
+## The desktop UI redesigned, 2026-11-15 (the owner's approval; design phases 1-6)
+The approved design (design.md and mockups.html, in the coordinator's
+scratchpad's chat-team-redesign/) built in internal/gui; the TUI and WUI
+untouched. Commits: 0390da9 (phases 1-5), b8e1440 (phase 6, over the API
+round's clientapi 0.4.0).
+- **Layout of internal/gui:** shell.go (title bar in the caption: org,
+  search, Admin, gear; the problem strip; views and the details panel;
+  Escape's back(); Ctrl+K), sidebar.go (sections with header buttons, row
+  painting, the mute bell, the user's card and its popover), conversation.go
+  (header, composer: Enter a new line, Shift+Enter sends; entries, sending),
+  transcript.go (the transcript, its hover bar, drawn reaction chips),
+  messages.go (what is done to a message, links, edit in place, confirms),
+  topics.go (a topics channel's topic list), details.go (thread, threads,
+  members, files, About), channels.go (new channel, Browse, new message),
+  search.go, settings.go, admin.go and bridges.go (Admin), popover.go,
+  paint.go (faces, avatars, pills, cards, one-click lists), root.go (keys).
+- **Keys:** every key of the old menus kept; new: Ctrl+, Ctrl+I,
+  Ctrl+Shift+J, Shift+Enter (the owner's list); menu mnemonics gone.
+  The composer offers Ctrl/Alt keys to the window first (composerArea).
+- **App-side stand-ins** until goframework's widgets land (the redesign's
+  F1-F8, the widgets agent's rows in app-requests.md): the hover bar
+  placed from where the transcript drew each entry (transcript.boxes), a
+  popover on the popup layer (popover.go), an emoji grid (messages.go
+  pickable), drawn reaction chips and avatars, the nearest icons (IconKey
+  for Admin, IconSearch for explore). Swap each as its widget lands.
+- **Tests:** TestGUI (the whole conversation flow by keys), 
+  TestPresenceStatusAndSettings, TestSignInScreen, TestAppearance (a real
+  headless window with the title bar), TestAdmin. Pictures with
+  COMMS_CHAT_TEAM_SHOTS=<folder> (the tests import desktop-ui-text-complex
+  so emoji draw as in the program).
+- **The gate:** e2e/smoke/vm.py's GUI steps rewritten for the new flows
+  (Shift+Enter sends, the topic field, the people picker, the title bar's
+  search, ana's card for do not disturb, Ctrl+I About and members, Browse,
+  Ctrl+K, Admin, Settings › Appearance).
+- **Next:** adopt F1-F8 as they land; the owner tries it.
