@@ -139,6 +139,14 @@ func (thisRef *GUI) Take(_ context.Context, update clientapi.Update) {
 			thisRef.notify(note.Title, note.Body, func() { thisRef.openMessage(m) })
 		})
 	}
+	if update.Kind == clientapi.ServerEvent && update.Event != nil &&
+		(update.Event.Kind == chatapi.BridgeChanged || update.Event.Kind == chatapi.BridgeRemoved) {
+		thisRef.post(func() {
+			if thisRef.adminOpen && adminSections[max(0, thisRef.adminList.Selected)].key == "bridges" {
+				thisRef.drawAdmin()
+			}
+		})
+	}
 	thisRef.requestReload()
 }
 

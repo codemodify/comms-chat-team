@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
@@ -30,6 +31,7 @@ type exploreState struct {
 	exploreNone  *widgets.Label
 	exploreJoin  *widgets.Button
 	exploreHover *exploreList
+	directory    map[string]chatapi.DirectoryEntry // the server's directory: members and last activity of each channel
 }
 
 // channelSlug is a channel's name as typed made one: lower case, words
@@ -227,6 +229,19 @@ func (thisRef *GUI) openExplore() {
 	thisRef.showView(viewExplore)
 	thisRef.exploreQuery.SetText("")
 	thisRef.drawExplore()
+	go func() {
+		entries, err := thisRef.client.Directory(thisRef.ctx, chatapi.DirectoryQuery{Archived: true, Limit: 1000})
+		if err != nil {
+			return
+		}
+		thisRef.post(func() {
+			thisRef.directory = map[string]chatapi.DirectoryEntry{}
+			for _, e := range entries {
+				thisRef.directory[e.Channel.ID] = e
+			}
+			thisRef.exploreList.Invalidate()
+		})
+	}()
 	thisRef.drawSidebar()
 	thisRef.focus(thisRef.exploreQuery)
 }
@@ -320,8 +335,15 @@ func (thisRef *GUI) paintExplore(ctx *paint2d.Context, b paint2d.Rect, i int, st
 	if c.Purpose != "" {
 		line = append(line, c.Purpose)
 	}
-	if n := len(c.Members); n > 0 {
+	n := len(c.Members)
+	if e, ok := thisRef.directory[c.ID]; ok {
+		n = e.Members
+	}
+	if n > 0 {
 		line = append(line, fmt.Sprintf("%d %s", n, plural(n, "member", "members")))
+	}
+	if e, ok := thisRef.directory[c.ID]; ok && !e.LastActive.IsZero() {
+		line = append(line, "active "+live.Ago(e.LastActive, time.Now()))
 	}
 	if g := thisRef.groupName(c.GroupID); g != "" {
 		line = append(line, g)

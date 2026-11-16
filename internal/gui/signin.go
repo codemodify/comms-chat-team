@@ -59,10 +59,11 @@ func newSignInScreen(gui *GUI) *signInScreen {
 	}
 	thisRef.codeRow = field("Code", thisRef.code)
 	thisRef.codeRow.SetVisible(false)
-	help := widgets.NewLabel("The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, or with a token your server's admin gave you.")
+	help := widgets.NewLabel("The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, with an invite your server's admin gave you, or with a bot's token.")
 	help.Wrap = true
 	signIn := widgets.NewButton("Sign in", thisRef.submit)
-	buttons := widgets.NewRow(signIn, widgets.NewButton("Use a token…", thisRef.askToken)).WithGap(8)
+	signIn.Primary = true
+	buttons := widgets.NewRow(signIn, widgets.NewButton("I have an invite…", thisRef.askInvite), widgets.NewButton("Use a token…", thisRef.askToken)).WithGap(8)
 	card := widgets.NewColumn(widgets.NewTitle("Sign in to comms-chat-team"), help, field("Server", thisRef.server), field("Handle", thisRef.handle),
 		field("Password", thisRef.secret), thisRef.codeRow, buttons, thisRef.providers, thisRef.passkeys, thisRef.message).WithGap(12).WithPadding(40, 40, 40, 40)
 	thisRef.root = widgets.NewColumn().WithGap(0)
@@ -235,4 +236,50 @@ func (thisRef *signInScreen) askToken() {
 			return err
 		})
 	})
+}
+
+// askInvite redeems an invite's code: the account is made with the handle,
+// name and password asked, and signed in.
+func (thisRef *signInScreen) askInvite() {
+	server := strings.TrimSpace(thisRef.server.Text)
+	if server == "" {
+		thisRef.say("Give the server first.")
+		thisRef.gui.focus(thisRef.server)
+		return
+	}
+	g := thisRef.gui
+	code := widgets.NewTextField("", "cct-inv-…", nil)
+	code.SetAccessibleName("Invite code")
+	handle := widgets.NewTextField("", "the handle you want (unless the invite names one)", nil)
+	handle.SetAccessibleName("Handle")
+	name := widgets.NewTextField("", "your name, as others see it", nil)
+	name.SetAccessibleName("Name")
+	password := widgets.NewSecretField("a new password, eight characters at least")
+	password.SetAccessibleName("New password")
+	again := widgets.NewSecretField("the password again")
+	again.SetAccessibleName("New password again")
+	join := func() {
+		a, b := password.Bytes(), again.Bytes()
+		same := string(a) == string(b)
+		in := clientapi.SignIn{Server: server, Invite: strings.TrimSpace(code.Text), Handle: strings.TrimPrefix(strings.TrimSpace(handle.Text), "@"),
+			Name: strings.TrimSpace(name.Text), Password: string(a)}
+		clear(a)
+		clear(b)
+		password.Wipe()
+		again.Wipe()
+		if in.Invite == "" || !same {
+			g.toast("Give the invite's code, and the same password twice.")
+			return
+		}
+		g.close()
+		thisRef.run("Making your account…", func(ctx context.Context) error {
+			_, err := g.client.SignIn(ctx, in)
+			return err
+		})
+	}
+	again.OnSubmit = func(*widgets.SecretField) { join() }
+	ok := widgets.NewButton("Join", join)
+	ok.Primary = true
+	body := widgets.NewColumn(labelled("Invite code", code), labelled("Handle", handle), labelled("Name", name), labelled("Password", password), again).WithGap(10)
+	g.dialog("Join with an invite", widgets.NewWidthBox(420, body), code, widgets.NewButton("Cancel", g.close), ok)
 }

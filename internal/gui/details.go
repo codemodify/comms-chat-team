@@ -31,9 +31,10 @@ type detailsState struct {
 	aboutPage *widgets.FlexBox
 	aboutKey  string // what the About page was drawn from
 
-	memberRows  []chatapi.User // the members list's rows
-	memberList  *clickList
-	memberQuery *widgets.TextField
+	memberRows   []chatapi.User // the members list's rows
+	memberList   *clickList
+	memberQuery  *widgets.TextField
+	removeMember *widgets.Button
 
 	fileRows []fileRow
 	fileList *clickList
@@ -116,7 +117,9 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	thisRef.memberList.SetAccessibleName("Members")
 	addPeople := widgets.NewButton("Add people…", thisRef.addMembers)
 	addPeople.Icon = style.IconPlus
-	membersTop := widgets.NewColumn(thisRef.memberQuery, addPeople).WithGap(8).WithPadding(16, 12, 16, 8)
+	thisRef.removeMember = widgets.NewButton("Remove from channel", thisRef.removeSelectedMember)
+	thisRef.removeMember.Tip = "Take the member selected out of the channel"
+	membersTop := widgets.NewColumn(thisRef.memberQuery, widgets.NewRow(addPeople, thisRef.removeMember).WithGap(8)).WithGap(8).WithPadding(16, 12, 16, 8)
 	membersPage := widgets.NewColumn(membersTop).WithGap(0)
 	membersPage.AddFlex(thisRef.memberList, 1)
 
@@ -129,7 +132,7 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	thisRef.fileList.Frameless, thisRef.fileList.RowHeight, thisRef.fileList.DisableTypeAhead = true, 46, true
 	thisRef.fileList.RowPaint = thisRef.paintFile
 	thisRef.fileList.SetAccessibleName("Files")
-	filesNote := widgets.NewLabel("The files of the messages read so far, newest first. A click saves one to Downloads.")
+	filesNote := widgets.NewLabel("Newest first. A click saves one to Downloads.")
 	filesNote.Tone, filesNote.Wrap, filesNote.Scale = widgets.ToneMuted, true, 0.92
 	filesPage := widgets.NewColumn(widgets.NewPad(16, filesNote)).WithGap(0)
 	filesPage.AddFlex(thisRef.fileList, 1)
@@ -301,6 +304,8 @@ func (thisRef *GUI) drawMembers() {
 		}
 		return strings.Compare(strings.ToLower(nameOf(a)), strings.ToLower(nameOf(b)))
 	})
+	me := thisRef.state.Me
+	thisRef.removeMember.SetVisible(!c.Direct && (me.Role.Admin() || c.CreatedBy == me.ID))
 	thisRef.memberList.Count = len(thisRef.memberRows)
 	thisRef.memberList.RequestLayout()
 	thisRef.memberList.Invalidate()
@@ -393,6 +398,43 @@ func (thisRef *GUI) addMembers() {
 // --- the files
 
 func (thisRef *GUI) drawFiles() {
+	c := thisRef.current()
+	if c == nil {
+		return
+	}
+	id := c.ID
+	go func() {
+		page, err := thisRef.client.ChannelFiles(thisRef.ctx, chatapi.FilesQuery{ChannelID: id, Limit: 200})
+		thisRef.post(func() {
+			if err != nil || id != thisRef.channel || thisRef.panel != panelFiles {
+				if err != nil {
+					thisRef.drawLoadedFiles()
+				}
+				return
+			}
+			thisRef.fileRows = thisRef.fileRows[:0]
+			for _, f := range page.Files {
+				m := thisRef.seen[f.MessageID]
+				m.ID, m.AuthorID, m.ChannelID, m.TopicID = f.MessageID, f.AuthorID, id, f.TopicID
+				if m.Created.IsZero() {
+					m.Created = f.File.Created
+				}
+				if !slices.ContainsFunc(m.Files, func(x chatapi.File) bool { return x.ID == f.File.ID }) {
+					m.Files = append(m.Files, f.File)
+				}
+				thisRef.seen[f.MessageID] = m
+				thisRef.fileRows = append(thisRef.fileRows, fileRow{file: f.File, message: m})
+			}
+			thisRef.fileList.Count = len(thisRef.fileRows)
+			thisRef.fileList.RequestLayout()
+			thisRef.fileList.Invalidate()
+		})
+	}()
+}
+
+// drawLoadedFiles lists the files of the messages read, when the server's
+// listing cannot be had.
+func (thisRef *GUI) drawLoadedFiles() {
 	thisRef.fileRows = thisRef.fileRows[:0]
 	for i := len(thisRef.messages) - 1; i >= 0; i-- {
 		m := thisRef.messages[i]
@@ -644,4 +686,22 @@ func (thisRef *personRow) Paint(ctx *paint2d.Context) {
 	b.Min.X -= dip(thisRef, 16)
 	b.Max.X += dip(thisRef, 16)
 	thisRef.gui.paintPerson(ctx, thisRef.Look(), b, thisRef.user, 0)
+}
+
+// removeSelectedMember takes the member selected out of the channel open,
+// once asked.
+func (thisRef *GUI) removeSelectedMember() {
+	c := thisRef.current()
+	i := thisRef.memberList.Selected
+	if c == nil || i < 0 || i >= len(thisRef.memberRows) {
+		thisRef.toast("Select a member first.")
+		return
+	}
+	u := thisRef.memberRows[i]
+	id, name := c.ID, c.Name
+	thisRef.confirm(anchorOf(thisRef.removeMember), "Remove "+nameOf(u)+" from #"+name+"?", "They can be added again.", "Remove", func() {
+		thisRef.background(func(ctx context.Context) error {
+			return thisRef.client.RemoveMembers(ctx, chatapi.Members{ChannelID: id, UserIDs: []string{u.ID}})
+		}, "Not removed", nameOf(u)+" is out of #"+name+".")
+	})
 }
