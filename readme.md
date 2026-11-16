@@ -558,6 +558,21 @@ A deleted message disappears from the UIs, unless it started a thread
 with replies left (a stub keeps the thread reachable); a topic, or a
 thread, whose messages are all deleted is removed.
 
+# deleting a channel or a topic
+Beside archiving (which keeps everything, read-only), a channel can be
+deleted for good, by its creator or an admin who re-authenticates: its
+messages, threads, topics, reactions, edits, mentions, read state, search
+entries and files (off the server's disk, unless another file has the same
+bytes) go; an audit entry stays (who, which, when; no content). Never
+#general, a direct conversation, or a bridged channel (remove its bridge
+first). A topic is deleted the same way by its starter, the channel's
+creator or an admin (a thread: its replies; the message it started stays).
+
+```sh
+bin/comms-chat-team-server topic delete --channel support --title "Old ticket"
+bin/comms-chat-team-server channel delete --name scratch
+```
+
 # direct messages
 A direct conversation is of two to nine people, private, and keeps its
 people: opened again by any of them it is the same one. Ctrl+O in every UI

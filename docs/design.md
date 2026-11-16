@@ -320,6 +320,15 @@ last resort and is named here.
 - A deleted message is not shown, unless it started a thread with replies
   left (a stub); a topic or thread left with tombstones only is removed.
 
+### D19. Deleting for good (2026-11-16, the owner)
+- Channels and topics can be deleted with all their content, beside
+  archiving: every row, the search entries, the kept events that told
+  them, and the files' bytes no other file shares; an audit entry (no
+  content) stays. A channel by its creator or an admin with a
+  re-authentication; a topic by its starter, the channel's creator or an
+  admin. Never #general, a direct conversation, or a bridged channel
+  (its bridge removed first).
+
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.

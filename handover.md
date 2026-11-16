@@ -1044,3 +1044,48 @@ TestMoveToTopicThroughTheDaemon; server's token-less list; TestSmoke's
   so the gate's pictures show the reactions, the quick reactions and the
   picker's emoji as boxes; a desktop with an emoji face (Noto Color Emoji)
   draws them.
+
+## Deleting a channel or a topic for good, 2026-11-16 (the owner)
+Commit 6446a8e (chatapi and clientapi 0.6.0; the TypeScript stub and the
+WUI's bundle regenerated, the page unchanged; schema 15).
+
+### For the GUI
+- `DeleteChannel(chatapi.ChannelDelete{ID, Reauth})`: offer it (beside
+  Archive, in About's danger zone) to the channel's creator and to admins;
+  it wants a Reauthenticate grant (ErrReauth: ask the password, as for the
+  admin calls). Refused (ErrInvalid) for #general, a direct conversation
+  and a bridged channel ("remove its bridge first": point to Admin ›
+  Bridges); ErrForbidden for anyone else. Confirm first: nothing brings it
+  back (messages, threads, files on the server's disk).
+- `DeleteTopic(topicID)`: its starter (Topic.CreatedBy), the channel's
+  creator, admins; no grant. A thread's delete removes its replies; the
+  message it started stays. Refused in a bridged channel.
+- Events: `ChannelDeleted` (Event.Channel holds only the ID): drop the
+  channel and everything of it at once (if it is open, go to #general);
+  `TopicDeleted` (Event.Topic: ID, ChannelID, RootID): drop the topic and
+  its messages (a thread: its replies and the root's "n replies").
+  The daemon's State and caches follow by themselves.
+
+### Decisions
+- Bridged channels: refused until the bridge is removed (RemoveBridge
+  drops the platform's mapping and the queue; then the channel is an
+  ordinary one).
+- #general is the org's default channel (`core.DefaultChannel`), never
+  deleted; direct conversations are their people's, not deleted.
+- Gone for good: messages (with their FTS entries, by the index's
+  trigger), revisions, reactions, mentions, message_files, files rows and
+  the blobs no other file row shares (same bytes, one blob), topics,
+  reads, notify_levels, members, the channel's kept events (a topic's: by
+  their payload's topic ID). Kept: the audit table (when, user, device,
+  action, target ID) and a line in the server's log.
+- From the server's command line, a delete reaches connected clients at
+  the running server's next commit, as every command's change does.
+
+### Commands
+`channel delete --name x [--yes]`, `topic delete --channel x --title t
+[--yes]` (asks to type yes without --yes).
+
+### Tests
+core TestDeleteChannel, TestDeleteTopic; clientd TestDeleteThroughTheDaemon;
+the server's token-less list; TestSmoke's delete step. Nothing new to fuzz
+(no parser). `go test -race ./...`, vet on four systems: pass.
