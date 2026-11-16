@@ -33,9 +33,9 @@ func TestSignInScreen(t *testing.T) {
 	w.waitFor("the chat", func() bool { return !w.gui.signingIn && w.gui.title.Text == "# general" })
 }
 
-// TestAccountAndChannel: presence and typing, the account dialog, the
-// channel settings' notifications, do-not-disturb in the status bar.
-func TestAccountAndChannel(t *testing.T) {
+// TestPresenceStatusAndSettings: presence and typing, the user's own card
+// and its popover, do-not-disturb, muting, every section of Settings.
+func TestPresenceStatusAndSettings(t *testing.T) {
 	s := newStack(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -53,7 +53,7 @@ func TestAccountAndChannel(t *testing.T) {
 	}
 	w.waitFor("bob online in the direct conversations", func() bool {
 		for i := range w.gui.rows {
-			if strings.Contains(w.gui.rowText(i), "● Bob Smith") || strings.Contains(w.gui.rowText(i), "● bob") {
+			if strings.Contains(w.gui.rowText(i), "Bob Smith, online") {
 				return true
 			}
 		}
@@ -62,26 +62,20 @@ func TestAccountAndChannel(t *testing.T) {
 	if err := bobServer.Typing(ctx, chatapi.Typing{ChannelID: s.general.ID}); err != nil {
 		t.Fatal(err)
 	}
-	w.waitFor("bob typing", func() bool { return w.gui.typingLine.Text == "@bob is typing…" })
+	w.waitFor("bob typing", func() bool { return w.gui.typingLine.Text == "Bob Smith is typing…" })
 	w.shot("typing.png")
 
-	w.gui.account()
-	w.waitFor("the account dialog", func() bool { return w.session.Host.Overlay() != nil })
+	w.gui.accountPopover()
+	w.waitFor("the account popover", func() bool { return w.session.Host.Popup() != nil })
 	w.shot("account.png")
-	w.gui.close()
-	w.waitFor("the account dialog closed", func() bool { return w.session.Host.Overlay() == nil })
-
-	w.gui.channelSettings()
-	w.waitFor("the channel's settings", func() bool { return w.session.Host.Overlay() != nil })
-	w.shot("channel.png")
-	w.gui.close()
+	w.gui.pop.close()
 
 	if err := w.gui.client.SetNotify(ctx, chatapi.ChannelNotify{ChannelID: s.general.ID, Level: chatapi.NotifyNone}); err != nil {
 		t.Fatal(err)
 	}
 	w.waitFor("#general muted", func() bool {
 		for i := range w.gui.rows {
-			if strings.Contains(w.gui.rowText(i), "general  (muted)") {
+			if strings.Contains(w.gui.rowText(i), "general, muted") {
 				return true
 			}
 		}
@@ -90,5 +84,18 @@ func TestAccountAndChannel(t *testing.T) {
 	if err := w.gui.client.SetDoNotDisturb(ctx, chatapi.DoNotDisturb{On: true}); err != nil {
 		t.Fatal(err)
 	}
-	w.waitFor("do not disturb in the status bar", func() bool { return len(w.gui.status.Parts()) > 0 && strings.Contains(w.gui.status.Parts()[0], "do not disturb") })
+	w.waitFor("do not disturb on the card", func() bool { return w.gui.me.status() == "Do not disturb" })
+
+	for _, section := range settingsSections {
+		if section.key == "appearance" {
+			continue // TestAppearance, with an application
+		}
+		w.gui.openSettings(section.key)
+		w.waitFor("Settings › "+section.title, func() bool { return w.session.Host.Overlay() != nil && w.gui.settingsList.Selected >= 0 })
+		w.session.Run()
+		time.Sleep(50 * time.Millisecond) // the section's reading
+		w.session.Run()
+		w.shot("settings-" + section.key + ".png")
+		w.gui.close()
+	}
 }

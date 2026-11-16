@@ -72,11 +72,16 @@ def click_node(gui, name, exact=True, role=None):
 
 def composer(s, gui):
     """The composer focused, as it is after a dialog: else a click on it."""
-    found = s.wait("the composer", lambda: gui.find("Message", "entry"), timeout=8)
+    found = s.wait("the composer", lambda: gui.find("Message"), timeout=8)
     if "focused" not in found[0]["states"]:
-        click_node(gui, "Message", role="entry")
-        s.wait("the composer focused", lambda: "focused" in gui.find("Message", "entry")[0]["states"], timeout=5,
-               seen=lambda: gui.find("Message", "entry"))
+        click_node(gui, "Message")
+        s.wait("the composer focused", lambda: "focused" in gui.find("Message")[0]["states"], timeout=5,
+               seen=lambda: gui.find("Message"))
+
+
+def send(gui):
+    """Shift+Enter sends from the desktop UI's composer; Enter is a new line (the owner, 2026-11-15)."""
+    gui.key("Return", mods=["shift"])
 
 
 def shoot(s, gui, name, **options):
@@ -135,10 +140,14 @@ def smoke(s):
         s.program("teamd-bob", "comms-chat-teamd", ["--config", bob_settings, "serve"], home=bob)
         s.wait_port(7491)
 
-    with s.step("GUI: ana's window opens on the org, online", critical=True):
+    with s.step("GUI: ana's window opens on the org, no menu bar, no status bar, no problem strip", critical=True):
         gui = s.gui("gui-ana", "comms-chat-team", ["--config", ana_settings], home=ana)
-        s.wait("the org online", lambda: has_text(gui, "Acme · @ana · ● online"), timeout=20, seen=lambda: gui.texts()[:30])
+        s.wait("the org", lambda: has_text(gui, "Welcome to Acme") and gui.find("Your status and account", exact=False), timeout=20,
+               seen=lambda: gui.texts()[:30])
         gui.dump("main")
+        s.check(not gui.find("Problem"), "a problem strip at the start", [n["name"] for n in gui.find("Problem")])
+        s.check(not [n for n in gui.tree() if n["role"] in ("menu bar", "status bar")], "a menu bar or status bar", "")
+        s.check(gui.find("Settings (Ctrl+,)") and gui.find("Admin", exact=False), "the gear and Admin in the title bar", gui.texts()[:20])
     with s.step("GUI: the first window fits the screen"):
         gui.shot("main")
     with s.step("GUI: Ctrl+N makes #general"):
@@ -192,10 +201,10 @@ def smoke(s):
             s.wait("joined from the command line", lambda: "You are not in #general" not in tui.screen_text(), timeout=10)
             raise AssertionError("Ctrl+J did not join #general (joined with comms-chat-teamd join for the steps after)")
 
-    with s.step("GUI: ana writes in #general, bob's terminal reads it"):
+    with s.step("GUI: ana writes in #general (Shift+Enter sends), bob's terminal reads it"):
         composer(s, gui)
         gui.type("hello from ana")
-        gui.key("Return")
+        send(gui)
         s.wait("in bob's terminal", lambda: "hello from ana" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
     with s.step("TUI: bob answers, ana's window shows it (a screen reader reads it)"):
         tui.type("hi ana, bob here")
@@ -203,15 +212,15 @@ def smoke(s):
         s.wait("in ana's window", lambda: has_text(gui, "hi ana, bob here"), timeout=10)
         shoot(s, gui, "answered")
         tui.shot("general")
-    with s.step("GUI: ana starts a topic (Ctrl+T) and writes its first message; bob's terminal lists it"):
+    with s.step("GUI: ana starts a topic (Ctrl+T: the composer asks its title) and writes its first message; bob's terminal lists it"):
         gui.key("t", mods=["ctrl"])
-        s.wait("the topic field", lambda: gui.find("New topic"), timeout=8)
+        s.wait("the topic field", lambda: gui.find("Topic") and "focused" in gui.find("Topic")[0]["states"], timeout=8,
+               seen=lambda: gui.find("Topic"))
         gui.type("Release")
-        gui.key("Return")
-        s.wait("the new topic", lambda: has_text(gui, "Release (new)"), timeout=8, seen=lambda: gui.texts()[:30])
-        composer(s, gui)
+        gui.key("Return")  # on to the message
+        s.wait("the composer focused", lambda: "focused" in gui.find("Message")[0]["states"], timeout=5)
         gui.type("the release notes are in")
-        gui.key("Return")
+        send(gui)
         s.wait("the topic open", lambda: has_text(gui, "#general  ›  Release") or has_text(gui, "# general  ›  Release"), timeout=10,
                seen=lambda: gui.texts()[:30])
         s.wait("in bob's terminal", lambda: "Release" in tui.screen_text(), timeout=10)
@@ -233,7 +242,7 @@ def smoke(s):
         bob_page.wait("the thread", "document.querySelector('.header h1').textContent.includes('› hello from ana')")
         bob_page.shot("thread")
         bob_page.key("Escape")
-        s.wait("the count in ana's window", lambda: has_text(gui, "1 reply"), timeout=10, seen=lambda: gui.texts()[:40])
+        s.wait("the count under the message in ana's window", lambda: has_text(gui, "1 reply"), timeout=10, seen=lambda: gui.texts()[:40])
     with s.step("web: bob reacts 👍 to ana's message; ana's window shows it"):
         bob_page.wait("ana's message", page_message(bob_page, "hello from ana") + " !== undefined")
         bob_page.eval(page_message(bob_page, "hello from ana") + ".querySelector('.tools button[title=\"React with 👍\"]').click(); true")
@@ -246,11 +255,13 @@ def smoke(s):
         gui.type("a message to edit")
         gui.key("Return")
         bob_page.wait("the message", "document.body.innerText.includes('a message to edit')")
+        composer(s, gui)
         gui.key("Up")
-        s.wait("the edit dialog", lambda: gui.find("Edit message"), timeout=8)
+        s.wait("the editor over the message", lambda: gui.find("Edit message"), timeout=8)
+        shoot(s, gui, "editing")
         gui.key("a", mods=["ctrl"])
         gui.type("a message, edited")
-        gui.key("Return")
+        send(gui)
         bob_page.wait("the edit", "document.body.innerText.includes('a message, edited (edited)')")
     with s.step("web: ana's page opens, sign-in off; she deletes the edited message; bob's page and her window show it gone"):
         s.program("wui-ana", "comms-chat-team-wui", ["--config", ana_settings], home=ana)
@@ -280,32 +291,35 @@ def smoke(s):
         gui.key("o", mods=["ctrl"])
         s.wait("the people field", lambda: gui.find("People"), timeout=8)
         gui.type("@bob")
-        gui.key("Return")
-        s.wait("the conversation", lambda: has_text(gui, "@ Bob"), timeout=10, seen=lambda: gui.texts()[:30])
+        gui.key("Return")  # a token
+        shoot(s, gui, "new-message")
+        gui.key("Return")  # nothing pending: Open
+        s.wait("the conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=10, seen=lambda: gui.texts()[:30])
         composer(s, gui)
         gui.type("are you around?")
-        gui.key("Return")
+        send(gui)
         s.wait("bob told", lambda: "are you around?" in tui.screen_text() and "Direct messages" in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-600:])
         shoot(s, gui, "direct")
         tui.shot("direct")
-    with s.step("GUI: Search (Ctrl+F) finds the topic's message"):
+    with s.step("GUI: Search (Ctrl+F, the title bar's field) shows the topic's message in the conversation's place; Escape goes back"):
         gui.key("f", mods=["ctrl"])
-        s.wait("the search field", lambda: gui.find("Search"), timeout=8)
+        s.wait("the search field focused", lambda: gui.find("Search") and "focused" in gui.find("Search")[0]["states"], timeout=8,
+               seen=lambda: gui.find("Search"))
         gui.type("release")
         gui.key("Return")
         s.wait("one found", lambda: has_text(gui, "1 found."), timeout=10, seen=lambda: gui.texts()[:40])
         gui.dump("search")
         shoot(s, gui, "search")
         gui.key("Escape")
-        s.wait("closed", lambda: not gui.find("Messages found"), timeout=8)
+        s.wait("back in the conversation", lambda: not has_text(gui, "1 found."), timeout=8, seen=lambda: gui.texts()[:30])
     with s.step("TUI: Alt+Down opens the direct conversation, Alt+Up goes back to #general"):
         tui.key("Down", mods=["alt"])
         s.wait("the direct conversation", lambda: "Message ana" in tui.screen_text(), timeout=6, seen=lambda: tui.screen_text()[-400:])
         tui.key("Up", mods=["alt"])
         s.wait("#general", lambda: "Message #general" in tui.screen_text(), timeout=6, seen=lambda: tui.screen_text()[-400:])
     with s.step("TUI: bob mentions ana in #general while she reads her direct conversation: her window marks it, her page counts it"):
-        s.wait("ana in the direct conversation", lambda: gui.find("@ Bob", "heading"), timeout=8, seen=lambda: gui.texts()[:20])
+        s.wait("ana in the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
         page_open(ana_page, "Bob")
         tui.type("@ana the build is green")
         tui.key("Return")
@@ -315,19 +329,52 @@ def smoke(s):
         ana_page.wait("the page's mention badge", "[...document.querySelectorAll('.channel')].some(b => b.textContent.includes('general') && b.querySelector('.badge.mention')?.textContent === '@1')")
         shoot(s, gui, "mentioned")
         ana_page.shot("mentioned")
-    with s.step("GUI: Account › Do not disturb…; bob's terminal sees ana busy"):
-        gui.press("Account", role="menu item")
-        gui.press("Do not disturb…", exact=False)
-        s.wait("the lengths", lambda: gui.find("Off"), timeout=8, seen=lambda: gui.texts()[:30])
+    with s.step("GUI: ana's card › Until I turn it off (do not disturb); bob's terminal sees ana busy"):
+        gui.press("Your status and account", exact=False)
+        s.wait("the lengths", lambda: gui.find("Until I turn it off"), timeout=8, seen=lambda: gui.texts()[:30])
         gui.dump("dnd")
         shoot(s, gui, "dnd")
-        gui.key("Return")
-        s.wait("ana's status bar", lambda: has_text(gui, "do not disturb"), timeout=10, seen=lambda: gui.texts()[:30])
+        gui.press("Until I turn it off")
+        s.wait("ana's card", lambda: gui.find("Do not disturb", exact=False) and any("Do not disturb" in n["name"] for n in gui.find("Your status and account", exact=False)),
+               timeout=10, seen=lambda: [n["name"] for n in gui.find("Your status and account", exact=False)])
         s.wait("ana busy in bob's terminal", lambda: "⊘" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
         tui.shot("ana-busy")
-    with s.step("GUI: Account › Appearance lists the themes, Breeze light chosen, within the screen"):
-        gui.press("Account", role="menu item")
-        gui.press("Appearance…", exact=False)
+    with s.step("GUI: the details panel: Ctrl+I opens About, the header's members button its members; Escape closes it"):
+        gui.press("general", "list item", exact=False)
+        s.wait("#general", lambda: gui.find("# general", "heading"), timeout=8)
+        gui.key("i", mods=["ctrl"])
+        s.wait("About", lambda: gui.find("About", exact=True) and gui.find("Notifications"), timeout=8, seen=lambda: gui.texts()[:40])
+        shoot(s, gui, "about")
+        gui.press("Members", exact=False, role="push button")
+        s.wait("the members", lambda: gui.find("Find a member"), timeout=8, seen=lambda: gui.texts()[:40])
+        shoot(s, gui, "members")
+        gui.key("Escape")
+        s.wait("closed", lambda: not gui.find("Find a member"), timeout=8)
+    with s.step("GUI: Browse channels (explore, Ctrl+Shift+J) lists #general joined; Escape goes back"):
+        gui.key("j", mods=["ctrl", "shift"])
+        s.wait("Browse", lambda: gui.find("Browse channels", "heading") and gui.find("Find a channel"), timeout=8, seen=lambda: gui.texts()[:40])
+        shoot(s, gui, "browse")
+        gui.key("Escape")
+        s.wait("back", lambda: not gui.find("Browse channels", "heading"), timeout=8)
+    with s.step("GUI: Ctrl+K finds the direct conversation and opens it"):
+        gui.key("k", mods=["ctrl"])
+        s.wait("the palette", lambda: gui.find("Commands", exact=False) or gui.find("Jump to a channel or a person", exact=False), timeout=8,
+               seen=lambda: gui.texts()[:30])
+        gui.type("bob")
+        shoot(s, gui, "palette")
+        gui.key("Return")
+        s.wait("the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
+    with s.step("GUI: Admin (the title bar's shield) is a full page with Back to chat"):
+        gui.press("Admin", exact=False, role="push button")
+        s.wait("Admin", lambda: gui.find("Back to chat") and gui.find("Roles", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
+        shoot(s, gui, "admin")
+        gui.key("Escape")
+        s.wait("back to chat", lambda: not gui.find("Back to chat"), timeout=8)
+    with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen, within the screen"):
+        gui.press("Settings (Ctrl+,)")
+        s.wait("Settings", lambda: gui.find("Sign-in and security", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
+        shoot(s, gui, "settings")
+        gui.press("Appearance", "list item", exact=False)
         s.wait("the themes, Breeze light (Plasma 6) the one chosen",
                lambda: any(n["role"] == "table row" and n["name"].startswith("Breeze (Plasma 6),") and "selected" in n["states"] for n in gui.tree()),
                timeout=10, seen=lambda: [n["name"] for n in gui.tree() if "selected" in n["states"]])

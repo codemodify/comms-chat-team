@@ -256,7 +256,7 @@ in the web UI, and a token the admin gave. The daemon keeps the device's
 token in its settings, as `setup` does, and reads the org again when
 another user (or another server) signs in. The UIs never hold the token.
 
-**Account.** The terminal's Alt+M, the desktop's Account menu, the web
+**Account.** The terminal's Alt+M, the desktop's Settings (the gear), the web
 UI's Account button: the user's name, password (set, changed, removed
 holding two passkeys), two-step sign-in (the key as a QR code and as
 text; the recovery codes shown once), providers linked and unlinked,
@@ -268,7 +268,7 @@ ends by idle or lifetime); Account's "Sign this device out" signs the
 device out of the team server.
 
 # channels, presence, notifications
-The terminal's Alt+C, the desktop's Chat › Channel settings, the web UI's
+The terminal's Alt+C, the desktop's About (ⓘ in the conversation's header), the web UI's
 Settings in the conversation's header: a channel's name, purpose,
 archived, members (added by handle), leaving or joining, how the user
 hears of it, and (terminal) the topic open resolved or reopened.
@@ -442,8 +442,10 @@ kept, "(edited)" shown) and delete them (a tombstone stays, its text, its
 edits and its reactions gone), within the limits an admin sets. In the
 terminal, on a message selected with Up and Down in the messages: `+` 👍,
 `r` another emoji, `e` edit, `Delete`; Up in the empty composer edits the
-last message. In the desktop UI the same are in the Conversation menu,
-and Up in the empty composer. In the web UI they are on a message's
+last message. In the desktop UI they are on a message's hover bar (👍 👀
+✅ 🔥, more reactions, reply, edit in place, delete with a question beside
+it, save its files), the reactions a chip each (a click toggles yours),
+"(edited)" a link to the earlier texts, and Up in the empty composer. In the web UI they are on a message's
 hover, the reactions a chip each, and Up in the empty composer.
 
 # direct messages
@@ -619,25 +621,60 @@ thread" starts a thread.
 With the client daemon serving:
 
 ```sh
-bin/comms-chat-team            # Breeze light, until a theme is picked in Account › Appearance
+bin/comms-chat-team            # Breeze light, until a theme is picked in Settings › Appearance
 bin/comms-chat-team --headless shot.png   # paints offscreen once the org is read
 ```
 
 It builds without cgo (`CGO_ENABLED=0`; Wayland and X11 are spoken in Go).
+No menu bar and no status bar (the owner's redesign, 2026-11-15): every
+action sits where the thing it acts on is.
+
+- **The title bar** (the window's caption): the org, the search field
+  (Ctrl+F), **Admin** (admins and owners) and **Settings** (the gear,
+  Ctrl+,) before the caption buttons.
+- **The sidebar**: Channels with **+** (new channel, Ctrl+N) and
+  **explore** (browse and join, Ctrl+Shift+J) on its header, each group
+  with its **+**, Direct messages with its **+** (Ctrl+O); bold while
+  unread, a pill for mentions, dimmed when muted, a bell on the row under
+  the pointer mutes it. At its foot your card: your presence and do not
+  disturb (30 min, 1 hour, 8 hours, until you turn it off), Account and
+  security, Sign out.
+- **The conversation**: its header names it (a topic as `# support ›
+  Billing`, with Resolve and rename) and opens the details panel on the
+  right: threads (or topics), members, files, About (name and purpose
+  edited in place, notifications, members, More: group, conversations,
+  read receipts; Leave and Archive). A message's thread opens there too,
+  with its own composer. A channel that keeps every message in a topic
+  opens on its topic list (Open, Resolved, All; New topic, Ctrl+T).
+- **The composer**: Enter is a new line, **Shift+Enter sends**; attach
+  (Ctrl+U, or drop files), emoji, files as chips; in a bridged channel
+  Internal note or Public on the platform (Ctrl+P). A message not sent
+  says so on itself with Retry and Discard (Alt+R, Alt+X).
+- **Search** shows its results in the conversation's place; **Browse
+  channels** previews a channel before you join (Ctrl+J).
+- **Settings**: profile, sign-in and security (password, two-step,
+  providers, passkeys), devices, notifications, privacy (read receipts),
+  appearance, about.
+- **Admin**: a full page with Back to chat: people and roles, groups (new,
+  rename, describe), channels; invites, bridges, imports, agents and the
+  server's settings come with the server's admin calls.
+- A problem (the daemon or the server unreachable, catching up) shows in a
+  strip under the title bar while it lasts.
+
+Keys: Ctrl+K jumps to a channel or a person, Alt+Up, Alt+Down and Alt+A go
+through the channels, Ctrl+R (or Return on a message selected with Up and
+Down) replies in its thread, Ctrl+Shift+Y 👍, Ctrl+Shift+R more reactions,
+Ctrl+Shift+E edit, Ctrl+Shift+D delete, Ctrl+Shift+S save its files,
+Ctrl+Shift+A approve an agent's message, Ctrl+I the details panel, Escape
+steps back (a popover, the panel, search or browse, Admin, a topic).
+
 Its look is **Breeze light** by default, whatever the look every
-desktop-ui program shares (look.json) says. Account › Appearance lists
-every theme goframework has (desktop-ui-themes-all, about 7 MB of the
-program's 26 MB) and a pick applies at once to this window alone, kept in
-`comms-chat-team-gui-theme.json` in the settings folder
-(`~/.config/comms-chat-team/` on Linux); "Use the shared theme" there gives
-the window look.json's. Corners, icons and fonts follow look.json either
-way. The commands
-are in its menus, their shortcuts working anywhere in the window: Ctrl+K
-switches channel, Ctrl+F searches, Alt+Up, Alt+Down and Alt+A go through the channels,
-Ctrl+N and Ctrl+T make a channel and a topic, Ctrl+J joins, Ctrl+R (or
-Return on a message selected with Up and Down) replies in its thread,
-Escape goes back to the channel, Alt+R and Alt+X retry and discard what was
-not sent.
+desktop-ui program shares (look.json) says. Settings › Appearance lists
+every theme goframework has (desktop-ui-themes-all) and a pick applies at
+once to this window alone, kept in `comms-chat-team-gui-theme.json` in the
+settings folder (`~/.config/comms-chat-team/` on Linux); "Use the shared
+theme" there gives the window look.json's. Corners, icons and fonts follow
+look.json either way.
 
 ![the desktop UI](docs/screenshots/desktop.png)
 

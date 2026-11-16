@@ -7,15 +7,13 @@ import (
 
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
 	ui "goframework.io/desktop-ui"
-	widgets "goframework.io/desktop-ui-widgets"
-	"goframework.io/desktop-ui-widgets/owntheme"
 	"goframework.io/desktop-ui/style"
 	disk "goframework.io/vfs-source-disk"
 )
 
 // The look. Every desktop-ui program shares the person's look.json
 // (style.AppearancePath); the window may have a theme of its own over it,
-// picked in Account › Appearance (goframework R218's
+// picked in Settings › Appearance (goframework R218's
 // desktop-ui-widgets/owntheme: desktop-ui's application level of the theme
 // cascade, kept in a file of the program's own). Until one is picked, or
 // the shared one chosen there, the window is Breeze light: the owner's
@@ -77,25 +75,8 @@ func lightPack() string {
 }
 
 // SetAppearance gives the window the application it runs in and the file
-// its own theme is kept in, for Account › Appearance; without them that
+// its own theme is kept in, for Settings › Appearance; without them that
 // item says it is not there.
 func (thisRef *GUI) SetAppearance(app *ui.Application, path string) {
 	thisRef.app, thisRef.themeFile = app, path
-}
-
-// appearance shows the window's own theme (owntheme's page): a pick
-// applies at once and is kept in the window's file, never in look.json.
-func (thisRef *GUI) appearance() {
-	if thisRef.app == nil || thisRef.themeFile == "" {
-		thisRef.toast("Appearance: not available in this window")
-		return
-	}
-	thisRef.look = owntheme.New(thisRef.app, thisRef.themeFile, "comms-chat-team")
-	note := widgets.NewLabel("A theme picked here is this window's alone and applies at once. Until one is picked, comms-chat-team is in Breeze light.")
-	note.Wrap = true
-	note.Tone = widgets.ToneMuted
-	body := widgets.NewColumn(note).WithGap(8)
-	body.AddFlex(thisRef.look.Component(), 1)
-	done := widgets.NewButton("Close", thisRef.close)
-	thisRef.dialog("Appearance", widgets.NewWidthBox(560, widgets.NewHeightBox(420, body)), done, done)
 }

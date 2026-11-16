@@ -84,13 +84,14 @@ func TestAppearance(t *testing.T) {
 	if got := app.Appearance().Name; got != "breeze6" {
 		t.Fatalf("started in %q over look.json's hangar, want breeze6", got)
 	}
-	win, err := app.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1280, Height: 800})
+	win, err := app.NewWindow(platform.WindowOptions{Title: "comms-chat-team", Width: 1200, Height: 700})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c, following := s.connect(t)
 	g := New(c, app.Post)
 	g.SetAppearance(app, path)
+	g.SetWindow(win)
 	following.Set(g)
 	t.Cleanup(g.Close)
 	win.SetContent(g.Root())
@@ -120,7 +121,7 @@ func TestAppearance(t *testing.T) {
 	}
 	wait("bob online", func() bool {
 		for i := range g.rows {
-			if strings.Contains(g.rowText(i), "● Bob Smith") {
+			if strings.Contains(g.rowText(i), "Bob Smith, online") {
 				return true
 			}
 		}
@@ -136,7 +137,7 @@ func TestAppearance(t *testing.T) {
 	}
 	shot("breeze6.png")
 
-	g.appearance()
+	g.openSettings("appearance")
 	if g.look == nil || len(g.look.Offered()) < 100 || g.look.Chosen() != "breeze6" || g.look.Own() != "breeze6" {
 		t.Fatalf("the page: %v offered, chosen %q, own %q", g.look != nil && len(g.look.Offered()) >= 100, g.look.Chosen(), g.look.Own())
 	}
