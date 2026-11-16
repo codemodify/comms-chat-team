@@ -41,7 +41,7 @@ type Authorizers interface {
 }
 
 func (thisRef *Server) Reauthenticate(ctx context.Context, reauth chatapi.Reauth) (chatapi.ReauthGrant, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.ReauthGrant, error) { return thisRef.core.Reauthenticate(ctx, a, reauth) })
+	return audited(thisRef, ctx, "Reauthenticate", "", func(a core.Actor) (chatapi.ReauthGrant, error) { return thisRef.core.Reauthenticate(ctx, a, reauth) })
 }
 
 func (thisRef *Server) People(ctx context.Context) ([]chatapi.Person, error) {
@@ -49,7 +49,7 @@ func (thisRef *Server) People(ctx context.Context) ([]chatapi.Person, error) {
 }
 
 func (thisRef *Server) UpdateUser(ctx context.Context, update chatapi.UserUpdate) (chatapi.User, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.User, error) {
+	return audited(thisRef, ctx, "UpdateUser", update.ID, func(a core.Actor) (chatapi.User, error) {
 		user, err := thisRef.core.UpdateUser(ctx, a, update)
 		if err == nil && user.Deactivated && update.Deactivated != nil {
 			thisRef.live.revokedUser(user.ID)
@@ -59,15 +59,15 @@ func (thisRef *Server) UpdateUser(ctx context.Context, update chatapi.UserUpdate
 }
 
 func (thisRef *Server) AddBot(ctx context.Context, bot chatapi.NewBot) (chatapi.BotAdded, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.BotAdded, error) { return thisRef.core.AddBot(ctx, a, bot) })
+	return audited(thisRef, ctx, "AddBot", bot.Handle, func(a core.Actor) (chatapi.BotAdded, error) { return thisRef.core.AddBot(ctx, a, bot) })
 }
 
 func (thisRef *Server) IssueToken(ctx context.Context, issue chatapi.TokenIssue) (string, error) {
-	return as(thisRef, ctx, func(a core.Actor) (string, error) { return thisRef.core.IssueTokenFor(ctx, a, issue) })
+	return audited(thisRef, ctx, "IssueToken", issue.UserID, func(a core.Actor) (string, error) { return thisRef.core.IssueTokenFor(ctx, a, issue) })
 }
 
 func (thisRef *Server) SetUserPassword(ctx context.Context, set chatapi.UserPassword) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.SetUserPassword(ctx, a, set) })
+	return auditedErr(thisRef, ctx, "SetUserPassword", set.UserID, func(a core.Actor) error { return thisRef.core.SetUserPassword(ctx, a, set) })
 }
 
 func (thisRef *Server) UserDevices(ctx context.Context, userID string) ([]chatapi.Device, error) {
@@ -81,7 +81,7 @@ func (thisRef *Server) UserDevices(ctx context.Context, userID string) ([]chatap
 }
 
 func (thisRef *Server) RevokeUserDevice(ctx context.Context, device chatapi.UserDevice) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error {
+	return auditedErr(thisRef, ctx, "RevokeUserDevice", device.UserID + "/" + device.DeviceID, func(a core.Actor) error {
 		if err := thisRef.core.RevokeUserDevice(ctx, a, device); err != nil {
 			return err
 		}
@@ -91,7 +91,7 @@ func (thisRef *Server) RevokeUserDevice(ctx context.Context, device chatapi.User
 }
 
 func (thisRef *Server) CreateInvite(ctx context.Context, invite chatapi.NewInvite) (chatapi.InviteCreated, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.InviteCreated, error) { return thisRef.core.CreateInvite(ctx, a, invite) })
+	return audited(thisRef, ctx, "CreateInvite", string(invite.Role), func(a core.Actor) (chatapi.InviteCreated, error) { return thisRef.core.CreateInvite(ctx, a, invite) })
 }
 
 func (thisRef *Server) Invites(ctx context.Context) ([]chatapi.Invite, error) {
@@ -99,7 +99,7 @@ func (thisRef *Server) Invites(ctx context.Context) ([]chatapi.Invite, error) {
 }
 
 func (thisRef *Server) RevokeInvite(ctx context.Context, id string) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.RevokeInvite(ctx, a, id) })
+	return auditedErr(thisRef, ctx, "RevokeInvite", id, func(a core.Actor) error { return thisRef.core.RevokeInvite(ctx, a, id) })
 }
 
 // RedeemInvite is for a client without a token, as SignIn is: a signed-in
@@ -109,11 +109,11 @@ func (thisRef *Server) RedeemInvite(ctx context.Context, redeem chatapi.Redeem) 
 }
 
 func (thisRef *Server) DeleteGroup(ctx context.Context, id string) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.DeleteGroup(ctx, a, id) })
+	return auditedErr(thisRef, ctx, "DeleteGroup", id, func(a core.Actor) error { return thisRef.core.DeleteGroup(ctx, a, id) })
 }
 
 func (thisRef *Server) RemoveMembers(ctx context.Context, members chatapi.Members) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.RemoveMembers(ctx, a, members) })
+	return auditedErr(thisRef, ctx, "RemoveMembers", members.ChannelID, func(a core.Actor) error { return thisRef.core.RemoveMembers(ctx, a, members) })
 }
 
 func (thisRef *Server) ChannelFiles(ctx context.Context, query chatapi.FilesQuery) (chatapi.FilesPage, error) {
@@ -125,7 +125,7 @@ func (thisRef *Server) Directory(ctx context.Context, query chatapi.DirectoryQue
 }
 
 func (thisRef *Server) UpdateOrg(ctx context.Context, update chatapi.OrgUpdate) (chatapi.Org, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Org, error) { return thisRef.core.UpdateOrg(ctx, a, update) })
+	return audited(thisRef, ctx, "UpdateOrg", "", func(a core.Actor) (chatapi.Org, error) { return thisRef.core.UpdateOrg(ctx, a, update) })
 }
 
 func (thisRef *Server) ServerInfo(ctx context.Context) (chatapi.ServerInfo, error) {
@@ -203,7 +203,7 @@ func (thisRef *Server) Bridges(ctx context.Context) ([]chatapi.Bridge, error) {
 }
 
 func (thisRef *Server) AddBridge(ctx context.Context, bridge chatapi.NewBridge) (chatapi.Bridge, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Bridge, error) {
+	return audited(thisRef, ctx, "AddBridge", bridge.ChannelID, func(a core.Actor) (chatapi.Bridge, error) {
 		if err := thisRef.core.MustBeAdmin(ctx, a); err != nil {
 			return chatapi.Bridge{}, err
 		}
@@ -226,7 +226,7 @@ func (thisRef *Server) AddBridge(ctx context.Context, bridge chatapi.NewBridge) 
 }
 
 func (thisRef *Server) UpdateBridge(ctx context.Context, update chatapi.BridgeUpdate) (chatapi.Bridge, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Bridge, error) {
+	return audited(thisRef, ctx, "UpdateBridge", update.ID, func(a core.Actor) (chatapi.Bridge, error) {
 		current, err := thisRef.core.Bridge(ctx, a, update.ID)
 		if err != nil {
 			return current, err
@@ -234,6 +234,12 @@ func (thisRef *Server) UpdateBridge(ctx context.Context, update chatapi.BridgeUp
 		credentials, err := thisRef.credentials(ctx, a, current.Connector, update.Credentials, update.CredentialsRef, update.Reauth)
 		if err != nil {
 			return chatapi.Bridge{}, err
+		}
+		if update.Settings != nil && credentials == nil && len(current.Credentials) > 0 {
+			// The kept credentials would go where the new settings point.
+			if err := thisRef.core.Sensitive(ctx, a, update.Reauth); err != nil {
+				return chatapi.Bridge{}, err
+			}
 		}
 		bridge, err := thisRef.core.UpdateBridge(ctx, a, core.BridgeChange{ID: update.ID, ChannelID: update.ChannelID, Settings: update.Settings,
 			Credentials: credentials, PublicDefault: update.PublicDefault})
@@ -245,7 +251,7 @@ func (thisRef *Server) UpdateBridge(ctx context.Context, update chatapi.BridgeUp
 }
 
 func (thisRef *Server) RemoveBridge(ctx context.Context, id string) error {
-	return asErr(thisRef, ctx, func(a core.Actor) error {
+	return auditedErr(thisRef, ctx, "RemoveBridge", id, func(a core.Actor) error {
 		err := thisRef.core.RemoveBridge(ctx, a, id)
 		if err == nil {
 			thisRef.refresh()
@@ -255,7 +261,7 @@ func (thisRef *Server) RemoveBridge(ctx context.Context, id string) error {
 }
 
 func (thisRef *Server) PauseBridge(ctx context.Context, pause chatapi.BridgePause) (chatapi.Bridge, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Bridge, error) {
+	return audited(thisRef, ctx, "PauseBridge", pause.ID, func(a core.Actor) (chatapi.Bridge, error) {
 		bridge, err := thisRef.core.PauseBridge(ctx, a, pause.ID, pause.Paused)
 		if err == nil {
 			thisRef.refresh()
@@ -265,7 +271,7 @@ func (thisRef *Server) PauseBridge(ctx context.Context, pause chatapi.BridgePaus
 }
 
 func (thisRef *Server) RetryBridge(ctx context.Context, id string) (chatapi.Bridge, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Bridge, error) {
+	return audited(thisRef, ctx, "RetryBridge", id, func(a core.Actor) (chatapi.Bridge, error) {
 		bridge, err := thisRef.core.RetryBridge(ctx, a, id)
 		if err == nil {
 			thisRef.refresh()
@@ -275,7 +281,7 @@ func (thisRef *Server) RetryBridge(ctx context.Context, id string) (chatapi.Brid
 }
 
 func (thisRef *Server) TestBridge(ctx context.Context, test chatapi.BridgeTest) (chatapi.BridgeTested, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.BridgeTested, error) {
+	return audited(thisRef, ctx, "TestBridge", test.ID + test.Connector, func(a core.Actor) (chatapi.BridgeTested, error) {
 		if err := thisRef.core.MustBeAdmin(ctx, a); err != nil {
 			return chatapi.BridgeTested{}, err
 		}
@@ -294,6 +300,12 @@ func (thisRef *Server) TestBridge(ctx context.Context, test chatapi.BridgeTest) 
 				open.Settings = account.Settings
 			}
 			if open.Credentials == nil && test.CredentialsRef == "" {
+				if test.Settings != nil && len(account.Credentials) > 0 {
+					// The kept credentials would go where the settings given point.
+					if err := thisRef.core.Sensitive(ctx, a, test.Reauth); err != nil {
+						return chatapi.BridgeTested{}, err
+					}
+				}
 				open.Credentials = account.Credentials
 			}
 		}
@@ -313,7 +325,7 @@ func (thisRef *Server) TestBridge(ctx context.Context, test chatapi.BridgeTest) 
 }
 
 func (thisRef *Server) BeginBridgeAuthorize(ctx context.Context, begin chatapi.BridgeAuthorizeBegin) (chatapi.SignInWithStart, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.SignInWithStart, error) {
+	return audited(thisRef, ctx, "BeginBridgeAuthorize", begin.Connector, func(a core.Actor) (chatapi.SignInWithStart, error) {
 		if err := thisRef.core.Sensitive(ctx, a, begin.Reauth); err != nil {
 			return chatapi.SignInWithStart{}, err
 		}
@@ -332,7 +344,7 @@ func (thisRef *Server) BeginBridgeAuthorize(ctx context.Context, begin chatapi.B
 }
 
 func (thisRef *Server) FinishBridgeAuthorize(ctx context.Context, answer chatapi.SignInWithAnswer) (chatapi.BridgeAuthorized, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.BridgeAuthorized, error) {
+	return audited(thisRef, ctx, "FinishBridgeAuthorize", "", func(a core.Actor) (chatapi.BridgeAuthorized, error) {
 		if err := thisRef.core.MustBeAdmin(ctx, a); err != nil {
 			return chatapi.BridgeAuthorized{}, err
 		}
@@ -348,9 +360,36 @@ func (thisRef *Server) FinishBridgeAuthorize(ctx context.Context, answer chatapi
 }
 
 func (thisRef *Server) Import(ctx context.Context, start chatapi.ImportStart, data io.Reader) (chatapi.ImportPreview, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.ImportPreview, error) { return thisRef.core.Import(ctx, a, start, data) })
+	return audited(thisRef, ctx, "Import", string(start.Kind), func(a core.Actor) (chatapi.ImportPreview, error) { return thisRef.core.Import(ctx, a, start, data) })
 }
 
 func (thisRef *Server) RunImport(ctx context.Context, run chatapi.ImportRun) (chatapi.Imported, error) {
-	return as(thisRef, ctx, func(a core.Actor) (chatapi.Imported, error) { return thisRef.core.RunImport(ctx, a, run) })
+	return audited(thisRef, ctx, "RunImport", run.ID, func(a core.Actor) (chatapi.Imported, error) { return thisRef.core.RunImport(ctx, a, run) })
+}
+
+// audited is as, telling the server's log who made an admin call, on what
+// (IDs, never a secret), and how it went.
+func audited[T any](thisRef *Server, ctx context.Context, call, target string, do func(core.Actor) (T, error)) (T, error) {
+	return as(thisRef, ctx, func(a core.Actor) (T, error) {
+		value, err := do(a)
+		thisRef.audit(a, call, target, err)
+		return value, err
+	})
+}
+
+func auditedErr(thisRef *Server, ctx context.Context, call, target string, do func(core.Actor) error) error {
+	_, err := audited(thisRef, ctx, call, target, func(a core.Actor) (struct{}, error) { return struct{}{}, do(a) })
+	return err
+}
+
+// audit writes an admin call to Options.Audit.
+func (thisRef *Server) audit(a core.Actor, call, target string, err error) {
+	if thisRef.options.Audit == nil {
+		return
+	}
+	outcome := "done"
+	if err != nil {
+		outcome = "refused: " + err.Error()
+	}
+	thisRef.options.Audit("admin: %s %s by user %s, device %s: %s", call, target, a.UserID, a.DeviceID, outcome)
 }

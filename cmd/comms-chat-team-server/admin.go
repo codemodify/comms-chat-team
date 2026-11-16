@@ -58,8 +58,8 @@ func parseDuration(text string) (time.Duration, error) {
 	text = strings.TrimSpace(text)
 	if days, found := strings.CutSuffix(text, "d"); found {
 		n, err := strconv.Atoi(days)
-		if err != nil || n < 0 {
-			return 0, fmt.Errorf("not a number of days: %q", text)
+		if err != nil || n < 0 || n > 36500 { // a hundred years: more would not fit a Duration
+			return 0, fmt.Errorf("not a number of days (0 to 36500): %q", text)
 		}
 		return time.Duration(n) * 24 * time.Hour, nil
 	}

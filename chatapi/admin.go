@@ -8,8 +8,12 @@ import "time"
 // The sensitive calls take a Reauth, a grant Reauthenticate returned:
 // AddBot, IssueToken, SetUserPassword; UpdateUser making or unmaking an
 // admin or an owner, or deactivating one; CreateInvite for an admin;
-// AddBridge and UpdateBridge carrying credentials, BeginBridgeAuthorize;
-// Import and RunImport. Without a grant good now, for this user and this
+// AddBridge and UpdateBridge carrying credentials, UpdateBridge changing
+// the settings of a bridge that keeps credentials, TestBridge of a
+// bridge's own credentials with other settings, BeginBridgeAuthorize;
+// Import and RunImport. (A bridge's kept credentials are never shown back,
+// but they go where its settings point: pointing them elsewhere is a
+// sensitive change.) Without a grant good now, for this user and this
 // device, they answer ErrReauth.
 
 // ReauthFor is how long a Reauthenticate grant is good for.
@@ -319,8 +323,9 @@ type NewBridge struct {
 
 // BridgeUpdate changes a bridge; nil fields stay as they are. Settings
 // and Credentials are replaced whole (Credentials, or CredentialsRef, with
-// Reauth); ChannelID moves it to another channel (not direct, not
-// bridged).
+// Reauth; Settings too with Reauth when the bridge keeps credentials,
+// which then go where the new settings say); ChannelID moves it to another
+// channel (not direct, not bridged).
 type BridgeUpdate struct {
 	ID             string            `json:"id"`
 	ChannelID      *string           `json:"channelId,omitempty"`
@@ -338,7 +343,8 @@ type BridgePause struct {
 }
 
 // BridgeTest is what TestBridge tries: a bridge's own (ID), its settings
-// replaced when given; or a connector with settings and credentials (or
+// replaced when given (with Reauth: its kept credentials then go where the
+// new settings say); or a connector with settings and credentials (or
 // CredentialsRef).
 type BridgeTest struct {
 	ID             string            `json:"id,omitempty"`
@@ -346,6 +352,7 @@ type BridgeTest struct {
 	Settings       map[string]string `json:"settings,omitempty"`
 	Credentials    map[string]string `json:"credentials,omitempty"`
 	CredentialsRef string            `json:"credentialsRef,omitempty"`
+	Reauth         string            `json:"reauth,omitempty"`
 }
 
 // BridgeTested is what a test found: the platform's own description, and

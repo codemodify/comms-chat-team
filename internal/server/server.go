@@ -42,6 +42,9 @@ type Options struct {
 	// Authorize authorizes an account of a connector through OAuth
 	// (bridges.Authorizers); nil: none can be.
 	Authorize Authorizers
+	// Audit takes a line for each admin call: who, which, on what (IDs,
+	// never a secret), done or refused; nil: none.
+	Audit func(format string, args ...any)
 }
 
 // New returns the Server for c.

@@ -727,7 +727,8 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	if settings.Passkeys != nil {
 		info.PasskeysID = settings.Passkeys.ID
 	}
-	served := server.NewWith(thisRef.core, server.Options{Bridges: thisRef.bridges, Info: info, Authorize: bridges.NewAuthorizers()})
+	served := server.NewWith(thisRef.core, server.Options{Bridges: thisRef.bridges, Info: info, Authorize: bridges.NewAuthorizers(),
+		Audit: a.Log.Infof})
 	live := served.Live()
 	thisRef.clients = app.NewClients(app.ClientsConfig{
 		Listen:  settings.Listen,

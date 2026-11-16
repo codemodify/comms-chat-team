@@ -47,6 +47,7 @@ export interface BridgeTest {
 	settings?: Record<string, string> | null;
 	credentials?: Record<string, string> | null;
 	credentialsRef?: string;
+	reauth?: string;
 }
 
 export interface BridgeTested {

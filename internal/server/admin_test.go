@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 	"sync"
@@ -73,8 +74,15 @@ func (thisRef *fakeAuthorizers) Finish(_ context.Context, userID, state string, 
 func TestAdminOverTheProtocol(t *testing.T) {
 	bridges := &fakeBridges{}
 	authorizers := &fakeAuthorizers{begun: map[string]string{}}
+	var auditLock sync.Mutex
+	var audited []string
 	address, ownerToken, memberToken, c := serveWith(t, core.Options{Passwords: cheapPasswords},
-		Options{Bridges: bridges, Authorize: authorizers, Info: chatapi.ServerInfo{Version: "test", MaxFileMiB: 50, MCP: "off"}})
+		Options{Bridges: bridges, Authorize: authorizers, Info: chatapi.ServerInfo{Version: "test", MaxFileMiB: 50, MCP: "off"},
+			Audit: func(format string, args ...any) {
+				auditLock.Lock()
+				defer auditLock.Unlock()
+				audited = append(audited, fmt.Sprintf(format, args...))
+			}})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	owner, _, err := connect(t, address, ownerToken, make(chan chatapi.Event, 256))
@@ -289,6 +297,20 @@ func TestAdminOverTheProtocol(t *testing.T) {
 	if tested, err := owner.TestBridge(ctx, chatapi.BridgeTest{ID: bridge.ID}); err != nil || tested.Events != 1 {
 		t.Fatalf("the test: %+v, %v", tested, err)
 	}
+	// Its kept credentials pointed elsewhere (other settings): sensitive.
+	elsewhere := map[string]string{"folder": "elsewhere"}
+	if _, err := owner.TestBridge(ctx, chatapi.BridgeTest{ID: bridge.ID, Settings: elsewhere}); !errors.Is(err, chatapi.ErrReauth) {
+		t.Fatalf("a test of the kept credentials elsewhere without a grant: %v", err)
+	}
+	if _, err := owner.TestBridge(ctx, chatapi.BridgeTest{ID: bridge.ID, Settings: elsewhere, Reauth: grant.Token}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.UpdateBridge(ctx, chatapi.BridgeUpdate{ID: bridge.ID, Settings: elsewhere}); !errors.Is(err, chatapi.ErrReauth) {
+		t.Fatalf("new settings for kept credentials without a grant: %v", err)
+	}
+	if _, err := owner.UpdateBridge(ctx, chatapi.BridgeUpdate{ID: bridge.ID, Settings: elsewhere, Reauth: grant.Token}); err != nil {
+		t.Fatal(err)
+	}
 	public := true
 	if _, err := owner.UpdateBridge(ctx, chatapi.BridgeUpdate{ID: bridge.ID, Credentials: map[string]string{"token": "new"}}); !errors.Is(err, chatapi.ErrReauth) {
 		t.Fatalf("new credentials without a grant: %v", err)
@@ -345,6 +367,21 @@ func TestAdminOverTheProtocol(t *testing.T) {
 	bridges.lock.Unlock()
 	if refreshes < 6 {
 		t.Fatalf("the host told %d times", refreshes)
+	}
+
+	// The server's log has each admin call, never a secret.
+	auditLock.Lock()
+	log := strings.Join(audited, "\n")
+	auditLock.Unlock()
+	for _, want := range []string{"admin: AddBot helper by user", "admin: AddBridge " + general.ID, "admin: UpdateUser " + bob.ID + " by user", "refused:"} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log has no %q", want)
+		}
+	}
+	for _, secret := range []string{"s3cret", grant.Token, created.Code, bot.Token, "from-oauth", "correct horse"} {
+		if strings.Contains(log, secret) {
+			t.Error("the log has a secret")
+		}
 	}
 
 	// Deactivated, bob's connection ends and his token is refused.
