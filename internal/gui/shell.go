@@ -117,7 +117,7 @@ func (thisRef *GUI) buildShell() {
 
 	thisRef.buildConversation()
 	thisRef.places = widgets.NewStack(thisRef.chatView, thisRef.buildExplore(), thisRef.buildSearch())
-	thisRef.details = widgets.NewBox(widgets.BackgroundWindow, widgets.NewWidthBox(380, thisRef.buildDetails())).WithRules(style.EdgeLeft)
+	thisRef.details = widgets.NewBox(widgets.BackgroundWindow, widgets.NewWidthBox(400, thisRef.buildDetails())).WithRules(style.EdgeLeft)
 	thisRef.details.SetVisible(false)
 	main := widgets.NewRow().WithGap(0)
 	main.AddFlex(thisRef.places, 1)

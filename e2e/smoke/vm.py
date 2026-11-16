@@ -262,7 +262,7 @@ def smoke(s):
     with s.step("GUI: ana edits her last message (Up in the empty composer); bob's page shows it edited"):
         composer(s, gui)
         typed(s, gui, "a message to edit")
-        gui.key("Return")
+        send(gui)
         bob_page.wait("the message", "document.body.innerText.includes('a message to edit')")
         composer(s, gui)
         gui.key("Up")
@@ -354,7 +354,7 @@ def smoke(s):
         gui.key("i", mods=["ctrl"])
         s.wait("About", lambda: gui.find("About", exact=True) and gui.find("Notifications"), timeout=8, seen=lambda: gui.texts()[:40])
         shoot(s, gui, "about")
-        gui.press("Members", exact=False, role="push button")
+        gui.press("Members", exact=False, role="button")
         s.wait("the members", lambda: gui.find("Find a member"), timeout=8, seen=lambda: gui.texts()[:40])
         shoot(s, gui, "members")
         gui.key("Escape")
@@ -375,7 +375,7 @@ def smoke(s):
         gui.key("Return")
         s.wait("the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
     with s.step("GUI: Admin (the title bar's shield) is a full page with Back to chat"):
-        gui.press("Admin", exact=False, role="push button")
+        gui.press("Admin", exact=False, role="button")
         s.wait("Admin", lambda: gui.find("Back to chat") and gui.find("Roles", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
         shoot(s, gui, "admin")
         gui.key("Escape")
