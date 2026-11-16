@@ -217,6 +217,10 @@ func TestAdminOverTheProtocol(t *testing.T) {
 		"Bridges":        func() error { _, err := tokenless.Bridges(ctx); return err },
 		"ChannelFiles":   func() error { _, err := tokenless.ChannelFiles(ctx, chatapi.FilesQuery{ChannelID: general.ID}); return err },
 		"RunImport":      func() error { _, err := tokenless.RunImport(ctx, chatapi.ImportRun{}); return err },
+		"MoveToTopic": func() error {
+			_, err := tokenless.MoveToTopic(ctx, chatapi.TopicMove{ChannelID: general.ID, MessageID: "x", TargetID: "y"})
+			return err
+		},
 	} {
 		if err := call(); !errors.Is(err, chatapi.ErrForbidden) {
 			t.Errorf("%s without a token: %v", name, err)

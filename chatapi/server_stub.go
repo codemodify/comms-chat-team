@@ -56,6 +56,7 @@ func init() {
 		protocol.Method{Name: "LeaveChannel", Func: Server.LeaveChannel},
 		protocol.Method{Name: "LinkSignInWith", Func: Server.LinkSignInWith},
 		protocol.Method{Name: "MarkRead", Func: Server.MarkRead},
+		protocol.Method{Name: "MoveToTopic", Func: Server.MoveToTopic},
 		protocol.Method{Name: "OpenDirect", Func: Server.OpenDirect},
 		protocol.Method{Name: "PauseBridge", Func: Server.PauseBridge},
 		protocol.Method{Name: "People", Func: Server.People},
@@ -249,6 +250,12 @@ func (thisRef serverStub) Edit(ctx context.Context, in MessageEdit) (Message, er
 
 func (thisRef serverStub) Delete(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".Delete", in, nil)
+}
+
+func (thisRef serverStub) MoveToTopic(ctx context.Context, in TopicMove) (Topic, error) {
+	var out Topic
+	err := thisRef.caller.Invoke(ctx, serverAPI+".MoveToTopic", in, &out)
+	return out, err
 }
 
 func (thisRef serverStub) History(ctx context.Context, in HistoryQuery) (HistoryPage, error) {

@@ -207,6 +207,7 @@ export interface Event {
 	prefs?: Prefs | null;
 	org?: Org | null;
 	bridge?: Bridge | null;
+	move?: MessageMove | null;
 }
 
 export interface File {
@@ -339,6 +340,15 @@ export interface Message {
 export interface MessageEdit {
 	id: string;
 	text: string;
+}
+
+export interface MessageMove {
+	fromChannelId: string;
+	fromTopicId?: string;
+	fromSeq: number;
+	toChannelId: string;
+	toTopicId: string;
+	toSeq: number;
 }
 
 export interface NewBot {
@@ -637,6 +647,14 @@ export interface Topic {
 	lastActive: string;
 }
 
+export interface TopicMove {
+	channelId: string;
+	messageId: string;
+	targetId?: string;
+	newChannel?: NewChannel | null;
+	title?: string;
+}
+
 export interface TopicQuery {
 	channelId: string;
 	limit?: number;
@@ -700,7 +718,7 @@ export interface UserUpdate {
 }
 
 export const ClientAPI = "github.com/codemodify/comms-chat-team/clientapi.Client";
-export const ClientVersion = "0.4.0";
+export const ClientVersion = "0.5.0";
 
 export interface Client {
 	AddBot(input: NewBot, options?: CallOptions): Promise<BotAdded>;
@@ -737,6 +755,7 @@ export interface Client {
 	LeaveChannel(input: string, options?: CallOptions): Promise<void>;
 	LinkSignInWith(input: SignInWithAnswer, options?: CallOptions): Promise<void>;
 	MarkRead(input: ReadMark, options?: CallOptions): Promise<void>;
+	MoveToTopic(input: TopicMove, options?: CallOptions): Promise<Topic>;
 	OpenDirect(input: string[] | null, options?: CallOptions): Promise<Channel>;
 	PauseBridge(input: BridgePause, options?: CallOptions): Promise<Bridge>;
 	People(options?: CallOptions): Promise<Person[] | null>;
@@ -825,6 +844,7 @@ export function newClient(caller: Caller): Client {
 		LeaveChannel: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".LeaveChannel", { value: input }, "none", options) as Promise<void>,
 		LinkSignInWith: (input: SignInWithAnswer, options?: CallOptions) => caller.call(ClientAPI + ".LinkSignInWith", { value: input }, "none", options) as Promise<void>,
 		MarkRead: (input: ReadMark, options?: CallOptions) => caller.call(ClientAPI + ".MarkRead", { value: input }, "none", options) as Promise<void>,
+		MoveToTopic: (input: TopicMove, options?: CallOptions) => caller.call(ClientAPI + ".MoveToTopic", { value: input }, "value", options) as Promise<Topic>,
 		OpenDirect: (input: string[] | null, options?: CallOptions) => caller.call(ClientAPI + ".OpenDirect", { value: input }, "value", options) as Promise<Channel>,
 		PauseBridge: (input: BridgePause, options?: CallOptions) => caller.call(ClientAPI + ".PauseBridge", { value: input }, "value", options) as Promise<Bridge>,
 		People: (options?: CallOptions) => caller.call(ClientAPI + ".People", {}, "value", options) as Promise<Person[] | null>,
@@ -954,6 +974,7 @@ export interface ClientImplementation {
 	LeaveChannel(input: string, context: HandlerContext): Promise<void> | void;
 	LinkSignInWith(input: SignInWithAnswer, context: HandlerContext): Promise<void> | void;
 	MarkRead(input: ReadMark, context: HandlerContext): Promise<void> | void;
+	MoveToTopic(input: TopicMove, context: HandlerContext): Promise<Topic> | Topic;
 	OpenDirect(input: string[] | null, context: HandlerContext): Promise<Channel> | Channel;
 	PauseBridge(input: BridgePause, context: HandlerContext): Promise<Bridge> | Bridge;
 	People(context: HandlerContext): Promise<Person[] | null> | Person[] | null;
@@ -1044,6 +1065,7 @@ export function implementClient(implementation: ClientImplementation): Implement
 			LeaveChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LeaveChannel(input as string, context) },
 			LinkSignInWith: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.LinkSignInWith(input as SignInWithAnswer, context) },
 			MarkRead: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MarkRead(input as ReadMark, context) },
+			MoveToTopic: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.MoveToTopic(input as TopicMove, context) },
 			OpenDirect: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.OpenDirect(input as string[] | null, context) },
 			PauseBridge: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.PauseBridge(input as BridgePause, context) },
 			People: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.People(context) },

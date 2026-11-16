@@ -28,7 +28,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub Server
 
 // Version is the version of the Server API.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // Server is offered by the server daemon to its clients. Every call acts
 // as the user the client's token names, but SignIn.
@@ -136,8 +136,20 @@ type Server interface {
 	// edit limit. The text before is kept in the message's history.
 	Edit(ctx context.Context, edit MessageEdit) (Message, error)
 	// Delete removes a message's content, leaving a tombstone; the author,
-	// within the org's limit, or an admin.
+	// within the org's limit, or an admin. MessageDeleted tells it, with
+	// the thread it started (Event.Topic) when that has replies left: a UI
+	// keeps a stub for the thread, else shows nothing. A topic (or a
+	// thread) left with no message but tombstones is removed (TopicDeleted).
 	Delete(ctx context.Context, messageID string) error
+	// MoveToTopic turns a message and its thread into a new topic of a
+	// channel whose topics are required: an existing one, or one made on
+	// the spot. The messages keep their IDs, authors, times, edits,
+	// reactions and files, the replies follow in order, the read state
+	// carries over; the source keeps nothing (MessageMovedOut tells its
+	// members, MessageMoved the target's). The message's author, the source
+	// channel's creator or an admin may; the mover must be in the target.
+	// Not in or out of a bridged channel.
+	MoveToTopic(ctx context.Context, move TopicMove) (Topic, error)
 	// History returns a page of a channel's messages, or a topic's.
 	History(ctx context.Context, query HistoryQuery) (HistoryPage, error)
 	// React adds an emoji to a message, or takes the caller's away; a
@@ -958,6 +970,31 @@ type Event struct {
 	// Bridge is a bridge, as changed or removed (BridgeChanged,
 	// BridgeRemoved), told to admins only.
 	Bridge *Bridge `json:"bridge,omitempty"`
+	// Move is where a message went from and to (MessageMoved,
+	// MessageMovedOut).
+	Move *MessageMove `json:"move,omitempty"`
+}
+
+// TopicMove turns a message (outside any topic) and its thread into a new
+// topic: the message (in ChannelID), the target (TargetID, an existing
+// channel whose topics are required, or NewChannel, made with its topics
+// required), the topic's title (the message's first words when empty).
+type TopicMove struct {
+	ChannelID  string      `json:"channelId"`
+	MessageID  string      `json:"messageId"`
+	TargetID   string      `json:"targetId,omitempty"`
+	NewChannel *NewChannel `json:"newChannel,omitempty"`
+	Title      string      `json:"title,omitempty"`
+}
+
+// MessageMove is where a moved message was, and is.
+type MessageMove struct {
+	FromChannelID string `json:"fromChannelId"`
+	FromTopicID   string `json:"fromTopicId,omitempty"`
+	FromSeq       int64  `json:"fromSeq"`
+	ToChannelID   string `json:"toChannelId"`
+	ToTopicID     string `json:"toTopicId"`
+	ToSeq         int64  `json:"toSeq"`
 }
 
 // EventKind names what an Event tells.
@@ -993,13 +1030,23 @@ const (
 	// (Bridge); BridgeRemoved: it was removed. Told to admins only.
 	BridgeChanged EventKind = "bridge.changed"
 	BridgeRemoved EventKind = "bridge.removed"
+	// MessageMoved: a message moved into a channel (Message, as it is now;
+	// Move), told to the target's members; MessageMovedOut: one moved out
+	// (Message, only its ID, channel, topic and seq where it was; Move),
+	// told to the source's, who drop it.
+	MessageMoved    EventKind = "message.moved"
+	MessageMovedOut EventKind = "message.moved-out"
+	// TopicDeleted: a topic (or a thread) was removed (Topic): emptied by
+	// deletes, or moved.
+	TopicDeleted EventKind = "topic.deleted"
 )
 
 // EventKinds are the kinds of events the server keeps: a client taking
 // them all takes each (OnEvent).
 var EventKinds = []EventKind{UserAdded, UserUpdated, GroupCreated, GroupUpdated, ChannelCreated, ChannelUpdated,
 	MemberJoined, MemberLeft, TopicCreated, TopicUpdated, MessagePosted, MessageEdited, MessageDeleted, MessageReacted,
-	ReadMoved, ReceiptMoved, PrefsChanged, GroupDeleted, OrgUpdated, BridgeChanged, BridgeRemoved}
+	ReadMoved, ReceiptMoved, PrefsChanged, GroupDeleted, OrgUpdated, BridgeChanged, BridgeRemoved,
+	MessageMoved, MessageMovedOut, TopicDeleted}
 
 // The errors the server answers, matched with errors.Is on either side.
 var (

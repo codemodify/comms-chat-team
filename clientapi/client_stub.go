@@ -59,6 +59,7 @@ func init() {
 		protocol.Method{Name: "LeaveChannel", Func: Client.LeaveChannel},
 		protocol.Method{Name: "LinkSignInWith", Func: Client.LinkSignInWith},
 		protocol.Method{Name: "MarkRead", Func: Client.MarkRead},
+		protocol.Method{Name: "MoveToTopic", Func: Client.MoveToTopic},
 		protocol.Method{Name: "OpenDirect", Func: Client.OpenDirect},
 		protocol.Method{Name: "PauseBridge", Func: Client.PauseBridge},
 		protocol.Method{Name: "People", Func: Client.People},
@@ -154,6 +155,12 @@ func (thisRef clientStub) Edit(ctx context.Context, in chatapi.MessageEdit) (cha
 
 func (thisRef clientStub) Delete(ctx context.Context, in string) error {
 	return thisRef.caller.Invoke(ctx, clientAPI+".Delete", in, nil)
+}
+
+func (thisRef clientStub) MoveToTopic(ctx context.Context, in chatapi.TopicMove) (chatapi.Topic, error) {
+	var out chatapi.Topic
+	err := thisRef.caller.Invoke(ctx, clientAPI+".MoveToTopic", in, &out)
+	return out, err
 }
 
 func (thisRef clientStub) MarkRead(ctx context.Context, in chatapi.ReadMark) error {

@@ -328,10 +328,39 @@ func (thisRef *Core) Delete(ctx context.Context, actor Actor, messageID string) 
 		if _, err := t.ExecContext(ctx, `UPDATE messages SET mentions = '' WHERE id = ?`, message.ID); err != nil {
 			return err
 		}
-		// The event carries no content: only what identifies the message.
+		// The event carries no content: only what identifies the message,
+		// and the thread it started while that has replies (a UI keeps a
+		// stub for it; else it shows nothing of the message).
 		tombstone := chatapi.Message{ID: message.ID, ChannelID: message.ChannelID, TopicID: message.TopicID, Seq: message.Seq,
 			AuthorID: message.AuthorID, Created: message.Created, Deleted: true}
-		return t.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageDeleted, Message: &tombstone})
+		event := chatapi.Event{Kind: chatapi.MessageDeleted, Message: &tombstone}
+		thread, err := scanTopic(t.QueryRowContext(ctx, `SELECT `+topicColumns+` FROM topics WHERE root_id = ?`, message.ID))
+		hasThread := err == nil
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if hasThread {
+			var left int
+			if err := t.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE topic_id = ? AND deleted = 0`, thread.ID).Scan(&left); err != nil {
+				return err
+			}
+			if left > 0 {
+				event.Topic = &thread
+			}
+		}
+		if err := t.emit(ctx, audience{channelID: message.ChannelID}, event); err != nil {
+			return err
+		}
+		// A topic, or a thread, left with tombstones only goes.
+		if _, err := t.dropIfEmpty(ctx, message.TopicID); err != nil {
+			return err
+		}
+		if hasThread && event.Topic == nil {
+			if _, err := t.dropIfEmpty(ctx, thread.ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

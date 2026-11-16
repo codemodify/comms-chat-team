@@ -194,3 +194,7 @@ func (thisRef *Daemon) FinishBridgeAuthorize(ctx context.Context) (chatapi.Bridg
 		return s.FinishBridgeAuthorize(ctx, chatapi.SignInWithAnswer{State: flow.begun.State, Query: query})
 	})
 }
+
+func (thisRef *Daemon) MoveToTopic(ctx context.Context, move chatapi.TopicMove) (chatapi.Topic, error) {
+	return call(thisRef, func(s chatapi.Server) (chatapi.Topic, error) { return s.MoveToTopic(ctx, move) })
+}

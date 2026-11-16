@@ -385,6 +385,30 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 		return thisRef.moveRead(*event.Read)
 	case chatapi.PrefsChanged:
 		return thisRef.setMeta("prefs", *event.Prefs)
+	case chatapi.MessageMovedOut:
+		// Gone from where it was; told again where it went, to those there.
+		for _, query := range []string{`DELETE FROM messages WHERE id = ?`, `DELETE FROM mentions WHERE message_id = ?`} {
+			if _, err := thisRef.ExecContext(thisRef, query, event.Message.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	case chatapi.MessageMoved:
+		if _, err := thisRef.ExecContext(thisRef, `DELETE FROM messages WHERE id = ?`, event.Message.ID); err != nil {
+			return err
+		}
+		if err := thisRef.addMessage(*event.Message, true); err != nil {
+			return err
+		}
+		return thisRef.keepMention(me, *event.Message)
+	case chatapi.TopicDeleted:
+		for _, query := range []string{`DELETE FROM topics WHERE id = ?`, `DELETE FROM reads WHERE topic_id = ?`, `DELETE FROM drafts WHERE topic_id = ?`,
+			`UPDATE messages SET topic_id = '' WHERE topic_id = ?`} {
+			if _, err := thisRef.ExecContext(thisRef, query, event.Topic.ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	case chatapi.OrgUpdated:
 		return thisRef.setMeta("org", *event.Org)
 	case chatapi.GroupDeleted:

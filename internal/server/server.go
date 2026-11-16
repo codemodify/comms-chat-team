@@ -261,6 +261,10 @@ func (thisRef *Server) Delete(ctx context.Context, messageID string) error {
 	return asErr(thisRef, ctx, func(a core.Actor) error { return thisRef.core.Delete(ctx, a, messageID) })
 }
 
+func (thisRef *Server) MoveToTopic(ctx context.Context, move chatapi.TopicMove) (chatapi.Topic, error) {
+	return as(thisRef, ctx, func(a core.Actor) (chatapi.Topic, error) { return thisRef.core.MoveToTopic(ctx, a, move) })
+}
+
 func (thisRef *Server) History(ctx context.Context, query chatapi.HistoryQuery) (chatapi.HistoryPage, error) {
 	return as(thisRef, ctx, func(a core.Actor) (chatapi.HistoryPage, error) { return thisRef.core.History(ctx, a, query) })
 }

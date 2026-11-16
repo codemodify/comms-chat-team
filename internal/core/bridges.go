@@ -426,7 +426,11 @@ func (thisRef *tx) changeInbound(ctx context.Context, messageID string, event br
 		}
 		tombstone := chatapi.Message{ID: message.ID, ChannelID: message.ChannelID, TopicID: message.TopicID, Seq: message.Seq,
 			AuthorID: message.AuthorID, Created: message.Created, Deleted: true, Public: true}
-		return thisRef.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageDeleted, Message: &tombstone})
+		if err := thisRef.emit(ctx, audience{channelID: message.ChannelID}, chatapi.Event{Kind: chatapi.MessageDeleted, Message: &tombstone}); err != nil {
+			return err
+		}
+		_, err := thisRef.dropIfEmpty(ctx, message.TopicID)
+		return err
 	}
 	if event.Text == message.Text {
 		return nil

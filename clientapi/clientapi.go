@@ -29,7 +29,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents -states Client=ClientStates Client
 
 // Version is the version of the Client API.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // Client is offered by the client daemon to the UIs.
 type Client interface {
@@ -61,6 +61,9 @@ type Client interface {
 	// These go to the server at once; ErrOffline while it is away.
 	Edit(ctx context.Context, edit chatapi.MessageEdit) (chatapi.Message, error)
 	Delete(ctx context.Context, messageID string) error
+	// MoveToTopic turns a message and its thread into a new topic of a
+	// channel whose topics are required (chatapi.Server's).
+	MoveToTopic(ctx context.Context, move chatapi.TopicMove) (chatapi.Topic, error)
 	MarkRead(ctx context.Context, mark chatapi.ReadMark) error
 	// Receipts returns how far a channel's other members read it
 	// (chatapi.Server.Receipts); ReceiptMoved events tell what changes.

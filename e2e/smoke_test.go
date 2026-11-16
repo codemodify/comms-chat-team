@@ -417,6 +417,34 @@ func TestSmoke(t *testing.T) {
 			t.Fatalf("the org:\n%s", org)
 		}
 	})
+	step(t, "server: message move turns a message into a topic of a new channel", func(t *testing.T) {
+		teamdCLI(t, ana, "", "send", "--channel", "general", "--text", "a message to move")
+		var seq string
+		waitOutput(t, "the message in #general", func() string {
+			history := teamdCLI(t, ana, "", "history", "--channel", "general")
+			for _, line := range strings.Split(history, "\n") {
+				if strings.Contains(line, "a message to move") {
+					seq = strings.Fields(line)[0]
+				}
+			}
+			return history
+		}, "a message to move")
+		if out := serverCLI(t, "", "message", "move", "--channel", "general", "--seq", seq, "--new-channel", "incidents", "--title", "Moved"); !strings.Contains(out, "moved to #incidents › Moved") {
+			t.Fatalf("message move:\n%s", out)
+		}
+		waitOutput(t, "the message in #incidents", func() string {
+			// The channel may not be known to ana's daemon yet: an error then.
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			command := exec.CommandContext(ctx, teamdBinary, "--config", ana.config, "history", "--channel", "incidents")
+			command.Env = ana.places.Environ()
+			output, _ := command.CombinedOutput()
+			return string(output)
+		}, "a message to move")
+		if history := teamdCLI(t, ana, "", "history", "--channel", "general"); strings.Contains(history, "a message to move") {
+			t.Fatalf("#general kept the message moved:\n%s", history)
+		}
+	})
 	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
 		picture := filepath.Join(t.TempDir(), "gui.png")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

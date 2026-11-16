@@ -215,6 +215,14 @@ type OrgFlags struct {
 	DeleteLimit string `flagName:"delete-limit" flagDescription:"How long after posting authors may delete: 15m, 24h, 0 for no limit"`
 }
 
+type MoveFlags struct {
+	Channel    string `flagName:"channel" flagRequired:"true" flagDescription:"The message's channel, by name"`
+	Seq        int64  `flagName:"seq" flagRequired:"true" flagDescription:"The message's number in its channel (comms-chat-teamd history prints it)"`
+	To         string `flagName:"to" flagDescription:"An existing channel whose topics are required, by name"`
+	NewChannel string `flagName:"new-channel" flagDescription:"Or a new channel, its topics required, by name"`
+	Title      string `flagName:"title" flagDescription:"The topic's title (the message's first words by default)"`
+}
+
 type GroupFlags struct {
 	Name string `flagName:"name" flagRequired:"true" flagDescription:"The group's name"`
 }
@@ -278,6 +286,12 @@ func commands() (*cliflags.Command, error) {
 	); err != nil {
 		return nil, err
 	}
+	message := &cliflags.Command{Name: "message", Description: "Manage messages"}
+	if err := message.AddCommand(
+		&cliflags.Command{Name: "move", Description: "Turn a message and its thread into a new topic of a channel whose topics are required", Flags: &MoveFlags{}, Handler: moveToTopic},
+	); err != nil {
+		return nil, err
+	}
 	org := &cliflags.Command{Name: "org", Description: "Show the org's settings, or change them", Flags: &OrgFlags{}, Handler: orgSettings}
 	group := &cliflags.Command{Name: "group", Description: "Manage groups"}
 	if err := group.AddCommand(
@@ -305,6 +319,7 @@ func commands() (*cliflags.Command, error) {
 		invite,
 		org,
 		group,
+		message,
 	)
 	return root, err
 }

@@ -101,6 +101,18 @@ func (thisRef *Core) UpdateGroup(ctx context.Context, actor Actor, update chatap
 // CreateChannel makes a channel; its creator is its first member. Guests
 // may not.
 func (thisRef *Core) CreateChannel(ctx context.Context, actor Actor, channel chatapi.NewChannel) (chatapi.Channel, error) {
+	var made chatapi.Channel
+	err := thisRef.update(ctx, func(t *tx) error {
+		var err error
+		made, err = t.createChannel(ctx, actor, channel)
+		return err
+	})
+	return made, err
+}
+
+// createChannel makes a channel in the transaction (CreateChannel's, and
+// MoveToTopic's new channel).
+func (thisRef *tx) createChannel(ctx context.Context, actor Actor, channel chatapi.NewChannel) (chatapi.Channel, error) {
 	made := chatapi.Channel{
 		ID: newID(), GroupID: channel.GroupID, Name: strings.TrimSpace(channel.Name), Purpose: strings.TrimSpace(channel.Purpose),
 		Private: channel.Private, Topics: channel.Topics, CreatedBy: actor.UserID, Members: []string{actor.UserID},
@@ -108,40 +120,37 @@ func (thisRef *Core) CreateChannel(ctx context.Context, actor Actor, channel cha
 	if made.Topics == "" {
 		made.Topics = chatapi.TopicsOptional
 	}
-	err := thisRef.update(ctx, func(t *tx) error {
-		user, err := userByID(ctx, t, actor.UserID)
-		if err != nil {
-			return err
+	user, err := userByID(ctx, thisRef, actor.UserID)
+	if err != nil {
+		return made, err
+	}
+	if user.Role == chatapi.RoleGuest {
+		return made, forbidden("guests may not make channels")
+	}
+	if err := validName(made.Name); err != nil {
+		return made, err
+	}
+	if err := validTopicMode(made.Topics); err != nil {
+		return made, err
+	}
+	if made.GroupID != "" {
+		if _, err := groupByID(ctx, thisRef, made.GroupID); err != nil {
+			return made, err
 		}
-		if user.Role == chatapi.RoleGuest {
-			return forbidden("guests may not make channels")
-		}
-		if err := validName(made.Name); err != nil {
-			return err
-		}
-		if err := validTopicMode(made.Topics); err != nil {
-			return err
-		}
-		if made.GroupID != "" {
-			if _, err := groupByID(ctx, t, made.GroupID); err != nil {
-				return err
-			}
-		}
-		made.Created = t.now
-		if _, err := t.ExecContext(ctx, `
+	}
+	made.Created = thisRef.now
+	if _, err := thisRef.ExecContext(ctx, `
 INSERT INTO channels (id, group_id, name, purpose, private, topics, created_by, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			made.ID, nullString(made.GroupID), made.Name, made.Purpose, made.Private, string(made.Topics), made.CreatedBy, millis(t.now)); err != nil {
-			if isUnique(err) {
-				return invalid("a channel named %q exists", made.Name)
-			}
-			return err
+		made.ID, nullString(made.GroupID), made.Name, made.Purpose, made.Private, string(made.Topics), made.CreatedBy, millis(thisRef.now)); err != nil {
+		if isUnique(err) {
+			return made, invalid("a channel named %q exists", made.Name)
 		}
-		if _, err := t.ExecContext(ctx, `INSERT INTO members (channel_id, user_id, joined) VALUES (?, ?, ?)`, made.ID, actor.UserID, millis(t.now)); err != nil {
-			return err
-		}
-		return t.emit(ctx, channelAudience(made), chatapi.Event{Kind: chatapi.ChannelCreated, Channel: &made})
-	})
-	return made, err
+		return made, err
+	}
+	if _, err := thisRef.ExecContext(ctx, `INSERT INTO members (channel_id, user_id, joined) VALUES (?, ?, ?)`, made.ID, actor.UserID, millis(thisRef.now)); err != nil {
+		return made, err
+	}
+	return made, thisRef.emit(ctx, channelAudience(made), chatapi.Event{Kind: chatapi.ChannelCreated, Channel: &made})
 }
 
 // UpdateChannel changes a channel; an admin or the channel's creator.

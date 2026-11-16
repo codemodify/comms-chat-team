@@ -347,3 +347,29 @@ func bridgeAction(action string) func(*cliflags.Invocation) error {
 		})
 	}
 }
+
+func moveToTopic(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*MoveFlags)
+	return asOwner(invocation, func(ctx context.Context, c *core.Core, owner core.Actor) error {
+		message, err := c.MessageAt(ctx, strings.TrimPrefix(flags.Channel, "#"), flags.Seq)
+		if err != nil {
+			return err
+		}
+		move := chatapi.TopicMove{ChannelID: message.ChannelID, MessageID: message.ID, Title: flags.Title}
+		if flags.NewChannel != "" {
+			move.NewChannel = &chatapi.NewChannel{Name: strings.TrimPrefix(flags.NewChannel, "#")}
+		} else if flags.To != "" {
+			target, err := c.ChannelNamed(ctx, strings.TrimPrefix(flags.To, "#"))
+			if err != nil {
+				return err
+			}
+			move.TargetID = target.ID
+		}
+		topic, err := c.MoveToTopic(ctx, owner, move)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("moved to #%s › %s (%d messages)\n", channelOf(ctx, c, topic.ChannelID), topic.Title, topic.Replies)
+		return nil
+	})
+}
