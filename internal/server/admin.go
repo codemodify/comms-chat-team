@@ -393,3 +393,11 @@ func (thisRef *Server) audit(a core.Actor, call, target string, err error) {
 	}
 	thisRef.options.Audit("admin: %s %s by user %s, device %s: %s", call, target, a.UserID, a.DeviceID, outcome)
 }
+
+func (thisRef *Server) DeleteChannel(ctx context.Context, del chatapi.ChannelDelete) error {
+	return auditedErr(thisRef, ctx, "DeleteChannel", del.ID, func(a core.Actor) error { return thisRef.core.DeleteChannel(ctx, a, del) })
+}
+
+func (thisRef *Server) DeleteTopic(ctx context.Context, topicID string) error {
+	return auditedErr(thisRef, ctx, "DeleteTopic", topicID, func(a core.Actor) error { return thisRef.core.DeleteTopic(ctx, a, topicID) })
+}

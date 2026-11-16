@@ -223,6 +223,17 @@ type MoveFlags struct {
 	Title      string `flagName:"title" flagDescription:"The topic's title (the message's first words by default)"`
 }
 
+type ChannelDeleteFlags struct {
+	Name string `flagName:"name" flagRequired:"true" flagDescription:"The channel's name"`
+	Yes  bool   `flagName:"yes" flagDescription:"Delete without asking (nothing can bring it back)"`
+}
+
+type TopicDeleteFlags struct {
+	Channel string `flagName:"channel" flagRequired:"true" flagDescription:"The topic's channel, by name"`
+	Title   string `flagName:"title" flagRequired:"true" flagDescription:"The topic's title"`
+	Yes     bool   `flagName:"yes" flagDescription:"Delete without asking (nothing can bring it back)"`
+}
+
 type GroupFlags struct {
 	Name string `flagName:"name" flagRequired:"true" flagDescription:"The group's name"`
 }
@@ -292,6 +303,18 @@ func commands() (*cliflags.Command, error) {
 	); err != nil {
 		return nil, err
 	}
+	channel := &cliflags.Command{Name: "channel", Description: "Manage channels"}
+	if err := channel.AddCommand(
+		&cliflags.Command{Name: "delete", Description: "Delete a channel and everything in it, for good (files from disk too)", Flags: &ChannelDeleteFlags{}, Handler: deleteChannel},
+	); err != nil {
+		return nil, err
+	}
+	topic := &cliflags.Command{Name: "topic", Description: "Manage topics"}
+	if err := topic.AddCommand(
+		&cliflags.Command{Name: "delete", Description: "Delete a topic and its messages, for good", Flags: &TopicDeleteFlags{}, Handler: deleteTopic},
+	); err != nil {
+		return nil, err
+	}
 	org := &cliflags.Command{Name: "org", Description: "Show the org's settings, or change them", Flags: &OrgFlags{}, Handler: orgSettings}
 	group := &cliflags.Command{Name: "group", Description: "Manage groups"}
 	if err := group.AddCommand(
@@ -320,6 +343,8 @@ func commands() (*cliflags.Command, error) {
 		org,
 		group,
 		message,
+		channel,
+		topic,
 	)
 	return root, err
 }

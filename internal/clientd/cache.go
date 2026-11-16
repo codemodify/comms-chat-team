@@ -401,9 +401,17 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 			return err
 		}
 		return thisRef.keepMention(me, *event.Message)
+	case chatapi.ChannelDeleted:
+		if _, err := thisRef.ExecContext(thisRef, `DELETE FROM mentions WHERE channel_id = ?`, event.Channel.ID); err != nil {
+			return err
+		}
+		return thisRef.forgetChannel(event.Channel.ID)
 	case chatapi.TopicDeleted:
-		for _, query := range []string{`DELETE FROM topics WHERE id = ?`, `DELETE FROM reads WHERE topic_id = ?`, `DELETE FROM drafts WHERE topic_id = ?`,
-			`UPDATE messages SET topic_id = '' WHERE topic_id = ?`} {
+		// What is left of it: tombstones (emptied, moved) or, deleted for
+		// good, every message: none of them shows.
+		for _, query := range []string{`DELETE FROM mentions WHERE message_id IN (SELECT id FROM messages WHERE topic_id = ?)`,
+			`DELETE FROM topics WHERE id = ?`, `DELETE FROM reads WHERE topic_id = ?`, `DELETE FROM drafts WHERE topic_id = ?`,
+			`DELETE FROM messages WHERE topic_id = ?`} {
 			if _, err := thisRef.ExecContext(thisRef, query, event.Topic.ID); err != nil {
 				return err
 			}

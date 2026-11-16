@@ -40,7 +40,9 @@ func init() {
 		protocol.Method{Name: "CreateGroup", Func: Server.CreateGroup},
 		protocol.Method{Name: "CreateInvite", Func: Server.CreateInvite},
 		protocol.Method{Name: "Delete", Func: Server.Delete},
+		protocol.Method{Name: "DeleteChannel", Func: Server.DeleteChannel},
 		protocol.Method{Name: "DeleteGroup", Func: Server.DeleteGroup},
+		protocol.Method{Name: "DeleteTopic", Func: Server.DeleteTopic},
 		protocol.Method{Name: "Devices", Func: Server.Devices},
 		protocol.Method{Name: "Directory", Func: Server.Directory},
 		protocol.Method{Name: "Download", Func: Server.Download},
@@ -256,6 +258,14 @@ func (thisRef serverStub) MoveToTopic(ctx context.Context, in TopicMove) (Topic,
 	var out Topic
 	err := thisRef.caller.Invoke(ctx, serverAPI+".MoveToTopic", in, &out)
 	return out, err
+}
+
+func (thisRef serverStub) DeleteChannel(ctx context.Context, in ChannelDelete) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".DeleteChannel", in, nil)
+}
+
+func (thisRef serverStub) DeleteTopic(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".DeleteTopic", in, nil)
 }
 
 func (thisRef serverStub) History(ctx context.Context, in HistoryQuery) (HistoryPage, error) {

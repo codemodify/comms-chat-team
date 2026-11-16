@@ -217,6 +217,8 @@ func TestAdminOverTheProtocol(t *testing.T) {
 		"Bridges":        func() error { _, err := tokenless.Bridges(ctx); return err },
 		"ChannelFiles":   func() error { _, err := tokenless.ChannelFiles(ctx, chatapi.FilesQuery{ChannelID: general.ID}); return err },
 		"RunImport":      func() error { _, err := tokenless.RunImport(ctx, chatapi.ImportRun{}); return err },
+		"DeleteChannel": func() error { return tokenless.DeleteChannel(ctx, chatapi.ChannelDelete{ID: general.ID}) },
+		"DeleteTopic":   func() error { return tokenless.DeleteTopic(ctx, "x") },
 		"MoveToTopic": func() error {
 			_, err := tokenless.MoveToTopic(ctx, chatapi.TopicMove{ChannelID: general.ID, MessageID: "x", TargetID: "y"})
 			return err

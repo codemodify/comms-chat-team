@@ -378,6 +378,19 @@ CREATE TABLE invites (
 
 ALTER TABLE users ADD COLUMN invited_by TEXT NOT NULL DEFAULT '';
 `,
+
+	// 15: the audit of what is deleted for good: who, what (its kind and
+	// ID only, never its content), when.
+	`
+CREATE TABLE audit (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	at         INTEGER NOT NULL,
+	user_id    TEXT NOT NULL,
+	device_id  TEXT NOT NULL,
+	action     TEXT NOT NULL,
+	target_id  TEXT NOT NULL
+);
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

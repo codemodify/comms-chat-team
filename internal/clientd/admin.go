@@ -198,3 +198,11 @@ func (thisRef *Daemon) FinishBridgeAuthorize(ctx context.Context) (chatapi.Bridg
 func (thisRef *Daemon) MoveToTopic(ctx context.Context, move chatapi.TopicMove) (chatapi.Topic, error) {
 	return call(thisRef, func(s chatapi.Server) (chatapi.Topic, error) { return s.MoveToTopic(ctx, move) })
 }
+
+func (thisRef *Daemon) DeleteChannel(ctx context.Context, del chatapi.ChannelDelete) error {
+	return callErr(thisRef, func(s chatapi.Server) error { return s.DeleteChannel(ctx, del) })
+}
+
+func (thisRef *Daemon) DeleteTopic(ctx context.Context, topicID string) error {
+	return callErr(thisRef, func(s chatapi.Server) error { return s.DeleteTopic(ctx, topicID) })
+}

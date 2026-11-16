@@ -28,7 +28,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub Server
 
 // Version is the version of the Server API.
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // Server is offered by the server daemon to its clients. Every call acts
 // as the user the client's token names, but SignIn.
@@ -150,6 +150,19 @@ type Server interface {
 	// channel's creator or an admin may; the mover must be in the target.
 	// Not in or out of a bridged channel.
 	MoveToTopic(ctx context.Context, move TopicMove) (Topic, error)
+	// DeleteChannel deletes a channel and everything in it for good: its
+	// messages, threads, topics, reactions, edits, mentions, read state,
+	// files (from the server's disk, when no other file shares their
+	// bytes), search entries and the events that told them. ChannelDeleted
+	// tells those who saw it. Its creator or an admin, with Reauth; never
+	// #general, a direct conversation, or a bridged channel (remove its
+	// bridge first). Kept: an audit entry (who, which channel's ID, when).
+	DeleteChannel(ctx context.Context, del ChannelDelete) error
+	// DeleteTopic deletes a topic and its messages for good, as
+	// DeleteChannel does a channel's (a thread: its replies; the message it
+	// started stays). TopicDeleted tells the channel. Its starter, the
+	// channel's creator or an admin; not in a bridged channel.
+	DeleteTopic(ctx context.Context, topicID string) error
 	// History returns a page of a channel's messages, or a topic's.
 	History(ctx context.Context, query HistoryQuery) (HistoryPage, error)
 	// React adds an emoji to a message, or takes the caller's away; a
@@ -975,6 +988,13 @@ type Event struct {
 	Move *MessageMove `json:"move,omitempty"`
 }
 
+// ChannelDelete deletes a channel: its ID, and a Reauthenticate grant's
+// token.
+type ChannelDelete struct {
+	ID     string `json:"id"`
+	Reauth string `json:"reauth,omitempty"`
+}
+
 // TopicMove turns a message (outside any topic) and its thread into a new
 // topic: the message (in ChannelID), the target (TargetID, an existing
 // channel whose topics are required, or NewChannel, made with its topics
@@ -1039,6 +1059,9 @@ const (
 	// TopicDeleted: a topic (or a thread) was removed (Topic): emptied by
 	// deletes, or moved.
 	TopicDeleted EventKind = "topic.deleted"
+	// ChannelDeleted: a channel was deleted with all it held (Channel: its
+	// ID only); drop it and everything of it.
+	ChannelDeleted EventKind = "channel.deleted"
 )
 
 // EventKinds are the kinds of events the server keeps: a client taking
@@ -1046,7 +1069,7 @@ const (
 var EventKinds = []EventKind{UserAdded, UserUpdated, GroupCreated, GroupUpdated, ChannelCreated, ChannelUpdated,
 	MemberJoined, MemberLeft, TopicCreated, TopicUpdated, MessagePosted, MessageEdited, MessageDeleted, MessageReacted,
 	ReadMoved, ReceiptMoved, PrefsChanged, GroupDeleted, OrgUpdated, BridgeChanged, BridgeRemoved,
-	MessageMoved, MessageMovedOut, TopicDeleted}
+	MessageMoved, MessageMovedOut, TopicDeleted, ChannelDeleted}
 
 // The errors the server answers, matched with errors.Is on either side.
 var (

@@ -41,7 +41,9 @@ func init() {
 		protocol.Method{Name: "CreateGroup", Func: Client.CreateGroup},
 		protocol.Method{Name: "CreateInvite", Func: Client.CreateInvite},
 		protocol.Method{Name: "Delete", Func: Client.Delete},
+		protocol.Method{Name: "DeleteChannel", Func: Client.DeleteChannel},
 		protocol.Method{Name: "DeleteGroup", Func: Client.DeleteGroup},
+		protocol.Method{Name: "DeleteTopic", Func: Client.DeleteTopic},
 		protocol.Method{Name: "Devices", Func: Client.Devices},
 		protocol.Method{Name: "Directory", Func: Client.Directory},
 		protocol.Method{Name: "Discard", Func: Client.Discard},
@@ -161,6 +163,14 @@ func (thisRef clientStub) MoveToTopic(ctx context.Context, in chatapi.TopicMove)
 	var out chatapi.Topic
 	err := thisRef.caller.Invoke(ctx, clientAPI+".MoveToTopic", in, &out)
 	return out, err
+}
+
+func (thisRef clientStub) DeleteChannel(ctx context.Context, in chatapi.ChannelDelete) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".DeleteChannel", in, nil)
+}
+
+func (thisRef clientStub) DeleteTopic(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".DeleteTopic", in, nil)
 }
 
 func (thisRef clientStub) MarkRead(ctx context.Context, in chatapi.ReadMark) error {

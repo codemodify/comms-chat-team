@@ -86,6 +86,11 @@ export interface Channel {
 	members?: string[] | null;
 }
 
+export interface ChannelDelete {
+	id: string;
+	reauth?: string;
+}
+
 export interface ChannelFile {
 	file: File;
 	messageId: string;
@@ -718,7 +723,7 @@ export interface UserUpdate {
 }
 
 export const ClientAPI = "github.com/codemodify/comms-chat-team/clientapi.Client";
-export const ClientVersion = "0.5.0";
+export const ClientVersion = "0.6.0";
 
 export interface Client {
 	AddBot(input: NewBot, options?: CallOptions): Promise<BotAdded>;
@@ -737,7 +742,9 @@ export interface Client {
 	CreateGroup(input: NewGroup, options?: CallOptions): Promise<Group>;
 	CreateInvite(input: NewInvite, options?: CallOptions): Promise<InviteCreated>;
 	Delete(input: string, options?: CallOptions): Promise<void>;
+	DeleteChannel(input: ChannelDelete, options?: CallOptions): Promise<void>;
 	DeleteGroup(input: string, options?: CallOptions): Promise<void>;
+	DeleteTopic(input: string, options?: CallOptions): Promise<void>;
 	Devices(options?: CallOptions): Promise<Device[] | null>;
 	Directory(input: DirectoryQuery, options?: CallOptions): Promise<DirectoryEntry[] | null>;
 	Discard(input: string, options?: CallOptions): Promise<void>;
@@ -826,7 +833,9 @@ export function newClient(caller: Caller): Client {
 		CreateGroup: (input: NewGroup, options?: CallOptions) => caller.call(ClientAPI + ".CreateGroup", { value: input }, "value", options) as Promise<Group>,
 		CreateInvite: (input: NewInvite, options?: CallOptions) => caller.call(ClientAPI + ".CreateInvite", { value: input }, "value", options) as Promise<InviteCreated>,
 		Delete: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Delete", { value: input }, "none", options) as Promise<void>,
+		DeleteChannel: (input: ChannelDelete, options?: CallOptions) => caller.call(ClientAPI + ".DeleteChannel", { value: input }, "none", options) as Promise<void>,
 		DeleteGroup: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".DeleteGroup", { value: input }, "none", options) as Promise<void>,
+		DeleteTopic: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".DeleteTopic", { value: input }, "none", options) as Promise<void>,
 		Devices: (options?: CallOptions) => caller.call(ClientAPI + ".Devices", {}, "value", options) as Promise<Device[] | null>,
 		Directory: (input: DirectoryQuery, options?: CallOptions) => caller.call(ClientAPI + ".Directory", { value: input }, "value", options) as Promise<DirectoryEntry[] | null>,
 		Discard: (input: string, options?: CallOptions) => caller.call(ClientAPI + ".Discard", { value: input }, "none", options) as Promise<void>,
@@ -956,7 +965,9 @@ export interface ClientImplementation {
 	CreateGroup(input: NewGroup, context: HandlerContext): Promise<Group> | Group;
 	CreateInvite(input: NewInvite, context: HandlerContext): Promise<InviteCreated> | InviteCreated;
 	Delete(input: string, context: HandlerContext): Promise<void> | void;
+	DeleteChannel(input: ChannelDelete, context: HandlerContext): Promise<void> | void;
 	DeleteGroup(input: string, context: HandlerContext): Promise<void> | void;
+	DeleteTopic(input: string, context: HandlerContext): Promise<void> | void;
 	Devices(context: HandlerContext): Promise<Device[] | null> | Device[] | null;
 	Directory(input: DirectoryQuery, context: HandlerContext): Promise<DirectoryEntry[] | null> | DirectoryEntry[] | null;
 	Discard(input: string, context: HandlerContext): Promise<void> | void;
@@ -1047,7 +1058,9 @@ export function implementClient(implementation: ClientImplementation): Implement
 			CreateGroup: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateGroup(input as NewGroup, context) },
 			CreateInvite: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.CreateInvite(input as NewInvite, context) },
 			Delete: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Delete(input as string, context) },
+			DeleteChannel: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteChannel(input as ChannelDelete, context) },
 			DeleteGroup: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteGroup(input as string, context) },
+			DeleteTopic: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.DeleteTopic(input as string, context) },
 			Devices: { input: false, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Devices(context) },
 			Directory: { input: true, result: "value", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Directory(input as DirectoryQuery, context) },
 			Discard: { input: true, result: "none", call: (input: unknown, stream: unknown, context: HandlerContext) => implementation.Discard(input as string, context) },

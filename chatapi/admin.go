@@ -11,7 +11,7 @@ import "time"
 // AddBridge and UpdateBridge carrying credentials, UpdateBridge changing
 // the settings of a bridge that keeps credentials, TestBridge of a
 // bridge's own credentials with other settings, BeginBridgeAuthorize;
-// Import and RunImport. (A bridge's kept credentials are never shown back,
+// Import and RunImport; DeleteChannel. (A bridge's kept credentials are never shown back,
 // but they go where its settings point: pointing them elsewhere is a
 // sensitive change.) Without a grant good now, for this user and this
 // device, they answer ErrReauth.

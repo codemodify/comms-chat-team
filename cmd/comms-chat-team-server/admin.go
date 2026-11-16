@@ -10,6 +10,7 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/bridges/mastodon"
 	"github.com/codemodify/comms-chat-team/internal/core"
+	"github.com/codemodify/comms-chat-team/internal/prompt"
 	"goframework.io/cliflags"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -370,6 +371,59 @@ func moveToTopic(invocation *cliflags.Invocation) error {
 			return err
 		}
 		fmt.Printf("moved to #%s › %s (%d messages)\n", channelOf(ctx, c, topic.ChannelID), topic.Title, topic.Replies)
+		return nil
+	})
+}
+
+// sure asks before a delete nothing brings back, unless yes.
+func sure(yes bool, what string) error {
+	if yes {
+		return nil
+	}
+	answer, err := prompt.Line(fmt.Sprintf("Delete %s and everything in it, for good? Type yes: ", what))
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(answer) != "yes" {
+		return fmt.Errorf("not deleted")
+	}
+	return nil
+}
+
+func deleteChannel(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*ChannelDeleteFlags)
+	name := strings.TrimPrefix(flags.Name, "#")
+	if err := sure(flags.Yes, "#"+name); err != nil {
+		return err
+	}
+	return asOwner(invocation, func(ctx context.Context, c *core.Core, owner core.Actor) error {
+		channel, err := c.ChannelNamed(ctx, name)
+		if err != nil {
+			return err
+		}
+		if err := c.DeleteChannel(ctx, owner, chatapi.ChannelDelete{ID: channel.ID}); err != nil {
+			return err
+		}
+		fmt.Printf("#%s deleted, with its messages and files\n", name)
+		return nil
+	})
+}
+
+func deleteTopic(invocation *cliflags.Invocation) error {
+	flags := invocation.Flags.(*TopicDeleteFlags)
+	name := strings.TrimPrefix(flags.Channel, "#")
+	if err := sure(flags.Yes, "#"+name+" › "+flags.Title); err != nil {
+		return err
+	}
+	return asOwner(invocation, func(ctx context.Context, c *core.Core, owner core.Actor) error {
+		topic, err := c.TopicNamed(ctx, name, flags.Title)
+		if err != nil {
+			return err
+		}
+		if err := c.DeleteTopic(ctx, owner, topic.ID); err != nil {
+			return err
+		}
+		fmt.Printf("#%s › %s deleted, with its messages and files\n", name, topic.Title)
 		return nil
 	})
 }

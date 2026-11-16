@@ -445,6 +445,42 @@ func TestSmoke(t *testing.T) {
 			t.Fatalf("#general kept the message moved:\n%s", history)
 		}
 	})
+	step(t, "server: topic delete, then channel delete, for good", func(t *testing.T) {
+		teamdCLI(t, ana, "", "send", "--channel", "incidents", "--topic", "Second", "--text", "a second topic")
+		waitOutput(t, "the second topic", func() string { return teamdCLI(t, ana, "", "history", "--channel", "incidents") }, "a second topic")
+		if out := serverCLI(t, "", "topic", "delete", "--channel", "incidents", "--title", "Moved", "--yes"); !strings.Contains(out, "deleted") {
+			t.Fatalf("topic delete:\n%s", out)
+		}
+		// A command's events reach the clients at the running server's next
+		// commit (its readme): one of ana's.
+		teamdCLI(t, ana, "", "send", "--channel", "general", "--text", "after the topic's delete")
+		waitOutput(t, "the moved topic gone", func() string {
+			history := teamdCLI(t, ana, "", "history", "--channel", "incidents")
+			if strings.Contains(history, "a message to move") {
+				return ""
+			}
+			return history
+		}, "a second topic")
+		if out := serverCLI(t, "", "channel", "delete", "--name", "incidents", "--yes"); !strings.Contains(out, "#incidents deleted") {
+			t.Fatalf("channel delete:\n%s", out)
+		}
+		teamdCLI(t, ana, "", "send", "--channel", "general", "--text", "after the channel's delete")
+		waitOutput(t, "#incidents gone from ana's daemon", func() string {
+			status := teamdCLI(t, ana, "", "status")
+			if strings.Contains(status, "#incidents") {
+				return ""
+			}
+			return status
+		}, "#general")
+		// #general is never deleted.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		refused := exec.CommandContext(ctx, serverBinary, "--config", serverConfig, "channel", "delete", "--name", "general", "--yes")
+		refused.Env = serverPlaces.Environ()
+		if output, err := refused.CombinedOutput(); err == nil || !strings.Contains(string(output), "default channel") {
+			t.Fatalf("#general deleted: %v\n%s", err, output)
+		}
+	})
 	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
 		picture := filepath.Join(t.TempDir(), "gui.png")
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
