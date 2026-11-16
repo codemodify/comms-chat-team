@@ -41,8 +41,21 @@ const Name = "bridge-bluesky"
 // (cmd/bridge-bluesky), or compiled into the server's tests.
 func Definition() *plugin.Definition {
 	return plugin.Define(plugin.Info{Name: Name, Version: "0.1.0"},
-		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version))
+		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version),
+		plugin.Implement[bridgeapi.Connector](bridgeapi.FormOf(Form), bridgeapi.Version))
 }
+
+// Form is the form an admin fills in for an account (bridgeapi.Connector).
+var Form = bridgeapi.Form{Platform: "Bluesky",
+	Help: "An account on Bluesky, or any server of the AT Protocol, with an app password (OAuth is not built: app passwords work on any server).",
+	Fields: []bridgeapi.Field{
+		{Key: "identifier", Label: "Handle or e-mail", Kind: "text", Required: true, Credential: true, Help: "acme.bsky.social"},
+		{Key: "password", Label: "App password", Kind: "secret", Required: true, Credential: true,
+			Help: "Settings › Privacy and security › App passwords; allow direct messages for them"},
+		{Key: "dms", Label: "Direct messages", Kind: "choice", Choices: []string{"on", "off"}, Default: "on"},
+		{Key: "service", Label: "Server (PDS)", Kind: "url", Default: "https://bsky.social", Advanced: true},
+		{Key: "poll", Label: "Poll every (seconds)", Kind: "number", Default: "20", Advanced: true},
+	}}
 
 // chatProxy is the service Bluesky's direct messages are on, reached
 // through the account's PDS.

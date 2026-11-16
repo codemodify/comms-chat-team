@@ -9,10 +9,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/bridgeapi"
+	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"goframework.io/app-spec/protocol"
 	"goframework.io/resilience"
@@ -24,11 +26,23 @@ type Opener interface {
 	Open(ctx context.Context, connector string, params bridgeapi.Open) (bridgeapi.Account, func(), error)
 }
 
+// Catalog lists the connectors found and tells each one's form: what an
+// admin picks among from a client (a client never names a program).
+type Catalog interface {
+	Names() []string
+	Form(ctx context.Context, connector string) (bridgeapi.Form, error)
+}
+
 // PluginOpener opens sessions on goframework.io plugins by name: the
-// connector is the plugin's name.
+// connector is the plugin's name. With List and Caller it is the
+// Catalog too.
 type PluginOpener struct {
 	// Named returns the plugin named: an app.Plugins' Named.
 	Named func(name string) protocol.Opener
+	// List returns the plugins' names (an app.Plugins' Names); Caller the
+	// plugin named as a Caller (an app.Plugins' Named).
+	List   func() []string
+	Caller func(name string) protocol.Caller
 }
 
 func (thisRef PluginOpener) Open(ctx context.Context, connector string, params bridgeapi.Open) (bridgeapi.Account, func(), error) {
@@ -37,6 +51,20 @@ func (thisRef PluginOpener) Open(ctx context.Context, connector string, params b
 		return nil, nil, err
 	}
 	return bridgeapi.NewAccount(session), func() { session.Close(context.Background()) }, nil
+}
+
+func (thisRef PluginOpener) Names() []string {
+	if thisRef.List == nil {
+		return nil
+	}
+	return thisRef.List()
+}
+
+func (thisRef PluginOpener) Form(ctx context.Context, connector string) (bridgeapi.Form, error) {
+	if thisRef.Caller == nil {
+		return bridgeapi.Form{}, errors.New("bridges: no connector's form can be asked")
+	}
+	return bridgeapi.NewConnector(thisRef.Caller(connector)).Form(ctx)
 }
 
 // Host runs the bridges.
@@ -49,9 +77,17 @@ type Host struct {
 	Poll, Wait time.Duration
 
 	lock    sync.Mutex
-	running map[string]bool
+	running map[string]*runner
 	wakes   map[string]chan struct{}
+	refresh chan struct{}
 	stopped sync.WaitGroup
+}
+
+// runner is an account's runner: how to stop it, and the account's
+// Updated it started with (a newer one starts it again).
+type runner struct {
+	stop    context.CancelFunc
+	updated time.Time
 }
 
 // New returns the bridges' host; Run runs it.
@@ -60,7 +96,7 @@ func New(c *core.Core, opener Opener, warnf func(format string, args ...any)) *H
 		warnf = func(string, ...any) {}
 	}
 	return &Host{core: c, opener: opener, warnf: warnf, Poll: 5 * time.Second, Wait: 10 * time.Second,
-		running: map[string]bool{}, wakes: map[string]chan struct{}{}}
+		running: map[string]*runner{}, wakes: map[string]chan struct{}{}, refresh: make(chan struct{}, 1)}
 }
 
 // Wake tells the senders that something was queued: core.Options.Outbound.
@@ -75,8 +111,18 @@ func (thisRef *Host) Wake() {
 	}
 }
 
-// Run starts a runner for each bridge account, and for those set up
-// later, until ctx ends; then it waits for them.
+// Refresh reads the accounts again now, not at the next poll: a bridge
+// added starts, one paused or removed stops, one changed starts again.
+func (thisRef *Host) Refresh() {
+	select {
+	case thisRef.refresh <- struct{}{}:
+	default:
+	}
+}
+
+// Run starts a runner for each bridge account not paused, and for those
+// set up later, stops those paused or removed, starts again those changed,
+// until ctx ends; then it waits for them.
 func (thisRef *Host) Run(ctx context.Context) {
 	defer thisRef.stopped.Wait()
 	for {
@@ -84,26 +130,123 @@ func (thisRef *Host) Run(ctx context.Context) {
 		if err != nil && ctx.Err() == nil {
 			thisRef.warnf("bridges: reading the accounts: %v", err)
 		}
-		for _, account := range accounts {
-			thisRef.lock.Lock()
-			if !thisRef.running[account.ID] {
-				thisRef.running[account.ID] = true
-				thisRef.wakes[account.ID] = make(chan struct{}, 1)
-				wake := thisRef.wakes[account.ID]
-				thisRef.stopped.Add(1)
-				trycatch.Go(func() {
-					defer thisRef.stopped.Done()
-					thisRef.runAccount(ctx, account, wake)
-				})
-			}
-			thisRef.lock.Unlock()
+		if err == nil {
+			thisRef.follow(ctx, accounts)
 		}
 		select {
 		case <-time.After(thisRef.Poll):
+		case <-thisRef.refresh:
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+// follow makes the runners match the accounts.
+func (thisRef *Host) follow(ctx context.Context, accounts []core.BridgeAccount) {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	wanted := map[string]bool{}
+	for _, account := range accounts {
+		if account.Paused {
+			continue
+		}
+		wanted[account.ID] = true
+		if current := thisRef.running[account.ID]; current != nil {
+			if current.updated.Equal(account.Updated) {
+				continue
+			}
+			current.stop() // changed: start again with what it is now
+		}
+		runCtx, stop := context.WithCancel(ctx)
+		mine := &runner{stop: stop, updated: account.Updated}
+		thisRef.running[account.ID] = mine
+		if thisRef.wakes[account.ID] == nil {
+			thisRef.wakes[account.ID] = make(chan struct{}, 1)
+		}
+		wake := thisRef.wakes[account.ID]
+		thisRef.stopped.Add(1)
+		trycatch.Go(func() {
+			defer thisRef.stopped.Done()
+			defer func() {
+				thisRef.lock.Lock()
+				if thisRef.running[account.ID] == mine {
+					delete(thisRef.running, account.ID)
+				}
+				thisRef.lock.Unlock()
+				stop()
+			}()
+			thisRef.runAccount(runCtx, account, wake)
+		})
+	}
+	for id, current := range thisRef.running {
+		if !wanted[id] {
+			current.stop()
+			delete(thisRef.running, id)
+			delete(thisRef.wakes, id)
+		}
+	}
+}
+
+// Connectors returns the connectors the catalog lists, each with its form
+// (none for a connector too old to tell it, or not answering).
+func (thisRef *Host) Connectors(ctx context.Context) []chatapi.Connector {
+	catalog, ok := thisRef.opener.(Catalog)
+	if !ok {
+		return nil
+	}
+	names := slices.Clone(catalog.Names())
+	slices.Sort(names)
+	connectors := make([]chatapi.Connector, 0, len(names))
+	for _, name := range names {
+		connector := chatapi.Connector{Name: name}
+		asking, cancel := context.WithTimeout(ctx, 5*time.Second)
+		form, err := catalog.Form(asking, name)
+		cancel()
+		if err == nil {
+			connector = ConnectorOf(name, form)
+		}
+		connectors = append(connectors, connector)
+	}
+	return connectors
+}
+
+// ConnectorOf is a connector's form as chatapi tells it.
+func ConnectorOf(name string, form bridgeapi.Form) chatapi.Connector {
+	connector := chatapi.Connector{Name: name, Platform: form.Platform, Help: form.Help, OAuth: form.OAuth, ReadOnly: form.ReadOnly}
+	for _, field := range form.Fields {
+		connector.Fields = append(connector.Fields, chatapi.ConnectorField{Key: field.Key, Label: field.Label, Kind: chatapi.FieldKind(field.Kind),
+			Required: field.Required, Default: field.Default, Help: field.Help, Advanced: field.Advanced, Credential: field.Credential,
+			Choices: field.Choices})
+	}
+	return connector
+}
+
+// testWait is how long a test's read waits for an event.
+const testWait = 2 * time.Second
+
+// Test opens a session of connector with open's settings and credentials,
+// asks what the platform is, reads once (what it reads is kept nowhere),
+// and closes it.
+func (thisRef *Host) Test(ctx context.Context, connector string, open bridgeapi.Open) (chatapi.BridgeTested, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	account, closeSession, err := thisRef.opener.Open(ctx, connector, open)
+	if err != nil {
+		return chatapi.BridgeTested{}, fmt.Errorf("%w: opening the connector: %v", chatapi.ErrInvalid, err)
+	}
+	defer closeSession()
+	capabilities, err := account.Describe(ctx)
+	if err != nil {
+		return chatapi.BridgeTested{}, fmt.Errorf("%w: %v", chatapi.ErrInvalid, err)
+	}
+	tested := chatapi.BridgeTested{Platform: capabilities.Platform, MaxText: capabilities.MaxText, DMs: capabilities.DMs, Edits: capabilities.Edits}
+	batch, err := account.Next(ctx, bridgeapi.NextRequest{Cursor: open.Cursor, Wait: testWait})
+	if err != nil {
+		return tested, fmt.Errorf("%w: reading: %v", chatapi.ErrInvalid, err)
+	}
+	tested.Events = len(batch.Events)
+	return tested, nil
 }
 
 var reconnect = resilience.Backoff{Base: time.Second, Cap: time.Minute, Jitter: resilience.EqualJitter}

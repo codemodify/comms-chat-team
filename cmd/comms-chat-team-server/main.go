@@ -4,18 +4,27 @@
 // (chatapi.Server), each admitted by a device token.
 //
 //	comms-chat-team-server init --org Acme --handle ana --name "Ana Ionescu"
-//	comms-chat-team-server user add --handle bob --name "Bob" [--role admin|member|guest|bot]
+//	comms-chat-team-server invite create [--role admin|member|guest] [--expires 7d] [--uses 1]
+//	comms-chat-team-server invite list | invite revoke --id ID
+//	comms-chat-team-server user add --handle helper --role bot
+//	comms-chat-team-server user role --handle bob --role admin
+//	comms-chat-team-server user deactivate|reactivate --handle bob
 //	comms-chat-team-server token --handle bob --device desktop
 //	comms-chat-team-server user password --handle bob
+//	comms-chat-team-server org [--name Acme] [--edit-limit 15m] [--delete-limit 0]
+//	comms-chat-team-server bridge add|list|edit|pause|resume|retry|remove ...
 //	comms-chat-team-server serve
 //
 // Agents (a user with the bot role) reach the org over MCP at
 // http://127.0.0.1:7483/mcp, their device token as the bearer token.
 //
-// init, user add and token print the new device's token, once: give it to
-// that user's client daemon. Or set the user a password (user password),
-// with which their client daemon signs in (comms-chat-teamd setup
-// --handle), with two-step sign-in when they turn it on. Settings: comms-chat-team-server.json in the
+// People come in by invites: invite create prints a code, once, which the
+// person redeems on a sign-in screen ("I have an invite") or with
+// comms-chat-teamd setup --invite, picking their handle and password.
+// init, user add and token print a new device's token, once (for the
+// owner's first device, bots, and recovery): give it to that user's client
+// daemon. Or set the user a password (user password), with which their
+// client daemon signs in (comms-chat-teamd setup --handle). Settings: comms-chat-team-server.json in the
 // user's config folder for "comms-chat-team-server" (or --config), and
 // COMMS_CHAT_TEAM_SERVER_* in the environment.
 package main
@@ -164,6 +173,52 @@ type BridgeFlags struct {
 	Authorize bool `flagName:"authorize" flagDescription:"Authorize the account in a browser on this machine (OAuth; bridge-mastodon), instead of a credentials file"`
 }
 
+type BridgeEditFlags struct {
+	Channel  string `flagName:"channel" flagRequired:"true" flagDescription:"The bridged channel, by name"`
+	Settings string `flagName:"settings" flagDescription:"The account's settings, key=value,key=value: all of them, replacing those set"`
+	// Credentials are read from a file, as bridge add's.
+	Credentials string `flagName:"credentials-file" flagDescription:"A file of the account's credentials, a key=value a line: all of them, replacing those set"`
+	Public      bool   `flagName:"public" flagDescription:"Messages go to the platform unless sent as internal notes from now on"`
+	Internal    bool   `flagName:"internal" flagDescription:"Messages stay internal unless sent as public from now on"`
+	Authorize   bool   `flagName:"authorize" flagDescription:"Authorize the account again in a browser on this machine (OAuth; bridge-mastodon)"`
+	MoveTo      string `flagName:"move-to" flagDescription:"Move the bridge to another channel, by name"`
+}
+
+type BridgeChannelFlags struct {
+	Channel string `flagName:"channel" flagRequired:"true" flagDescription:"The bridged channel, by name"`
+}
+
+type RoleFlags struct {
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
+	Role   string `flagName:"role" flagRequired:"true" flagDescription:"owner, admin, member, guest or bot"`
+}
+
+type HandleFlags struct {
+	Handle string `flagName:"handle" flagRequired:"true" flagDescription:"The user's handle"`
+}
+
+type InviteFlags struct {
+	Role    string `flagName:"role" flagDefault:"member" flagDescription:"admin, member or guest"`
+	Expires string `flagName:"expires" flagDefault:"7d" flagDescription:"How long it is good for: 1d, 7d, 30d at most, 12h, 90m"`
+	Uses    int    `flagName:"uses" flagDefault:"1" flagDescription:"How many accounts it makes"`
+	Handle  string `flagName:"handle" flagDescription:"The handle it gives (a one-use invite); else the person picks one"`
+	Name    string `flagName:"name" flagDescription:"The name it gives; the person may change it"`
+}
+
+type InviteRevokeFlags struct {
+	ID string `flagName:"id" flagRequired:"true" flagDescription:"The invite's ID, as invite list prints it"`
+}
+
+type OrgFlags struct {
+	Name        string `flagName:"name" flagDescription:"The org's new name"`
+	EditLimit   string `flagName:"edit-limit" flagDescription:"How long after posting authors may edit: 15m, 24h, 0 for no limit"`
+	DeleteLimit string `flagName:"delete-limit" flagDescription:"How long after posting authors may delete: 15m, 24h, 0 for no limit"`
+}
+
+type GroupFlags struct {
+	Name string `flagName:"name" flagRequired:"true" flagDescription:"The group's name"`
+}
+
 type ImportFlags struct {
 	From string `flagName:"from" flagRequired:"true" flagDescription:"The export: its file (a zip, a .tar.gz, a .jsonl), or its folder unpacked"`
 }
@@ -194,8 +249,20 @@ func commands() (*cliflags.Command, error) {
 	root := &cliflags.Command{Name: Name, Description: "The comms-chat-team server daemon", Flags: &GlobalFlags{}, Handler: serve}
 	user := &cliflags.Command{Name: "user", Description: "Manage users"}
 	if err := user.AddCommand(
-		&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token", Flags: &UserFlags{}, Handler: addUser},
+		&cliflags.Command{Name: "add", Description: "Add a user and print their first device's token (people: prefer invite create)", Flags: &UserFlags{}, Handler: addUser},
 		&cliflags.Command{Name: "password", Description: "Set a user's password, asked for (or read from standard input), to sign in with", Flags: &PasswordFlags{}, Handler: setPassword},
+		&cliflags.Command{Name: "role", Description: "Change a user's role", Flags: &RoleFlags{}, Handler: setRole},
+		&cliflags.Command{Name: "deactivate", Description: "Deactivate a user: every device of theirs signed out, no sign-in", Flags: &HandleFlags{}, Handler: deactivate(true)},
+		&cliflags.Command{Name: "reactivate", Description: "Reactivate a user (they sign in again)", Flags: &HandleFlags{}, Handler: deactivate(false)},
+		&cliflags.Command{Name: "list", Description: "List the org's people", Handler: listUsers},
+	); err != nil {
+		return nil, err
+	}
+	invite := &cliflags.Command{Name: "invite", Description: "Manage invites: how people make their accounts"}
+	if err := invite.AddCommand(
+		&cliflags.Command{Name: "create", Description: "Make an invite and print its code, once", Flags: &InviteFlags{}, Handler: createInvite},
+		&cliflags.Command{Name: "list", Description: "List the invites", Handler: listInvites},
+		&cliflags.Command{Name: "revoke", Description: "End an invite", Flags: &InviteRevokeFlags{}, Handler: revokeInvite},
 	); err != nil {
 		return nil, err
 	}
@@ -203,6 +270,18 @@ func commands() (*cliflags.Command, error) {
 	if err := bridge.AddCommand(
 		&cliflags.Command{Name: "add", Description: "Bridge a channel to an account on a platform", Flags: &BridgeFlags{}, Handler: addBridge},
 		&cliflags.Command{Name: "list", Description: "List the bridges", Handler: listBridges},
+		&cliflags.Command{Name: "edit", Description: "Change a bridge's settings, credentials, default or channel", Flags: &BridgeEditFlags{}, Handler: editBridge},
+		&cliflags.Command{Name: "remove", Description: "Remove a bridge: the channel keeps its history; what waits to be sent is dropped", Flags: &BridgeChannelFlags{}, Handler: bridgeAction("remove")},
+		&cliflags.Command{Name: "pause", Description: "Pause a bridge: nothing read or sent until resumed", Flags: &BridgeChannelFlags{}, Handler: bridgeAction("pause")},
+		&cliflags.Command{Name: "resume", Description: "Resume a bridge paused", Flags: &BridgeChannelFlags{}, Handler: bridgeAction("resume")},
+		&cliflags.Command{Name: "retry", Description: "Put a bridge's failed sends back in its queue and start it again", Flags: &BridgeChannelFlags{}, Handler: bridgeAction("retry")},
+	); err != nil {
+		return nil, err
+	}
+	org := &cliflags.Command{Name: "org", Description: "Show the org's settings, or change them", Flags: &OrgFlags{}, Handler: orgSettings}
+	group := &cliflags.Command{Name: "group", Description: "Manage groups"}
+	if err := group.AddCommand(
+		&cliflags.Command{Name: "delete", Description: "Delete a group; its channels move to the top level", Flags: &GroupFlags{}, Handler: deleteGroup},
 	); err != nil {
 		return nil, err
 	}
@@ -223,6 +302,9 @@ func commands() (*cliflags.Command, error) {
 		user,
 		&cliflags.Command{Name: "token", Description: "Print a token for another device of a user", Flags: &TokenFlags{}, Handler: issueToken},
 		&cliflags.Command{Name: "receipts", Description: "Switch read receipts on or off for the whole org", Flags: &ReceiptsFlags{}, Handler: orgReceipts},
+		invite,
+		org,
+		group,
 	)
 	return root, err
 }
@@ -343,24 +425,10 @@ func issueToken(invocation *cliflags.Invocation) error {
 
 func addBridge(invocation *cliflags.Invocation) error {
 	flags := invocation.Flags.(*BridgeFlags)
-	settings := map[string]string{}
-	for _, pair := range strings.Split(flags.Settings, ",") {
-		if key, value, found := strings.Cut(strings.TrimSpace(pair), "="); found {
-			settings[key] = value
-		}
-	}
-	credentials := map[string]string{}
-	if flags.Credentials != "" {
-		data, err := disk.ReadFile(flags.Credentials)
-		if err != nil {
-			return err
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			line = strings.TrimSpace(line)
-			if key, value, found := strings.Cut(line, "="); found && !strings.HasPrefix(line, "#") {
-				credentials[strings.TrimSpace(key)] = strings.TrimSpace(value)
-			}
-		}
+	settings := parseSettings(flags.Settings)
+	credentials, err := readCredentials(flags.Credentials)
+	if err != nil {
+		return err
 	}
 	if flags.Authorize {
 		if flags.Connector != mastodon.Name {
@@ -442,7 +510,7 @@ func importMattermost(invocation *cliflags.Invocation) error {
 		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d posts in channels the export does not list left out\n",
 			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
 		if err == nil && report.Users > 0 {
-			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+			fmt.Println("the users imported sign in once given a password (user password --handle <handle>), or a token (token --handle <handle> --device <name>)")
 		}
 		return err
 	})
@@ -482,7 +550,7 @@ func importZulip(invocation *cliflags.Invocation) error {
 		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d messages left out (Zulip's own bots', notes to self)\n",
 			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
 		if err == nil && report.Users > 0 {
-			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+			fmt.Println("the users imported sign in once given a password (user password --handle <handle>), or a token (token --handle <handle> --device <name>)")
 		}
 		return err
 	})
@@ -522,7 +590,7 @@ func importSlack(invocation *cliflags.Invocation) error {
 		fmt.Printf("imported %d users, %d channels, %d messages, %d reactions; %d messages of other kinds left out\n",
 			report.Users, report.Channels, report.Messages, report.Reactions, report.Skipped)
 		if err == nil && report.Users > 0 {
-			fmt.Println("the users imported sign in once given a token: comms-chat-team-server token --handle <handle> --device <name>")
+			fmt.Println("the users imported sign in once given a password (user password --handle <handle>), or a token (token --handle <handle> --device <name>)")
 		}
 		return err
 	})
@@ -640,7 +708,8 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 	}, SignInWith: signInWith, Passkeys: settings.Passkeys}); err != nil {
 		return err
 	}
-	thisRef.bridges = bridges.New(thisRef.core, bridges.PluginOpener{Named: func(name string) protocol.Opener { return thisRef.plugins.Named(name) }}, a.Log.Warningf)
+	thisRef.bridges = bridges.New(thisRef.core, bridges.PluginOpener{Named: func(name string) protocol.Opener { return thisRef.plugins.Named(name) },
+		List: thisRef.plugins.Names, Caller: func(name string) protocol.Caller { return thisRef.plugins.Named(name) }}, a.Log.Warningf)
 	if _, err := thisRef.core.Org(ctx); errors.Is(err, core.ErrNoOrg) {
 		thisRef.core.Close()
 		return fmt.Errorf("no org in %s yet: run %s init first", settings.Database, Name)
@@ -648,7 +717,17 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		thisRef.core.Close()
 		return err
 	}
-	served := server.New(thisRef.core)
+	info := chatapi.ServerInfo{Version: Version, MaxFileMiB: settings.MaxFileMiB, KeepEvents: settings.KeepEvents, MCP: settings.MCP}
+	if info.MaxFileMiB <= 0 {
+		info.MaxFileMiB = core.DefaultMaxFile >> 20
+	}
+	if settings.MCP != "off" {
+		info.MCP = "http://" + settings.MCP + "/mcp"
+	}
+	if settings.Passkeys != nil {
+		info.PasskeysID = settings.Passkeys.ID
+	}
+	served := server.NewWith(thisRef.core, server.Options{Bridges: thisRef.bridges, Info: info, Authorize: bridges.NewAuthorizers()})
 	live := served.Live()
 	thisRef.clients = app.NewClients(app.ClientsConfig{
 		Listen:  settings.Listen,

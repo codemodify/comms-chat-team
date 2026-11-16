@@ -21,6 +21,11 @@ import (
 // application (its readme); the standard library has all it takes.
 // goframework ledger R215 asks for a small seal-at-rest helper, which
 // would replace this file.
+//
+// The bridges' credentials (bridge_accounts.credentials, a JSON object)
+// are sealed the same way since schema 14, under a key of their own
+// derived from the same file (another HKDF purpose), each bound to its
+// bridge's ID.
 
 // sealedPrefix starts a sealed value; a value without it is plain, as
 // stored before the key was given (sealed at the next Open with one).
@@ -28,22 +33,28 @@ const sealedPrefix = "sealed1:"
 
 // errUnsealed is a sealed value that does not open under the key given: a
 // key file replaced or lost.
-var errUnsealed = errors.New("core: a two-step key does not open with the server's secrets key (was secretsKeyFile replaced?)")
+var errUnsealed = errors.New("core: a sealed secret does not open with the server's secrets key (was secretsKeyFile replaced?)")
 
-// sealer seals the two-step keys; nil keeps them plain (tests that give no
-// key: the server always gives one).
+// The sealers' purposes: each derives a key of its own from the file.
+const (
+	twoStepPurpose     = "comms-chat-team two-step keys v1"
+	credentialsPurpose = "comms-chat-team bridge credentials v1"
+)
+
+// sealer seals the two-step keys, or the bridges' credentials; nil keeps
+// them plain (tests that give no key: the server always gives one).
 type sealer struct{ aead cipher.AEAD }
 
-// newSealer derives the sealing key from secret (the key file's text) with
-// HKDF-SHA256; nil secret, no sealer.
-func newSealer(secret []byte) (*sealer, error) {
+// newSealer derives the sealing key for purpose from secret (the key
+// file's text) with HKDF-SHA256; nil secret, no sealer.
+func newSealer(secret []byte, purpose string) (*sealer, error) {
 	if len(secret) == 0 {
 		return nil, nil
 	}
 	if len(secret) < 16 {
 		return nil, errors.New("core: the secrets key is too short (16 bytes at least)")
 	}
-	key, err := hkdf.Key(sha256.New, secret, nil, "comms-chat-team two-step keys v1", 32)
+	key, err := hkdf.Key(sha256.New, secret, nil, purpose, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +89,7 @@ func (thisRef *sealer) open(userID, stored string) (string, error) {
 		return stored, nil
 	}
 	if thisRef == nil {
-		return "", errors.New("core: a two-step key is sealed, and the server was given no secrets key")
+		return "", errors.New("core: a secret is sealed, and the server was given no secrets key")
 	}
 	raw, err := base64.RawStdEncoding.DecodeString(text)
 	if err != nil || len(raw) < thisRef.aead.NonceSize() {
@@ -128,6 +139,40 @@ WHERE (totp_key != '' AND totp_key NOT LIKE 'sealed1:%') OR (totp_pending != '' 
 			}
 			if _, err := t.ExecContext(ctx, `UPDATE users SET totp_key = ?, totp_pending = ? WHERE id = ?`, key, pending, p.id); err != nil {
 				return fmt.Errorf("core: sealing a two-step key: %w", err)
+			}
+		}
+		return nil
+	})
+}
+
+// sealPlainCredentials seals the bridges' credentials stored plain (before
+// schema 14, or before the server had a secrets key), in one transaction.
+func (thisRef *Core) sealPlainCredentials(ctx context.Context) error {
+	if thisRef.vault == nil {
+		return nil
+	}
+	return thisRef.update(ctx, func(t *tx) error {
+		rows, err := t.QueryContext(ctx, `SELECT id, credentials FROM bridge_accounts WHERE credentials NOT LIKE 'sealed1:%'`)
+		if err != nil {
+			return err
+		}
+		type plain struct{ id, credentials string }
+		var found []plain
+		for rows.Next() {
+			var p plain
+			if err := rows.Scan(&p.id, &p.credentials); err != nil {
+				rows.Close()
+				return err
+			}
+			found = append(found, p)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, p := range found {
+			if _, err := t.ExecContext(ctx, `UPDATE bridge_accounts SET credentials = ? WHERE id = ?`, thisRef.vault.seal(p.id, p.credentials), p.id); err != nil {
+				return fmt.Errorf("core: sealing a bridge's credentials: %w", err)
 			}
 		}
 		return nil

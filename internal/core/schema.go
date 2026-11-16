@@ -350,6 +350,34 @@ CREATE TABLE notify_levels (
 ALTER TABLE users ADD COLUMN dnd INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN dnd_until INTEGER NOT NULL DEFAULT 0;
 `,
+
+	// 14: the admins' round. A bridge paused, its failures in a row, when
+	// it last read, when an admin last changed it (its session starts
+	// again); its credentials sealed since (seal.go). Invites: a code's
+	// SHA-256 (the code itself shown once), the role and the handle and name
+	// it gives, how long and for how many accounts; who a user came in by.
+	`
+ALTER TABLE bridge_accounts ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bridge_accounts ADD COLUMN failures INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bridge_accounts ADD COLUMN last_read INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bridge_accounts ADD COLUMN updated INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE invites (
+	id          TEXT PRIMARY KEY,
+	code_hash   BLOB NOT NULL UNIQUE,
+	role        TEXT NOT NULL,
+	handle      TEXT NOT NULL DEFAULT '',
+	name        TEXT NOT NULL DEFAULT '',
+	created_by  TEXT NOT NULL REFERENCES users(id),
+	created     INTEGER NOT NULL,
+	expires     INTEGER NOT NULL,
+	uses        INTEGER NOT NULL,
+	used        INTEGER NOT NULL DEFAULT 0,
+	revoked     INTEGER NOT NULL DEFAULT 0
+);
+
+ALTER TABLE users ADD COLUMN invited_by TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // migrate applies the migrations the database lacks, each in its own

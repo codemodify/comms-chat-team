@@ -136,3 +136,49 @@ func TestAuthorizeRefusesHTTP(t *testing.T) {
 		t.Fatal("an http instance taken")
 	}
 }
+
+// TestBeginAndComplete: an authorization in two halves, as a client's
+// runs it: the server begins it for a redirect on the client's machine,
+// the browser comes back there, and the query it brought finishes it on
+// the server. A return of another flow, or a refusal, finishes nothing.
+func TestBeginAndComplete(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	api := &server{statuses: map[string]status{}, keys: map[string]string{}, next: 900}
+	o, h := newOAuthServer(t, api)
+	const redirect = "http://127.0.0.1:9/authorized" // the client's, never reached here
+	authorization, err := Begin(ctx, h.URL, redirect)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(o.redirects) != 1 || o.redirects[0] != redirect || !strings.Contains(authorization.URL(), "state="+authorization.State()) {
+		t.Fatalf("registered %q; the address %s", o.redirects, authorization.URL())
+	}
+	// The browser: to the instance, which sends it back to the redirect.
+	browser := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := browser.Get(authorization.URL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	back, err := url.Parse(response.Header.Get("Location"))
+	if err != nil || !strings.HasPrefix(back.String(), redirect) {
+		t.Fatalf("sent back to %q: %v", response.Header.Get("Location"), err)
+	}
+	if _, err := authorization.Complete(ctx, url.Values{"error": {"access_denied"}}); err == nil {
+		t.Fatal("a refusal finished it")
+	}
+	if _, err := authorization.Complete(ctx, url.Values{"code": back.Query()["code"], "state": {"another flow's"}}); err == nil {
+		t.Fatal("another flow's return finished it")
+	}
+	credentials, err := authorization.Complete(ctx, back.Query())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if credentials["token"] != "first" || credentials["clientSecret"] != "app-secret" || credentials["oauth"] == "" {
+		t.Fatalf("the credentials: %d keys", len(credentials))
+	}
+	if _, err := Begin(ctx, "http://social.example", redirect); err == nil {
+		t.Fatal("an http instance taken")
+	}
+}

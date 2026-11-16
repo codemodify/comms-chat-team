@@ -34,12 +34,17 @@ type Core struct {
 	// appended events commits.
 	appended func(lastEventID int64)
 	outbound func()
-	blobs    vfs.FS
-	maxFile  int64
+	blobs     vfs.FS
+	maxFile   int64
+	maxImport int64
 
 	passwords *password.Hasher
 	tries     *tries
 	sealer    *sealer // the two-step keys' (nil: kept plain)
+	vault     *sealer // the bridges' credentials' (nil: kept plain)
+	grants    pending[grant]
+	authorized pending[bridgeCredentials]
+	imports   pending[upload]
 	// providers are the OpenID Connect providers users sign in through,
 	// flows the sign-ins begun at them; party is passkeys' relying party
 	// (nil: none), ceremonies their ceremonies begun.
@@ -65,6 +70,8 @@ type Options struct {
 	// any vfs FS); nil keeps none. MaxFile bounds a file (DefaultMaxFile).
 	Blobs   vfs.FS
 	MaxFile int64
+	// MaxImport bounds an export a client uploads (DefaultMaxImport).
+	MaxImport int64
 	// Passwords is how passwords are hashed: auth-password's policy, its
 	// defaults when zero (Argon2id, 64 MiB, 3 passes); tests make it cheap.
 	Passwords password.Policy
@@ -73,9 +80,9 @@ type Options struct {
 	SignInWith []Provider
 	// Passkeys set passkeys up; nil: none.
 	Passkeys *PasskeySettings
-	// SecretsKey seals the two-step keys at rest (the server's
-	// secretsKeyFile, 16 bytes at least); nil keeps them plain (tests).
-	// Keys stored plain before are sealed at Open.
+	// SecretsKey seals the two-step keys and the bridges' credentials at
+	// rest (the server's secretsKeyFile, 16 bytes at least); nil keeps them
+	// plain (tests). Those stored plain before are sealed at Open.
 	SecretsKey []byte
 }
 
@@ -105,15 +112,23 @@ func Open(path string, options Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
-	sealer, err := newSealer(options.SecretsKey)
+	sealer, err := newSealer(options.SecretsKey, twoStepPurpose)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	core := &Core{db: db, sealer: sealer, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
+	vault, err := newSealer(options.SecretsKey, credentialsPurpose)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	core := &Core{db: db, sealer: sealer, vault: vault, appended: options.Appended, outbound: options.Outbound, now: options.Now, blobs: options.Blobs, maxFile: options.MaxFile,
 		passwords: passwords, tries: newTries(), providers: providers, party: party}
 	if core.maxFile <= 0 {
 		core.maxFile = DefaultMaxFile
+	}
+	if core.maxImport = options.MaxImport; core.maxImport <= 0 {
+		core.maxImport = DefaultMaxImport
 	}
 	if core.outbound == nil {
 		core.outbound = func() {}
@@ -132,6 +147,10 @@ func Open(path string, options Options) (*Core, error) {
 		db.Close()
 		return nil, err
 	}
+	if err := core.sealPlainCredentials(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return core, nil
 }
 
@@ -142,11 +161,16 @@ func (thisRef *Core) Close() error { return thisRef.db.Close() }
 type Actor struct {
 	UserID   string
 	DeviceID string
+	// Local: the server's own command line, on its machine (Owner):
+	// trusted as the machine's admin, never asked to re-authenticate. No
+	// client is ever Local.
+	Local bool
 }
 
 // tx is a write transaction: the changes and the events they append.
 type tx struct {
 	*datasql.Tx
+	core     *Core
 	now      time.Time
 	appended int64
 	outbound bool // a send to a bridged platform was queued
@@ -158,7 +182,7 @@ type tx struct {
 // but the database.
 func (thisRef *Core) update(ctx context.Context, change func(t *tx) error) error {
 	return thisRef.db.Update(ctx, func(_ context.Context, dtx *datasql.Tx) error {
-		t := &tx{Tx: dtx, now: thisRef.now().UTC()}
+		t := &tx{Tx: dtx, core: thisRef, now: thisRef.now().UTC()}
 		if err := change(t); err != nil {
 			return err
 		}

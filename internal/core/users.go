@@ -74,12 +74,10 @@ func orgOf(ctx context.Context, q querier) (chatapi.Org, error) {
 }
 
 // SetLimits sets how long after posting authors may edit and delete their
-// messages; 0 is no limit.
+// messages; 0 is no limit. Everyone is told (OrgUpdated).
 func (thisRef *Core) SetLimits(ctx context.Context, edit, delete time.Duration) error {
-	return thisRef.update(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE org SET edit_limit_ms = ?, delete_limit_ms = ? WHERE id = 1`, edit.Milliseconds(), delete.Milliseconds())
-		return err
-	})
+	_, err := thisRef.ChangeOrg(ctx, chatapi.OrgUpdate{EditLimit: &edit, DeleteLimit: &delete})
+	return err
 }
 
 // NewUser is a user to add.
@@ -250,6 +248,6 @@ func (thisRef *Core) Owner(ctx context.Context) (Actor, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return actor, ErrNoOrg
 	}
-	actor.DeviceID = "admin"
+	actor.DeviceID, actor.Local = "admin", true
 	return actor, err
 }

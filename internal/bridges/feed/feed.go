@@ -42,8 +42,18 @@ const Name = "bridge-feed"
 // (cmd/bridge-feed), or compiled into the server's tests.
 func Definition() *plugin.Definition {
 	return plugin.Define(plugin.Info{Name: Name, Version: "0.1.0"},
-		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version))
+		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version),
+		plugin.Implement[bridgeapi.Connector](bridgeapi.FormOf(Form), bridgeapi.Version))
 }
+
+// Form is the form an admin fills in for a feed (bridgeapi.Connector).
+var Form = bridgeapi.Form{Platform: "Web feed", ReadOnly: true,
+	Help: "An RSS or Atom feed, read-only: nothing is posted to a feed.",
+	Fields: []bridgeapi.Field{
+		{Key: "url", Label: "Feed address", Kind: "url", Required: true, Help: "RSS or Atom, http or https"},
+		{Key: "first", Label: "First read takes", Kind: "number", Default: "10", Help: "How many of the newest entries", Advanced: true},
+		{Key: "poll", Label: "Check every (seconds)", Kind: "number", Default: "900", Advanced: true},
+	}}
 
 // remembered is how many entries' IDs the cursor keeps.
 const remembered = 1000

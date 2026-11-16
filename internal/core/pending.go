@@ -60,3 +60,16 @@ func (thisRef *pending[T]) take(key string) (T, bool) {
 	}
 	return item.value, true
 }
+
+// peek returns what key holds, keeping it: false when there is none, or it
+// expired.
+func (thisRef *pending[T]) peek(key string) (T, bool) {
+	thisRef.lock.Lock()
+	defer thisRef.lock.Unlock()
+	item, ok := thisRef.items[key]
+	if !ok || time.Now().After(item.expires) {
+		var zero T
+		return zero, false
+	}
+	return item.value, true
+}

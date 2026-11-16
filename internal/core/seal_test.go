@@ -117,7 +117,7 @@ func TestTwoStepKeysSealed(t *testing.T) {
 }
 
 func TestSealerRefusesAShortKey(t *testing.T) {
-	if _, err := newSealer([]byte("short")); err == nil {
+	if _, err := newSealer([]byte("short"), twoStepPurpose); err == nil {
 		t.Fatal("a 5-byte key taken")
 	}
 }

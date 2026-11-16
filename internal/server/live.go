@@ -213,3 +213,19 @@ func (thisRef *Live) revoked(actor core.Actor) {
 		}
 	})
 }
+
+// revokedUser ends the connections of every device of a user (one
+// deactivated), as revoked does one device's.
+func (thisRef *Live) revokedUser(userID string) {
+	clients := thisRef.clients.Load()
+	if clients == nil {
+		return
+	}
+	time.AfterFunc(200*time.Millisecond, func() {
+		for _, client := range clients.Clients() {
+			if strings.HasPrefix(client.Identity(), userID+"/") {
+				client.Close()
+			}
+		}
+	})
+}

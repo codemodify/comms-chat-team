@@ -34,8 +34,16 @@ const Name = "bridge-fake"
 // (cmd/bridge-fake), or compiled into the server's tests.
 func Definition() *plugin.Definition {
 	return plugin.Define(plugin.Info{Name: Name, Version: "0.1.0"},
-		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version))
+		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version),
+		plugin.Implement[bridgeapi.Connector](bridgeapi.FormOf(Form), bridgeapi.Version))
 }
+
+// Form is the form for an account of the fake platform (bridgeapi.Connector).
+var Form = bridgeapi.Form{Platform: "Fake (development)",
+	Help: "A folder standing for a platform: for building and testing the bridges, not for use.",
+	Fields: []bridgeapi.Field{
+		{Key: "folder", Label: "Folder", Kind: "text", Required: true, Help: "Where inbox.jsonl and outbox.jsonl are"},
+	}}
 
 func open(_ context.Context, params bridgeapi.Open) (bridgeapi.Account, error) {
 	folder := params.Settings["folder"]

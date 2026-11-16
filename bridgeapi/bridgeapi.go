@@ -18,9 +18,51 @@ import (
 )
 
 //go:generate go run goframework.io/app-plugin/stub Account
+//go:generate go run goframework.io/app-plugin/stub Connector
 
-// Version is the version of the Account API.
-const Version = "0.1.0"
+// Version is the version of the Account and Connector APIs. 0.2.0 added
+// Connector, which a connector of 0.1.0 does not offer: its form is then
+// unknown, and its settings are keys and values.
+const Version = "0.2.0"
+
+// Connector is what a connector says of itself, outside any session: the
+// form an admin fills in to set up one of its accounts, from a client
+// (the server passes it on: chatapi.Connector).
+type Connector interface {
+	Form(ctx context.Context) (Form, error)
+}
+
+// Form is a connector's form: the platform's name, a line of help, the
+// fields; OAuth when its accounts may be authorized in a browser (the
+// server runs it), ReadOnly when it sends nothing.
+type Form struct {
+	Platform string  `json:"platform"`
+	Help     string  `json:"help,omitempty"`
+	OAuth    bool    `json:"oauth,omitempty"`
+	ReadOnly bool    `json:"readOnly,omitempty"`
+	Fields   []Field `json:"fields,omitempty"`
+}
+
+// Field is a field of a form: the key it sets in Open's Settings, or with
+// Credential in its Credentials (which the server keeps sealed and never
+// shows back). Kind is text, url, secret, number, switch or choice.
+type Field struct {
+	Key        string   `json:"key"`
+	Label      string   `json:"label"`
+	Kind       string   `json:"kind"`
+	Required   bool     `json:"required,omitempty"`
+	Default    string   `json:"default,omitempty"`
+	Help       string   `json:"help,omitempty"`
+	Advanced   bool     `json:"advanced,omitempty"`
+	Credential bool     `json:"credential,omitempty"`
+	Choices    []string `json:"choices,omitempty"`
+}
+
+// FormOf is a Connector answering form: what a connector's Definition
+// implements.
+type FormOf Form
+
+func (thisRef FormOf) Form(context.Context) (Form, error) { return Form(thisRef), nil }
 
 // Account is one bridge account's connection to its platform: a session
 // of the connector, opened with Open.

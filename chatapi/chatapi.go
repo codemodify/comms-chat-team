@@ -7,7 +7,8 @@
 //
 // A client is admitted by its device token, which names the user and the
 // device. A client without one may only SignIn, for a token of its own
-// (and begin a provider's or a passkey's sign-in for it). The server keeps its events (goframework.io's kept events: the
+// (and begin a provider's or a passkey's sign-in for it), or make its
+// account from an invite (RedeemInvite). The server keeps its events (goframework.io's kept events: the
 // server's log is its database), each an Event named by its Kind: a client
 // taking them (OnEvent, for EventKinds) reads the org with Snapshot, follows
 // on from the snapshot's LastEventID, and after a disconnect gets every
@@ -27,7 +28,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub Server
 
 // Version is the version of the Server API.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Server is offered by the server daemon to its clients. Every call acts
 // as the user the client's token names, but SignIn.
@@ -202,6 +203,129 @@ type Server interface {
 	// switched off) or off: no notifications meanwhile, and the user's
 	// presence says so.
 	SetDoNotDisturb(ctx context.Context, dnd DoNotDisturb) error
+
+	// Reauthenticate proves again that it is the signed-in user, for the
+	// sensitive admin calls (admin.go says which): their password, or for
+	// a user who has none a passkey's answer to a ceremony
+	// BeginPasskeyCheck began. It returns a grant good for ReauthFor, on
+	// this device only, which those calls take as their Reauth. A user with
+	// neither a password nor a passkey has nothing to prove it with, and
+	// may not make those changes (ErrForbidden: set a password first).
+	Reauthenticate(ctx context.Context, reauth Reauth) (ReauthGrant, error)
+
+	// People lists everyone in the org, with what an admin sees of them;
+	// admins only.
+	People(ctx context.Context) ([]Person, error)
+	// UpdateUser changes someone's name, role, or whether they are
+	// deactivated; admins only. Making or unmaking an owner, and changing
+	// an owner, is the owners'; the last owner stays one. A role to or
+	// from admin or owner, and deactivating an admin or an owner, needs the
+	// actor's Reauth. Deactivating signs every device of theirs out.
+	UpdateUser(ctx context.Context, update UserUpdate) (User, error)
+	// AddBot adds a bot (an agent) and returns its first device's token,
+	// shown once; admins only, with Reauth.
+	AddBot(ctx context.Context, bot NewBot) (BotAdded, error)
+	// IssueToken returns a token for another device of a bot, shown once;
+	// admins only, with Reauth. People come in by invites (CreateInvite)
+	// and sign in themselves; their tokens are not issued from a client.
+	IssueToken(ctx context.Context, issue TokenIssue) (string, error)
+	// SetUserPassword sets someone's password, for them to sign in with
+	// (and change); admins only (an admin's or an owner's: owners only),
+	// with Reauth. Not for bots or contacts.
+	SetUserPassword(ctx context.Context, set UserPassword) error
+	// UserDevices lists someone's devices; admins only.
+	UserDevices(ctx context.Context, userID string) ([]Device, error)
+	// RevokeUserDevice signs one of someone's devices out; admins only (an
+	// owner's: owners only).
+	RevokeUserDevice(ctx context.Context, device UserDevice) error
+
+	// CreateInvite makes an invite: a code, shown once, with which a
+	// person makes their account (RedeemInvite) with the role given;
+	// admins only, an admin's invite with Reauth. It expires (InviteFor by
+	// default, InviteMaxFor at most) and is good for Uses accounts (1 by
+	// default).
+	CreateInvite(ctx context.Context, invite NewInvite) (InviteCreated, error)
+	// Invites lists the invites, the newest first; admins only.
+	Invites(ctx context.Context) ([]Invite, error)
+	// RevokeInvite ends an invite before it expires; admins only.
+	RevokeInvite(ctx context.Context, id string) error
+	// RedeemInvite makes a person's account from an invite's code: their
+	// handle (the invite's, when it named one), name and password, and
+	// signs them in on a new device: a call a client without a token may
+	// make, slowed down as SignIn is. ErrSignIn for a code that is wrong,
+	// spent, revoked or expired.
+	RedeemInvite(ctx context.Context, redeem Redeem) (SignedIn, error)
+
+	// DeleteGroup deletes a group, its channels moving to the top level;
+	// admins only.
+	DeleteGroup(ctx context.Context, id string) error
+	// RemoveMembers takes people out of a channel; admins, or the
+	// channel's creator. Not in a direct conversation.
+	RemoveMembers(ctx context.Context, members Members) error
+	// ChannelFiles lists the files of a channel's messages the caller
+	// sees, the newest first, a page at a time.
+	ChannelFiles(ctx context.Context, query FilesQuery) (FilesPage, error)
+	// Directory lists the channels to browse and join: the public ones
+	// and those the caller is in (admins, with All, every channel), each
+	// with how many are in it and when it was last active.
+	Directory(ctx context.Context, query DirectoryQuery) ([]DirectoryEntry, error)
+
+	// UpdateOrg changes the org's name, its edit and delete limits, or its
+	// read receipts; admins only. OrgUpdated tells everyone.
+	UpdateOrg(ctx context.Context, update OrgUpdate) (Org, error)
+	// ServerInfo tells admins how the server is set up: what its settings
+	// file holds that a client may know (read-only).
+	ServerInfo(ctx context.Context) (ServerInfo, error)
+
+	// Connectors lists the bridges' connectors the server found, each
+	// with the form it describes itself with; admins only. A client picks
+	// among these: it never names a program.
+	Connectors(ctx context.Context) ([]Connector, error)
+	// Bridges lists the bridges, with their status; admins only. A
+	// bridge's credentials never come back: only the keys set.
+	Bridges(ctx context.Context) ([]Bridge, error)
+	// AddBridge bridges a channel to an account on a platform; admins
+	// only, with Reauth when it carries credentials (or CredentialsRef).
+	// The channel's messages are in topics from then on.
+	AddBridge(ctx context.Context, bridge NewBridge) (Bridge, error)
+	// UpdateBridge changes a bridge's settings, credentials (replaced
+	// whole, with Reauth), public default or channel; admins only. Its
+	// connector is fixed. The connector's session starts again with them.
+	UpdateBridge(ctx context.Context, update BridgeUpdate) (Bridge, error)
+	// RemoveBridge removes a bridge: the channel stays with its history,
+	// the messages waiting to go to the platform are dropped; admins only.
+	RemoveBridge(ctx context.Context, id string) error
+	// PauseBridge pauses a bridge (nothing read, nothing sent; the queue
+	// kept) or resumes it; admins only.
+	PauseBridge(ctx context.Context, pause BridgePause) (Bridge, error)
+	// RetryBridge puts the sends that failed back in the queue and starts
+	// the connector's session again at once; admins only.
+	RetryBridge(ctx context.Context, id string) (Bridge, error)
+	// TestBridge opens a session of a connector with the settings and
+	// credentials given (or a bridge's own, by ID), asks what the platform
+	// is and reads once, keeping nothing; admins only.
+	TestBridge(ctx context.Context, test BridgeTest) (BridgeTested, error)
+	// BeginBridgeAuthorize begins authorizing an account through the
+	// platform's OAuth (a connector whose form says OAuth): the server
+	// registers its app at the platform for the client's loopback
+	// redirect, and returns the address the browser opens. Admins only,
+	// with Reauth.
+	BeginBridgeAuthorize(ctx context.Context, begin BridgeAuthorizeBegin) (SignInWithStart, error)
+	// FinishBridgeAuthorize takes the browser's return: the server gets
+	// the account's tokens from the platform and keeps them, for a while,
+	// under a reference that AddBridge and UpdateBridge take as their
+	// CredentialsRef. The tokens never reach the client.
+	FinishBridgeAuthorize(ctx context.Context, answer SignInWithAnswer) (BridgeAuthorized, error)
+
+	// Import uploads another chat's export (its zip, .tar.gz or .jsonl,
+	// streamed like Upload) and returns a preview of what importing it
+	// would bring; the owners only, with Reauth. The server reads only
+	// what is uploaded, never a path on its disk.
+	Import(ctx context.Context, start ImportStart, data io.Reader) (ImportPreview, error)
+	// RunImport imports an export uploaded, by its preview's ID, and
+	// returns what it did; the owners only, with Reauth. Running it again
+	// imports nothing twice.
+	RunImport(ctx context.Context, run ImportRun) (Imported, error)
 }
 
 // SignInOptions are how a server lets people sign in, besides a handle
@@ -829,6 +953,11 @@ type Event struct {
 	Member string `json:"member,omitempty"`
 	// Prefs are the user's preferences, as changed (PrefsChanged).
 	Prefs *Prefs `json:"prefs,omitempty"`
+	// Org is the org, as changed (OrgUpdated).
+	Org *Org `json:"org,omitempty"`
+	// Bridge is a bridge, as changed or removed (BridgeChanged,
+	// BridgeRemoved), told to admins only.
+	Bridge *Bridge `json:"bridge,omitempty"`
 }
 
 // EventKind names what an Event tells.
@@ -855,13 +984,22 @@ const (
 	// PrefsChanged: the user's preferences changed (Prefs), told to them
 	// only.
 	PrefsChanged EventKind = "prefs.changed"
+	// GroupDeleted: a group was deleted (Group); its channels moved to the
+	// top level, each told as a ChannelUpdated.
+	GroupDeleted EventKind = "group.deleted"
+	// OrgUpdated: the org's name, limits or receipts changed (Org).
+	OrgUpdated EventKind = "org.updated"
+	// BridgeChanged: a bridge was added or changed, or its status did
+	// (Bridge); BridgeRemoved: it was removed. Told to admins only.
+	BridgeChanged EventKind = "bridge.changed"
+	BridgeRemoved EventKind = "bridge.removed"
 )
 
 // EventKinds are the kinds of events the server keeps: a client taking
 // them all takes each (OnEvent).
 var EventKinds = []EventKind{UserAdded, UserUpdated, GroupCreated, GroupUpdated, ChannelCreated, ChannelUpdated,
 	MemberJoined, MemberLeft, TopicCreated, TopicUpdated, MessagePosted, MessageEdited, MessageDeleted, MessageReacted,
-	ReadMoved, ReceiptMoved, PrefsChanged}
+	ReadMoved, ReceiptMoved, PrefsChanged, GroupDeleted, OrgUpdated, BridgeChanged, BridgeRemoved}
 
 // The errors the server answers, matched with errors.Is on either side.
 var (
@@ -875,6 +1013,9 @@ var (
 	ErrSignIn        = errors.New("chatapi: wrong handle, password or code")
 	ErrCodeNeeded    = errors.New("chatapi: the code of the user's authenticator app is needed")
 	ErrTooManyTries  = errors.New("chatapi: too many tries: wait a minute")
+	// ErrReauth: a sensitive admin call wants a Reauthenticate grant good
+	// now (its Reauth): ask the password again.
+	ErrReauth = errors.New("chatapi: prove it is you again: re-authenticate")
 )
 
 func init() {
@@ -889,5 +1030,6 @@ func init() {
 		"chat.sign-in":        ErrSignIn,
 		"chat.code-needed":    ErrCodeNeeded,
 		"chat.too-many-tries": ErrTooManyTries,
+		"chat.reauth":         ErrReauth,
 	})
 }

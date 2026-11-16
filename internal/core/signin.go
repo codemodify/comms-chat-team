@@ -16,7 +16,7 @@ import (
 
 // MinPassword is the fewest characters a password may have (NIST SP
 // 800-63B's eight).
-const MinPassword = 8
+const MinPassword = chatapi.MinPassword
 
 // Sign-in tries: a handle may fail tryBurst times at once, then once each
 // trySpacing seconds (a wrong password, or a wrong two-step code); the

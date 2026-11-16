@@ -46,8 +46,19 @@ const Name = "bridge-mastodon"
 // (cmd/bridge-mastodon), or compiled into the server's tests.
 func Definition() *plugin.Definition {
 	return plugin.Define(plugin.Info{Name: Name, Version: "0.1.0"},
-		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version))
+		plugin.Sessions[bridgeapi.Account, bridgeapi.Open](open, bridgeapi.Version),
+		plugin.Implement[bridgeapi.Connector](bridgeapi.FormOf(Form), bridgeapi.Version))
 }
+
+// Form is the form an admin fills in for an account (bridgeapi.Connector).
+var Form = bridgeapi.Form{Platform: "Mastodon", OAuth: true,
+	Help: "Any Mastodon server, or one speaking its API (GoToSocial, Akkoma, Pleroma). Authorize the account in a browser, or give an access token.",
+	Fields: []bridgeapi.Field{
+		{Key: "instance", Label: "Instance", Kind: "url", Required: true, Default: "https://mastodon.social", Help: "The server's address, https"},
+		{Key: "token", Label: "Access token", Kind: "secret", Credential: true,
+			Help: "Preferences › Development › New application, with the read and write scopes; or Authorize in a browser instead"},
+		{Key: "poll", Label: "Poll every (seconds)", Kind: "number", Default: "20", Advanced: true},
+	}}
 
 func open(_ context.Context, params bridgeapi.Open) (bridgeapi.Account, error) {
 	a := &account{

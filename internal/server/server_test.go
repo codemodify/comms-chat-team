@@ -19,9 +19,16 @@ import (
 // address and the tokens of its owner and of a member.
 func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core) {
 	t.Helper()
+	return serveWith(t, core.Options{}, Options{})
+}
+
+// serveWith is serve with the core's options and the server's.
+func serveWith(t *testing.T, coreOptions core.Options, options Options) (address, ownerToken, memberToken string, c *core.Core) {
+	t.Helper()
 	ctx := context.Background()
 	wake := &Wake{}
-	c, err := core.Open(":memory:", core.Options{Appended: wake.Appended})
+	coreOptions.Appended = wake.Appended
+	c, err := core.Open(":memory:", coreOptions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +40,7 @@ func serve(t *testing.T) (address, ownerToken, memberToken string, c *core.Core)
 		t.Fatal(err)
 	}
 	address = "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "server.sock"))
-	served := New(c)
+	served := NewWith(c, options)
 	live := served.Live()
 	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: Admit(c), Kept: Kept(c),
 		Connected: live.Connected, Disconnected: live.Disconnected},

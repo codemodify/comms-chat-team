@@ -24,52 +24,82 @@ type serverStub struct{ caller protocol.Caller }
 // Describe take its methods.
 func init() {
 	protocol.RegisterMethods[Server](
+		protocol.Method{Name: "AddBot", Func: Server.AddBot},
+		protocol.Method{Name: "AddBridge", Func: Server.AddBridge},
 		protocol.Method{Name: "AddMembers", Func: Server.AddMembers},
 		protocol.Method{Name: "Approve", Func: Server.Approve},
+		protocol.Method{Name: "BeginBridgeAuthorize", Func: Server.BeginBridgeAuthorize},
 		protocol.Method{Name: "BeginPasskey", Func: Server.BeginPasskey},
 		protocol.Method{Name: "BeginPasskeyCheck", Func: Server.BeginPasskeyCheck},
 		protocol.Method{Name: "BeginSignInWith", Func: Server.BeginSignInWith},
+		protocol.Method{Name: "Bridges", Func: Server.Bridges},
+		protocol.Method{Name: "ChannelFiles", Func: Server.ChannelFiles},
 		protocol.Method{Name: "ConfirmTwoStep", Func: Server.ConfirmTwoStep},
+		protocol.Method{Name: "Connectors", Func: Server.Connectors},
 		protocol.Method{Name: "CreateChannel", Func: Server.CreateChannel},
 		protocol.Method{Name: "CreateGroup", Func: Server.CreateGroup},
+		protocol.Method{Name: "CreateInvite", Func: Server.CreateInvite},
 		protocol.Method{Name: "Delete", Func: Server.Delete},
+		protocol.Method{Name: "DeleteGroup", Func: Server.DeleteGroup},
 		protocol.Method{Name: "Devices", Func: Server.Devices},
+		protocol.Method{Name: "Directory", Func: Server.Directory},
 		protocol.Method{Name: "Download", Func: Server.Download},
 		protocol.Method{Name: "Edit", Func: Server.Edit},
 		protocol.Method{Name: "EditHistory", Func: Server.EditHistory},
+		protocol.Method{Name: "FinishBridgeAuthorize", Func: Server.FinishBridgeAuthorize},
 		protocol.Method{Name: "FinishPasskey", Func: Server.FinishPasskey},
 		protocol.Method{Name: "History", Func: Server.History},
+		protocol.Method{Name: "Import", Func: Server.Import},
+		protocol.Method{Name: "Invites", Func: Server.Invites},
+		protocol.Method{Name: "IssueToken", Func: Server.IssueToken},
 		protocol.Method{Name: "JoinChannel", Func: Server.JoinChannel},
 		protocol.Method{Name: "LeaveChannel", Func: Server.LeaveChannel},
 		protocol.Method{Name: "LinkSignInWith", Func: Server.LinkSignInWith},
 		protocol.Method{Name: "MarkRead", Func: Server.MarkRead},
 		protocol.Method{Name: "OpenDirect", Func: Server.OpenDirect},
+		protocol.Method{Name: "PauseBridge", Func: Server.PauseBridge},
+		protocol.Method{Name: "People", Func: Server.People},
 		protocol.Method{Name: "React", Func: Server.React},
+		protocol.Method{Name: "Reauthenticate", Func: Server.Reauthenticate},
 		protocol.Method{Name: "Receipts", Func: Server.Receipts},
+		protocol.Method{Name: "RedeemInvite", Func: Server.RedeemInvite},
+		protocol.Method{Name: "RemoveBridge", Func: Server.RemoveBridge},
+		protocol.Method{Name: "RemoveMembers", Func: Server.RemoveMembers},
 		protocol.Method{Name: "RemovePasskey", Func: Server.RemovePasskey},
 		protocol.Method{Name: "RemovePassword", Func: Server.RemovePassword},
+		protocol.Method{Name: "RetryBridge", Func: Server.RetryBridge},
 		protocol.Method{Name: "RevokeDevice", Func: Server.RevokeDevice},
+		protocol.Method{Name: "RevokeInvite", Func: Server.RevokeInvite},
+		protocol.Method{Name: "RevokeUserDevice", Func: Server.RevokeUserDevice},
+		protocol.Method{Name: "RunImport", Func: Server.RunImport},
 		protocol.Method{Name: "Search", Func: Server.Search},
 		protocol.Method{Name: "Send", Func: Server.Send},
 		protocol.Method{Name: "SendReceipts", Func: Server.SendReceipts},
+		protocol.Method{Name: "ServerInfo", Func: Server.ServerInfo},
 		protocol.Method{Name: "SetAway", Func: Server.SetAway},
 		protocol.Method{Name: "SetDoNotDisturb", Func: Server.SetDoNotDisturb},
 		protocol.Method{Name: "SetNotify", Func: Server.SetNotify},
 		protocol.Method{Name: "SetPassword", Func: Server.SetPassword},
+		protocol.Method{Name: "SetUserPassword", Func: Server.SetUserPassword},
 		protocol.Method{Name: "SignIn", Func: Server.SignIn},
 		protocol.Method{Name: "SignInMethods", Func: Server.SignInMethods},
 		protocol.Method{Name: "SignInOptions", Func: Server.SignInOptions},
 		protocol.Method{Name: "Snapshot", Func: Server.Snapshot},
 		protocol.Method{Name: "StartTwoStep", Func: Server.StartTwoStep},
 		protocol.Method{Name: "StopTwoStep", Func: Server.StopTwoStep},
+		protocol.Method{Name: "TestBridge", Func: Server.TestBridge},
 		protocol.Method{Name: "Topics", Func: Server.Topics},
 		protocol.Method{Name: "Typing", Func: Server.Typing},
 		protocol.Method{Name: "UnlinkSignInWith", Func: Server.UnlinkSignInWith},
+		protocol.Method{Name: "UpdateBridge", Func: Server.UpdateBridge},
 		protocol.Method{Name: "UpdateChannel", Func: Server.UpdateChannel},
 		protocol.Method{Name: "UpdateGroup", Func: Server.UpdateGroup},
+		protocol.Method{Name: "UpdateOrg", Func: Server.UpdateOrg},
 		protocol.Method{Name: "UpdateProfile", Func: Server.UpdateProfile},
 		protocol.Method{Name: "UpdateTopic", Func: Server.UpdateTopic},
+		protocol.Method{Name: "UpdateUser", Func: Server.UpdateUser},
 		protocol.Method{Name: "Upload", Func: Server.Upload},
+		protocol.Method{Name: "UserDevices", Func: Server.UserDevices},
 	)
 }
 
@@ -313,4 +343,172 @@ func (thisRef serverStub) SetNotify(ctx context.Context, in ChannelNotify) error
 
 func (thisRef serverStub) SetDoNotDisturb(ctx context.Context, in DoNotDisturb) error {
 	return thisRef.caller.Invoke(ctx, serverAPI+".SetDoNotDisturb", in, nil)
+}
+
+func (thisRef serverStub) Reauthenticate(ctx context.Context, in Reauth) (ReauthGrant, error) {
+	var out ReauthGrant
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Reauthenticate", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) People(ctx context.Context) ([]Person, error) {
+	var out []Person
+	err := thisRef.caller.Invoke(ctx, serverAPI+".People", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) UpdateUser(ctx context.Context, in UserUpdate) (User, error) {
+	var out User
+	err := thisRef.caller.Invoke(ctx, serverAPI+".UpdateUser", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) AddBot(ctx context.Context, in NewBot) (BotAdded, error) {
+	var out BotAdded
+	err := thisRef.caller.Invoke(ctx, serverAPI+".AddBot", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) IssueToken(ctx context.Context, in TokenIssue) (string, error) {
+	var out string
+	err := thisRef.caller.Invoke(ctx, serverAPI+".IssueToken", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) SetUserPassword(ctx context.Context, in UserPassword) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".SetUserPassword", in, nil)
+}
+
+func (thisRef serverStub) UserDevices(ctx context.Context, in string) ([]Device, error) {
+	var out []Device
+	err := thisRef.caller.Invoke(ctx, serverAPI+".UserDevices", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RevokeUserDevice(ctx context.Context, in UserDevice) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RevokeUserDevice", in, nil)
+}
+
+func (thisRef serverStub) CreateInvite(ctx context.Context, in NewInvite) (InviteCreated, error) {
+	var out InviteCreated
+	err := thisRef.caller.Invoke(ctx, serverAPI+".CreateInvite", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Invites(ctx context.Context) ([]Invite, error) {
+	var out []Invite
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Invites", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RevokeInvite(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RevokeInvite", in, nil)
+}
+
+func (thisRef serverStub) RedeemInvite(ctx context.Context, in Redeem) (SignedIn, error) {
+	var out SignedIn
+	err := thisRef.caller.Invoke(ctx, serverAPI+".RedeemInvite", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) DeleteGroup(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".DeleteGroup", in, nil)
+}
+
+func (thisRef serverStub) RemoveMembers(ctx context.Context, in Members) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RemoveMembers", in, nil)
+}
+
+func (thisRef serverStub) ChannelFiles(ctx context.Context, in FilesQuery) (FilesPage, error) {
+	var out FilesPage
+	err := thisRef.caller.Invoke(ctx, serverAPI+".ChannelFiles", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Directory(ctx context.Context, in DirectoryQuery) ([]DirectoryEntry, error) {
+	var out []DirectoryEntry
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Directory", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) UpdateOrg(ctx context.Context, in OrgUpdate) (Org, error) {
+	var out Org
+	err := thisRef.caller.Invoke(ctx, serverAPI+".UpdateOrg", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) ServerInfo(ctx context.Context) (ServerInfo, error) {
+	var out ServerInfo
+	err := thisRef.caller.Invoke(ctx, serverAPI+".ServerInfo", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Connectors(ctx context.Context) ([]Connector, error) {
+	var out []Connector
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Connectors", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Bridges(ctx context.Context) ([]Bridge, error) {
+	var out []Bridge
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Bridges", nil, &out)
+	return out, err
+}
+
+func (thisRef serverStub) AddBridge(ctx context.Context, in NewBridge) (Bridge, error) {
+	var out Bridge
+	err := thisRef.caller.Invoke(ctx, serverAPI+".AddBridge", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) UpdateBridge(ctx context.Context, in BridgeUpdate) (Bridge, error) {
+	var out Bridge
+	err := thisRef.caller.Invoke(ctx, serverAPI+".UpdateBridge", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RemoveBridge(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, serverAPI+".RemoveBridge", in, nil)
+}
+
+func (thisRef serverStub) PauseBridge(ctx context.Context, in BridgePause) (Bridge, error) {
+	var out Bridge
+	err := thisRef.caller.Invoke(ctx, serverAPI+".PauseBridge", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RetryBridge(ctx context.Context, in string) (Bridge, error) {
+	var out Bridge
+	err := thisRef.caller.Invoke(ctx, serverAPI+".RetryBridge", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) TestBridge(ctx context.Context, in BridgeTest) (BridgeTested, error) {
+	var out BridgeTested
+	err := thisRef.caller.Invoke(ctx, serverAPI+".TestBridge", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) BeginBridgeAuthorize(ctx context.Context, in BridgeAuthorizeBegin) (SignInWithStart, error) {
+	var out SignInWithStart
+	err := thisRef.caller.Invoke(ctx, serverAPI+".BeginBridgeAuthorize", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) FinishBridgeAuthorize(ctx context.Context, in SignInWithAnswer) (BridgeAuthorized, error) {
+	var out BridgeAuthorized
+	err := thisRef.caller.Invoke(ctx, serverAPI+".FinishBridgeAuthorize", in, &out)
+	return out, err
+}
+
+func (thisRef serverStub) Import(ctx context.Context, in ImportStart, stream io.Reader) (ImportPreview, error) {
+	var out ImportPreview
+	err := thisRef.caller.Invoke(ctx, serverAPI+".Import", protocol.Arguments{in, stream}, &out)
+	return out, err
+}
+
+func (thisRef serverStub) RunImport(ctx context.Context, in ImportRun) (Imported, error) {
+	var out Imported
+	err := thisRef.caller.Invoke(ctx, serverAPI+".RunImport", in, &out)
+	return out, err
 }

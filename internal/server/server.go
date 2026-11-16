@@ -20,8 +20,9 @@ import (
 
 // Server is chatapi.Server over a Core.
 type Server struct {
-	core *core.Core
-	live *Live
+	core    *core.Core
+	live    *Live
+	options Options
 	// actorOf names who is calling; from the client's identity by
 	// default, set in tests.
 	actorOf func(ctx context.Context) (core.Actor, error)
@@ -29,9 +30,26 @@ type Server struct {
 
 var _ chatapi.Server = (*Server)(nil)
 
+// Options are what the server knows beyond its Core: the bridges it runs,
+// and how it is set up (ServerInfo).
+type Options struct {
+	// Bridges are the bridges' host; nil: no connectors (Connectors lists
+	// none, a bridge cannot be tested).
+	Bridges Bridges
+	// Info is what ServerInfo tells admins of the settings (the providers'
+	// and passkeys' parts are the core's, the connectors the bridges').
+	Info chatapi.ServerInfo
+	// Authorize authorizes an account of a connector through OAuth
+	// (bridges.Authorizers); nil: none can be.
+	Authorize Authorizers
+}
+
 // New returns the Server for c.
-func New(c *core.Core) *Server {
-	return &Server{core: c, live: newLive(c), actorOf: identityActor}
+func New(c *core.Core) *Server { return NewWith(c, Options{}) }
+
+// NewWith returns the Server for c, with the bridges and settings given.
+func NewWith(c *core.Core, options Options) *Server {
+	return &Server{core: c, live: newLive(c), options: options, actorOf: identityActor}
 }
 
 // Live is what the server tells its clients as it happens: give its
@@ -343,7 +361,7 @@ func (thisRef *Server) SetDoNotDisturb(ctx context.Context, dnd chatapi.DoNotDis
 // not a failure of the server), for logging.
 func IsClientError(err error) bool {
 	for _, known := range []error{chatapi.ErrNotFound, chatapi.ErrForbidden, chatapi.ErrInvalid, chatapi.ErrTopicRequired,
-		chatapi.ErrTooLate, chatapi.ErrArchived, chatapi.ErrTooLarge, chatapi.ErrSignIn, chatapi.ErrCodeNeeded, chatapi.ErrTooManyTries,
+		chatapi.ErrTooLate, chatapi.ErrArchived, chatapi.ErrTooLarge, chatapi.ErrSignIn, chatapi.ErrCodeNeeded, chatapi.ErrTooManyTries, chatapi.ErrReauth,
 		protocol.ErrNotKept} {
 		if errors.Is(err, known) {
 			return true

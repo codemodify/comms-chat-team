@@ -65,10 +65,9 @@ func (thisRef *Core) SendReceipts(ctx context.Context, actor Actor, send bool) e
 
 // SetOrgReceipts switches read receipts on or off for the whole org.
 func (thisRef *Core) SetOrgReceipts(ctx context.Context, on bool) error {
-	return thisRef.update(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE org SET no_receipts = ? WHERE id = 1`, !on)
-		return err
-	})
+	off := !on
+	_, err := thisRef.ChangeOrg(ctx, chatapi.OrgUpdate{NoReceipts: &off})
+	return err
 }
 
 // receiptsOn reports whether a user's receipts in a channel are shown:

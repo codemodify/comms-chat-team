@@ -16,7 +16,8 @@ import (
 )
 
 // BridgeAccount is a channel's bridge: the connector, the account's
-// settings and credentials, and where reading stopped.
+// settings and credentials (opened), where reading stopped, and its
+// status.
 type BridgeAccount struct {
 	ID            string
 	ChannelID     string
@@ -26,6 +27,13 @@ type BridgeAccount struct {
 	Cursor        string
 	PublicDefault bool
 	LastError     string
+	Paused        bool
+	Failures      int
+	LastRead      time.Time
+	Created       time.Time
+	// Updated is when an admin last changed it: a session opened before
+	// starts again.
+	Updated time.Time
 }
 
 // NewBridge is a bridge to set up on a channel.
@@ -52,32 +60,80 @@ func (thisRef *Core) AddBridge(ctx context.Context, actor Actor, bridge NewBridg
 		if err := mustBeAdmin(ctx, t, actor); err != nil {
 			return err
 		}
-		channel, err := channelByID(ctx, t, bridge.ChannelID)
+		channel, err := bridgeable(ctx, t, bridge.ChannelID)
 		if err != nil {
 			return err
 		}
-		if channel.Direct || channel.Bridge != "" {
-			return invalid("#%s is a direct conversation or bridged already", channel.Name)
-		}
 		settings, _ := json.Marshal(nonNil(account.Settings))
-		credentials, _ := json.Marshal(nonNil(account.Credentials))
+		account.Created, account.Updated = t.now, t.now
 		if _, err := t.ExecContext(ctx, `
-INSERT INTO bridge_accounts (id, channel_id, connector, settings, credentials, public_default, created) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			account.ID, channel.ID, account.Connector, settings, credentials, account.PublicDefault, millis(t.now)); err != nil {
+INSERT INTO bridge_accounts (id, channel_id, connector, settings, credentials, public_default, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			account.ID, channel.ID, account.Connector, settings, thisRef.sealCredentials(account.ID, account.Credentials), account.PublicDefault,
+			millis(t.now), millis(t.now)); err != nil {
 			return err
 		}
-		if _, err := t.ExecContext(ctx, `UPDATE channels SET bridge = ?, topics = ? WHERE id = ?`, account.Connector, string(chatapi.TopicsRequired), channel.ID); err != nil {
+		if err := t.bridgeChannel(ctx, channel.ID, account.Connector); err != nil {
 			return err
 		}
-		if channel, err = channelByID(ctx, t, channel.ID); err != nil {
-			return err
-		}
-		if channel.Members, err = membersOf(ctx, t, channel.ID); err != nil {
-			return err
-		}
-		return t.emit(ctx, channelAudience(channel), chatapi.Event{Kind: chatapi.ChannelUpdated, Channel: &channel})
+		return t.bridgeChanged(ctx, account.ID)
 	})
 	return account, err
+}
+
+// bridgeable returns a channel a bridge may be set up on: not direct, not
+// bridged already.
+func bridgeable(ctx context.Context, q querier, channelID string) (chatapi.Channel, error) {
+	channel, err := channelByID(ctx, q, channelID)
+	if err != nil {
+		return channel, err
+	}
+	if channel.Direct || channel.Bridge != "" {
+		return channel, invalid("#%s is a direct conversation or bridged already", channel.Name)
+	}
+	return channel, nil
+}
+
+// bridgeChannel marks a channel bridged through connector ("" for none
+// any more), its messages in topics when bridged, and tells its audience.
+func (thisRef *tx) bridgeChannel(ctx context.Context, channelID, connector string) error {
+	var err error
+	if connector != "" {
+		_, err = thisRef.ExecContext(ctx, `UPDATE channels SET bridge = ?, topics = ? WHERE id = ?`, connector, string(chatapi.TopicsRequired), channelID)
+	} else {
+		_, err = thisRef.ExecContext(ctx, `UPDATE channels SET bridge = '' WHERE id = ?`, channelID)
+	}
+	if err != nil {
+		return err
+	}
+	channel, err := channelByID(ctx, thisRef, channelID)
+	if err != nil {
+		return err
+	}
+	if channel.Members, err = membersOf(ctx, thisRef, channel.ID); err != nil {
+		return err
+	}
+	return thisRef.emit(ctx, channelAudience(channel), chatapi.Event{Kind: chatapi.ChannelUpdated, Channel: &channel})
+}
+
+// sealCredentials is credentials as stored: JSON, sealed for the bridge.
+func (thisRef *Core) sealCredentials(accountID string, credentials map[string]string) string {
+	data, _ := json.Marshal(nonNil(credentials))
+	return thisRef.vault.seal(accountID, string(data))
+}
+
+// openCredentials opens credentials as stored.
+func (thisRef *Core) openCredentials(accountID, stored string) (map[string]string, error) {
+	plain, err := thisRef.vault.open(accountID, stored)
+	if err != nil {
+		return nil, fmt.Errorf("the bridge %s's credentials: %w", accountID, err)
+	}
+	credentials := map[string]string{}
+	if plain != "" {
+		if err := json.Unmarshal([]byte(plain), &credentials); err != nil {
+			return nil, fmt.Errorf("the bridge %s's credentials: %w", accountID, err)
+		}
+	}
+	return credentials, nil
 }
 
 func nonNil(m map[string]string) map[string]string {
@@ -87,33 +143,82 @@ func nonNil(m map[string]string) map[string]string {
 	return m
 }
 
+const bridgeColumns = `id, channel_id, connector, settings, credentials, cursor, public_default, last_error, paused, failures, last_read, created, updated`
+
+func (thisRef *Core) scanBridge(row interface{ Scan(...any) error }) (BridgeAccount, error) {
+	var account BridgeAccount
+	var settings, credentials string
+	var lastRead, created, updated int64
+	if err := row.Scan(&account.ID, &account.ChannelID, &account.Connector, &settings, &credentials, &account.Cursor, &account.PublicDefault,
+		&account.LastError, &account.Paused, &account.Failures, &lastRead, &created, &updated); err != nil {
+		return account, err
+	}
+	json.Unmarshal([]byte(settings), &account.Settings)
+	if lastRead > 0 {
+		account.LastRead = fromMillis(lastRead)
+	}
+	account.Created = fromMillis(created)
+	if updated > 0 {
+		account.Updated = fromMillis(updated)
+	}
+	var err error
+	account.Credentials, err = thisRef.openCredentials(account.ID, credentials)
+	return account, err
+}
+
 // BridgeAccounts returns every bridge account.
 func (thisRef *Core) BridgeAccounts(ctx context.Context) ([]BridgeAccount, error) {
-	rows, err := thisRef.db.QueryContext(ctx, `SELECT id, channel_id, connector, settings, credentials, cursor, public_default, last_error FROM bridge_accounts ORDER BY created`)
+	return thisRef.bridgeAccounts(ctx, thisRef.db)
+}
+
+func (thisRef *Core) bridgeAccounts(ctx context.Context, q querier) ([]BridgeAccount, error) {
+	rows, err := q.QueryContext(ctx, `SELECT `+bridgeColumns+` FROM bridge_accounts ORDER BY created, id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var accounts []BridgeAccount
 	for rows.Next() {
-		var account BridgeAccount
-		var settings, credentials string
-		if err := rows.Scan(&account.ID, &account.ChannelID, &account.Connector, &settings, &credentials, &account.Cursor, &account.PublicDefault, &account.LastError); err != nil {
+		account, err := thisRef.scanBridge(rows)
+		if err != nil {
 			return nil, err
 		}
-		json.Unmarshal([]byte(settings), &account.Settings)
-		json.Unmarshal([]byte(credentials), &account.Credentials)
 		accounts = append(accounts, account)
 	}
 	return accounts, rows.Err()
 }
 
-// SetBridgeError records what went wrong with a bridge account last; ""
-// once it works again.
+// bridgeAccount returns a bridge account by its ID.
+func (thisRef *Core) bridgeAccount(ctx context.Context, q querier, id string) (BridgeAccount, error) {
+	account, err := thisRef.scanBridge(q.QueryRowContext(ctx, `SELECT `+bridgeColumns+` FROM bridge_accounts WHERE id = ?`, id))
+	return account, notFound(err, "bridge")
+}
+
+// SetBridgeError records what went wrong with a bridge account last, one
+// more failure in a row; "" once it works again. Admins are told when its
+// status changes.
 func (thisRef *Core) SetBridgeError(ctx context.Context, accountID, problem string) error {
 	return thisRef.update(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE bridge_accounts SET last_error = ? WHERE id = ?`, problem, accountID)
-		return err
+		var was string
+		var failures int
+		if err := t.QueryRowContext(ctx, `SELECT last_error, failures FROM bridge_accounts WHERE id = ?`, accountID).Scan(&was, &failures); err != nil {
+			return notFound(err, "bridge")
+		}
+		if problem == "" {
+			if was == "" && failures == 0 {
+				return nil
+			}
+			failures = 0
+		} else {
+			failures++
+		}
+		if _, err := t.ExecContext(ctx, `UPDATE bridge_accounts SET last_error = ?, failures = ? WHERE id = ?`, problem, failures, accountID); err != nil {
+			return err
+		}
+		if was == problem && failures != chatapi.BridgeFailingAfter {
+			return nil // nothing an admin's list shows changed
+		}
+		return t.bridgeChanged(ctx, accountID)
 	})
 }
 
@@ -126,6 +231,10 @@ func (thisRef *Core) ApplyInbound(ctx context.Context, accountID string, batch b
 		if err != nil {
 			return err
 		}
+		var failing string
+		if err := t.QueryRowContext(ctx, `SELECT last_error FROM bridge_accounts WHERE id = ?`, accountID).Scan(&failing); err != nil {
+			return err
+		}
 		for _, event := range batch.Events {
 			if err := t.applyInbound(ctx, account, channel, event); err != nil {
 				return fmt.Errorf("core: the bridge's event %s (%s): %w", event.ID, event.Kind, err)
@@ -135,8 +244,11 @@ func (thisRef *Core) ApplyInbound(ctx context.Context, accountID string, batch b
 				return err
 			}
 		}
-		_, err = t.ExecContext(ctx, `UPDATE bridge_accounts SET cursor = ?, last_error = '' WHERE id = ?`, batch.Cursor, accountID)
-		return err
+		if _, err = t.ExecContext(ctx, `UPDATE bridge_accounts SET cursor = ?, last_error = '', failures = 0, last_read = ? WHERE id = ?`,
+			batch.Cursor, millis(t.now), accountID); err != nil || failing == "" {
+			return err
+		}
+		return t.bridgeChanged(ctx, accountID) // it works again
 	})
 }
 

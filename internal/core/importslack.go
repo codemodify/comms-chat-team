@@ -19,12 +19,6 @@ import (
 	"goframework.io/vfs"
 )
 
-// Imported is what an import did.
-type Imported struct {
-	Users, Channels, Messages, Reactions int
-	Skipped                              int // messages of kinds kept out: joins, leaves, renames
-}
-
 // slackUser, slackChannel and slackMessage are the parts of a Slack
 // export (users.json, channels.json and groups.json, a channel's folder of
 // a file a day) an import reads.

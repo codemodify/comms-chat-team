@@ -27,40 +27,79 @@ var scopes = []string{"read", "write"}
 // the admin opens. The credentials are the connector's: the access token,
 // the app's client, and the token as auth-oauth2 keeps it.
 func Authorize(ctx context.Context, instance string, show func(address string)) (map[string]string, error) {
-	instance = strings.TrimSuffix(firstOf(instance, "https://mastodon.social"), "/")
-	if err := secureInstance(instance); err != nil {
-		return nil, err
-	}
 	loopback, err := oauth2.NewLoopback("/authorized")
 	if err != nil {
 		return nil, err
 	}
 	defer loopback.Close()
+	authorization, err := Begin(ctx, instance, loopback.RedirectURL)
+	if err != nil {
+		return nil, err
+	}
+	show(authorization.URL())
+	query, err := loopback.Wait(ctx, authorization.flow)
+	if err != nil {
+		return nil, fmt.Errorf("bridge-mastodon: waiting for the browser: %w", err)
+	}
+	return authorization.Complete(ctx, query)
+}
+
+// Authorization is an authorization begun (Begin): the app registered for
+// its redirect, the flow's state and PKCE verifier. Complete finishes it
+// with the browser's return; it is good once.
+type Authorization struct {
+	instance     string
+	clientID     string
+	clientSecret string
+	config       *oauth2.Config
+	flow         *oauth2.Flow
+}
+
+// Begin begins authorizing an account of instance (https; a loopback
+// address only for tests) for redirect, the loopback address the browser
+// comes back to (on the server's machine for the command line, on the
+// admin's for a client: the server keeps the Authorization, the client
+// passes the browser's return on).
+func Begin(ctx context.Context, instance, redirect string) (*Authorization, error) {
+	instance = strings.TrimSuffix(firstOf(strings.TrimSpace(instance), "https://mastodon.social"), "/")
+	if err := secureInstance(instance); err != nil {
+		return nil, err
+	}
 	httpClient := httpclient.Client(httpclient.AttemptTimeout(20*time.Second), httpclient.Timeout(time.Minute))
-	clientID, clientSecret, err := registerApp(ctx, httpClient, instance, loopback.RedirectURL)
+	clientID, clientSecret, err := registerApp(ctx, httpClient, instance, redirect)
 	if err != nil {
 		return nil, err
 	}
 	config := &oauth2.Config{Server: authorizationServer(ctx, httpClient, instance), ClientID: clientID, ClientSecret: clientSecret,
-		RedirectURL: loopback.RedirectURL, Scopes: scopes, HTTP: httpClient}
+		RedirectURL: redirect, Scopes: scopes, HTTP: httpClient}
 	flow, err := config.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("bridge-mastodon: authorizing at %s: %w", instance, err)
 	}
-	show(flow.URL)
-	query, err := loopback.Wait(ctx, flow)
-	if err != nil {
-		return nil, fmt.Errorf("bridge-mastodon: waiting for the browser: %w", err)
+	return &Authorization{instance: instance, clientID: clientID, clientSecret: clientSecret, config: config, flow: flow}, nil
+}
+
+// URL is where the browser goes.
+func (thisRef *Authorization) URL() string { return thisRef.flow.URL }
+
+// State is the flow's state, which the browser's return carries.
+func (thisRef *Authorization) State() string { return thisRef.flow.State }
+
+// Complete takes the browser's return (the query it came back with) and
+// gets the account's credentials.
+func (thisRef *Authorization) Complete(ctx context.Context, query url.Values) (map[string]string, error) {
+	if reason := query.Get("error"); reason != "" {
+		return nil, fmt.Errorf("bridge-mastodon: the instance did not authorize the account: %s %s", reason, query.Get("error_description"))
 	}
-	token, err := config.Complete(ctx, flow, query)
+	token, err := thisRef.config.Complete(ctx, thisRef.flow, query)
 	if err != nil {
-		return nil, fmt.Errorf("bridge-mastodon: authorizing at %s: %w", instance, err)
+		return nil, fmt.Errorf("bridge-mastodon: authorizing at %s: %w", thisRef.instance, err)
 	}
 	kept, err := json.Marshal(token)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"token": token.AccessToken, "clientId": clientID, "clientSecret": clientSecret, "oauth": string(kept)}, nil
+	return map[string]string{"token": token.AccessToken, "clientId": thisRef.clientID, "clientSecret": thisRef.clientSecret, "oauth": string(kept)}, nil
 }
 
 // secureInstance refuses an instance that is not https (but on this
