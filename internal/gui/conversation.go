@@ -277,37 +277,11 @@ func (thisRef *GUI) drawHeader() {
 			purpose = "⇄ " + platformName(c.Bridge) + "   " + purpose
 		}
 	}
-	if c != nil {
-		switch {
-		case thisRef.topic != "":
-			if t := thisRef.topicByID(thisRef.topic); t != nil {
-				title += "  ›  " + t.Title
-				if t.Resolved {
-					purpose = "Resolved"
-				}
-			}
-			inTopic = true
-		case thisRef.newTopic != "":
-			title += "  ›  " + thisRef.newTopic
-			inTopic = true
-		case thisRef.starting:
-			title += "  ›  New topic"
-			inTopic = true
-		}
-	}
 	thisRef.title.SetText(title)
 	thisRef.purpose.SetText(purpose)
 	thisRef.backButton.SetVisible(inTopic)
-	t := thisRef.topicByID(thisRef.topic)
-	thisRef.renameButton.SetVisible(t != nil && t.RootID == "" && c != nil && c.Member)
-	thisRef.resolve.SetVisible(t != nil && c != nil && c.Member)
-	if t != nil {
-		if t.Resolved {
-			thisRef.resolve.SetAction("Reopen the topic")
-		} else {
-			thisRef.resolve.SetAction("Resolve the topic")
-		}
-	}
+	thisRef.renameButton.SetVisible(false)
+	thisRef.resolve.SetVisible(false)
 	thisRef.newTopicBtn.SetVisible(thisRef.topicListShown() && c.Member)
 	thisRef.drawHeaderButtons()
 }
@@ -366,8 +340,6 @@ func (thisRef *GUI) drawMessages() {
 		empty = "This channel is private."
 	case c.Direct:
 		empty = "This is the start of your conversation with " + thisRef.directName(c) + "."
-	case thisRef.starting:
-		empty = "Give the topic a title, then write its first message."
 	case thisRef.topic != "":
 		empty = "No messages in this topic yet."
 	default:
@@ -383,7 +355,7 @@ func (thisRef *GUI) drawMessages() {
 // entries are the messages of the conversation open, and the outbox's for
 // it, as the transcript shows them.
 func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
-	if c == nil || thisRef.starting {
+	if c == nil {
 		return nil
 	}
 	threads := map[string]chatapi.Topic{}
@@ -408,6 +380,9 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 			if t != nil {
 				tag = t.Title
 			}
+		}
+		if m.Deleted {
+			continue // a deleted message leaves nothing behind (the owner, 2026-11-16)
 		}
 		e := thisRef.entryOf(m)
 		e.tag = tag
@@ -540,7 +515,7 @@ func (thisRef *GUI) inView(out clientapi.Outgoing) bool {
 	case thisRef.newTopic != "":
 		return strings.EqualFold(out.TopicTitle, thisRef.newTopic)
 	}
-	return out.ThreadOf == "" && out.TopicID == ""
+	return out.ThreadOf == "" && out.TopicID == "" && out.TopicTitle == ""
 }
 
 // drawComposer shows the composer as the conversation wants it: the topic
@@ -644,13 +619,16 @@ func (thisRef *GUI) send() {
 			return
 		}
 		out.TopicTitle = title
-		thisRef.newTopic, thisRef.starting = title, false
+		thisRef.starting = false
+		thisRef.threadOf, thisRef.threadTopic, thisRef.threadMessages, thisRef.newTopic = "", "", nil, title
 		for _, t := range thisRef.topics {
 			if t.RootID == "" && strings.EqualFold(t.Title, title) {
 				out.TopicTitle, out.TopicID = "", t.ID
-				thisRef.topic, thisRef.newTopic = t.ID, ""
+				thisRef.threadTopic, thisRef.newTopic = t.ID, ""
 			}
 		}
+		thisRef.topicField.SetText("")
+		thisRef.showPanel(panelThread) // the topic opens on the right
 	}
 	thisRef.composer.SetText("")
 	thisRef.pending = nil
@@ -671,14 +649,17 @@ func (thisRef *GUI) send() {
 func (thisRef *GUI) sendThread() {
 	text := thisRef.threadComposer.Text
 	c := thisRef.current()
-	if strings.TrimSpace(text) == "" || c == nil || thisRef.threadOf == "" {
+	if strings.TrimSpace(text) == "" || c == nil || thisRef.threadOf == "" && thisRef.threadTopic == "" && thisRef.newTopic == "" {
 		return
 	}
 	out := clientapi.Outgoing{ChannelID: c.ID, Text: text}
-	if thisRef.threadTopic != "" {
+	switch {
+	case thisRef.threadTopic != "":
 		out.TopicID = thisRef.threadTopic
-	} else {
+	case thisRef.threadOf != "":
 		out.ThreadOf = thisRef.threadOf
+	default:
+		out.TopicTitle = thisRef.newTopic // the topic on its way
 	}
 	if c.Bridge != "" {
 		public := thisRef.isPublic(c)

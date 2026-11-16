@@ -63,6 +63,9 @@ func (thisRef *GUI) drawTopicList() {
 	thisRef.topicShown = thisRef.topicsOf(thisRef.topicShow.Selected, false)
 	l := thisRef.topicList
 	l.Count, l.Selected = len(thisRef.topicShown), -1
+	if thisRef.panel == panelThread {
+		l.Selected = slices.Index(thisRef.topicShown, thisRef.threadTopic) // the topic open on the right
+	}
 	thisRef.topicEmpty.SetText(emptyTopics(thisRef.topicShow.Selected))
 	thisRef.topicEmpty.SetVisible(l.Count == 0)
 	l.RequestLayout()

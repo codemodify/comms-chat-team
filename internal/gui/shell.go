@@ -102,11 +102,12 @@ func (thisRef *GUI) buildShell() {
 	thisRef.search.OnSubmit = func(text string) { thisRef.runSearch(text) }
 	thisRef.adminButton = widgets.NewIconButton(style.IconKey, "Admin: people, invites, groups, channels, bridges, imports, agents, the server", thisRef.openAdmin)
 	thisRef.adminButton.SetVisible(false)
+	thisRef.me = newMeCard(thisRef)
 	thisRef.gear = widgets.NewIconButton(style.IconSettings, "Settings (Ctrl+,)", func() { thisRef.openSettings("") })
 	start := widgets.NewRow(widgets.NewWidthBox(200, thisRef.org)).WithPadding(6, 0, 0, 0).WithAlign(layout.AlignCenter)
 	centre := widgets.NewRow(widgets.NewWidthBox(440, thisRef.search)).WithJustify(layout.JustifyCenter).WithAlign(layout.AlignCenter)
 	thisRef.head = widgets.NewHeaderBar([]widget.Component{start}, centre,
-		[]widget.Component{thisRef.adminButton, thisRef.gear})
+		[]widget.Component{thisRef.me, thisRef.adminButton, thisRef.gear})
 
 	thisRef.problemText = widgets.NewLabel("")
 	thisRef.problemText.Tone = widgets.ToneWarning
@@ -180,6 +181,9 @@ func (thisRef *GUI) showPanel(p panel) {
 	thisRef.details.SetVisible(p != panelNone)
 	thisRef.drawDetails()
 	thisRef.drawHeaderButtons()
+	if p != panelThread && thisRef.topicListShown() {
+		thisRef.drawTopicList()
+	}
 	thisRef.details.RequestLayout()
 	thisRef.split.RequestLayout()
 }

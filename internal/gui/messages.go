@@ -57,6 +57,9 @@ func (thisRef *GUI) barActions(id string, thread bool) []barAction {
 	if m.AuthorID == me.ID && member {
 		out = append(out, barAction{icon: style.IconPen, tip: "Edit (Ctrl+Shift+E)", on: func(widget.Component) { thisRef.editMessage(id) }})
 	}
+	if member && !thread && c.Topics != chatapi.TopicsRequired && !c.Direct && m.TopicID == "" {
+		out = append(out, barAction{icon: style.IconForward, tip: "Move to topic…: the message and its thread", on: func(widget.Component) { thisRef.moveToTopic(id) }})
+	}
 	if (m.AuthorID == me.ID || me.Role.Admin()) && member {
 		out = append(out, barAction{icon: style.IconTrash, tip: "Delete (Ctrl+Shift+D)", on: func(anchor widget.Component) { thisRef.confirmDelete(id, anchorOf(anchor)) }})
 	}
@@ -475,10 +478,7 @@ func (thisRef *GUI) openLink(url string) {
 // --- the topic open
 
 func (thisRef *GUI) toggleResolved() {
-	t := thisRef.topicByID(thisRef.topic)
-	if t == nil && thisRef.panel == panelThread {
-		t = thisRef.topicByID(thisRef.threadTopic)
-	}
+	t := thisRef.topicByID(thisRef.threadTopic)
 	if t == nil {
 		return
 	}
@@ -496,12 +496,12 @@ func (thisRef *GUI) toggleResolved() {
 
 // renameTopic edits the topic's title in place, over the header.
 func (thisRef *GUI) renameTopic() {
-	t := thisRef.topicByID(thisRef.topic)
+	t := thisRef.topicByID(thisRef.threadTopic)
 	if t == nil {
 		return
 	}
 	id := t.ID
-	thisRef.editInPlace(anchorOf(thisRef.title), "Topic", t.Title, func(title string) {
+	thisRef.editInPlace(anchorOf(thisRef.detailsTitle), "Topic", t.Title, func(title string) {
 		thisRef.background(func(ctx context.Context) error {
 			_, err := thisRef.client.UpdateTopic(ctx, chatapi.TopicUpdate{ID: id, Title: &title})
 			return err
@@ -567,3 +567,71 @@ func timeWords(at time.Time) string {
 }
 
 var _ = fmt.Sprint
+
+// moveToTopic asks where a message and its thread go as a topic: a channel
+// that keeps every message in a topic (or a new one, named), and the
+// topic's title, proposed from the message.
+func (thisRef *GUI) moveToTopic(id string) {
+	m, ok := thisRef.seen[id]
+	if !ok {
+		return
+	}
+	var names, ids []string
+	for _, c := range thisRef.state.Channels {
+		if c.Member && !c.Direct && !c.Archived && c.Topics == chatapi.TopicsRequired {
+			names, ids = append(names, "#"+c.Name), append(ids, c.ID)
+		}
+	}
+	names = append(names, "A new channel…")
+	target := widgets.NewComboBox(names, 0, nil)
+	target.SetAccessibleName("Move to")
+	newName := widgets.NewTextField("", "the new channel's name", nil)
+	newName.SetAccessibleName("New channel")
+	newName.SetVisible(len(ids) == 0)
+	target.OnChange = func(i int) { newName.SetVisible(i == len(ids)); newName.RequestLayout() }
+	title := widgets.NewTextField(topicTitleFrom(m.Text), "the topic's title", nil)
+	title.SetAccessibleName("Topic title")
+	replies := 0
+	for _, t := range thisRef.topics {
+		if t.RootID == id {
+			replies = t.Replies
+		}
+	}
+	what := "The message moves"
+	if replies > 0 {
+		what = fmt.Sprintf("The message and its %d %s move", replies, plural(replies, "reply", "replies"))
+	}
+	note := muted(what + " into a topic of the channel chosen; a line in #" + channelName(thisRef.state, m.ChannelID) + " says where it went.")
+	move := func() {
+		topic := strings.TrimSpace(title.Text)
+		if topic == "" {
+			thisRef.focus(title)
+			return
+		}
+		channelID, name := "", ""
+		if i := target.Selected; i >= 0 && i < len(ids) {
+			channelID = ids[i]
+		} else if name = channelSlug(newName.Text); name == "" {
+			thisRef.focus(newName)
+			return
+		}
+		thisRef.close()
+		thisRef.runMove(id, channelID, name, topic)
+	}
+	title.OnSubmit = func(string) { move() }
+	ok2 := widgets.NewButton("Move", move)
+	ok2.Primary = true
+	body := widgets.NewColumn(labelled("To the channel", widgets.NewColumn(target, newName).WithGap(6)), labelled("As the topic", title), note).WithGap(12)
+	thisRef.dialog("Move to a topic", widgets.NewWidthBox(440, body), title, widgets.NewButton("Cancel", thisRef.close), ok2)
+}
+
+// topicTitleFrom proposes a topic's title from a message: its first line,
+// its Markdown marks left out, short.
+func topicTitleFrom(text string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	line = strings.Trim(strings.NewReplacer("**", "", "__", "", "`", "", "~~", "", "> ", "").Replace(line), " #*_-")
+	if runes := []rune(line); len(runes) > 60 {
+		line = strings.TrimSpace(string(runes[:59])) + "…"
+	}
+	return line
+}

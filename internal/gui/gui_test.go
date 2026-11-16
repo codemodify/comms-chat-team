@@ -20,6 +20,7 @@ import (
 	"goframework.io/app-spec/protocol"
 	password "goframework.io/auth-password"
 	_ "goframework.io/desktop-ui-text-complex" // emoji and fallback faces in the pictures, as the program has them
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui-widgets/uitest"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
@@ -357,13 +358,14 @@ func TestGUI(t *testing.T) {
 	w.session.Focus(w.gui.topicField)
 	w.session.Type("Billing")
 	w.typeAndSend("The invoice total is wrong")
-	w.waitFor("the topic made and opened", func() bool {
+	w.waitFor("the topic made and opened on the right, the topic list kept", func() bool {
 		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
-		return len(topics) == 1 && topics[0].Title == "Billing" && strings.Contains(w.gui.title.Text, "Billing") && w.shows("The invoice total is wrong")()
+		return len(topics) == 1 && topics[0].Title == "Billing" && w.gui.panel == panelThread && w.gui.detailsTitle.Text == "Billing" &&
+			w.gui.topicListShown() && slices.ContainsFunc(w.gui.threadView.entries, func(e entry) bool { return e.text == "The invoice total is wrong" })
 	})
 	w.shot("3-topic.png")
 	w.key(widget.KeyEvent{Key: platform.KeyEscape})
-	w.waitFor("back on the topic list", func() bool { return w.gui.topicListShown() && w.gui.topicList.Count == 1 })
+	w.waitFor("the panel closed, the topic listed", func() bool { return w.gui.panel == panelNone && w.gui.topicListShown() && w.gui.topicList.Count == 1 })
 	w.shot("3-topic-list.png")
 
 	// A reaction, an edit in place (Up in the empty composer), a delete
@@ -397,7 +399,7 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the delete asked", func() bool { return w.session.Host.Popup() != nil })
 	w.shot("4-delete.png")
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
-	w.waitFor("the message gone", func() bool { return !w.shows("hi from the desktop")() && w.shows("This message was deleted.")() })
+	w.waitFor("the message gone, no trace left", func() bool { return !w.shows("hi from the desktop")() && !w.shows("deleted")() })
 	w.shot("4-reacted.png")
 
 	// A mention, while another channel is open: a desktop notification.
@@ -448,8 +450,8 @@ func TestGUI(t *testing.T) {
 	}
 	w.shot("6-search.png")
 	w.gui.searchList.OnActivate(0)
-	w.waitFor("the topic opened from the result", func() bool {
-		return w.gui.view == viewChat && strings.Contains(w.gui.title.Text, "# support") && strings.Contains(w.gui.title.Text, "Billing")
+	w.waitFor("the topic opened from the result, on the right", func() bool {
+		return w.gui.view == viewChat && w.gui.title.Text == "# support" && w.gui.panel == panelThread && w.gui.detailsTitle.Text == "Billing"
 	})
 
 	// A file: attached (a chip), sent with Shift+Enter, shown, saved.
@@ -524,6 +526,20 @@ func TestGUI(t *testing.T) {
 	w.waitFor("the palette", func() bool { return w.session.Host.Popup() != nil || w.session.Host.Overlay() != nil })
 	w.shot("10-palette.png")
 
+	// Move to topic: the dialog proposes the topics channel and a title
+	// from the message.
+	widget.DismissPopup(w.gui.root)
+	widget.DismissOverlay(w.gui.root)
+	w.gui.openChannel(s.general.ID)
+	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" && w.shows("Lunch at noon?")() })
+	w.gui.moveToTopic(w.messageID("Lunch at noon?"))
+	w.waitFor("the move dialog, the title proposed", func() bool {
+		f, ok := w.session.Host.Focus().(*widgets.TextField)
+		return w.session.Host.Overlay() != nil && ok && f.Text == "Lunch at noon?"
+	})
+	w.shot("12-move.png")
+	widget.DismissOverlay(w.gui.root)
+
 	// A bridged channel: internal notes by default, Ctrl+P for public
 	// replies, which go to the platform's queue.
 	widget.DismissPopup(w.gui.root)
@@ -545,11 +561,18 @@ func TestGUI(t *testing.T) {
 	if !strings.Contains(w.gui.publicLine.Text, "publicly") {
 		t.Fatalf("after Ctrl+P: %q", w.gui.publicLine.Text)
 	}
-	w.typeAndSend("Yes, it does.")
+	if w.gui.panel != panelThread {
+		t.Fatal("the bridged topic is not in the panel")
+	}
+	w.session.Focus(w.gui.threadComposer)
+	w.session.Type("Yes, it does.")
+	w.key(widget.KeyEvent{Key: platform.KeyReturn, Mods: platform.ModShift})
 	w.waitFor("the public reply queued", func() bool {
 		job, found, _ := s.core.NextOutbound(ctx, account.ID)
 		return found && job.Parent == "p1" && job.Text == "Yes, it does."
 	})
-	w.waitFor("the reply shown", w.shows("Yes, it does."))
+	w.waitFor("the reply shown", func() bool {
+		return slices.ContainsFunc(w.gui.threadView.entries, func(e entry) bool { return e.text == "Yes, it does." })
+	})
 	w.shot("11-bridged.png")
 }

@@ -71,10 +71,8 @@ func (thisRef *GUI) buildSidebar() widget.Component {
 	l.OnHover = func(int) { s.place() }
 	thisRef.side = s
 
-	thisRef.me = newMeCard(thisRef)
-	column := widgets.NewColumn().WithGap(0).WithPadding(6, 6, 6, 0)
+	column := widgets.NewColumn().WithGap(0).WithPadding(6, 6, 6, 6)
 	column.AddFlex(s, 1)
-	column.Add(widgets.NewColumn(thisRef.me).WithPadding(2, 8, 2, 8))
 	return newGround(column)
 }
 
@@ -413,11 +411,12 @@ func (thisRef *sideList) Paint(*paint2d.Context) {
 	}
 }
 
-// --- the user's own card
+// --- the user's own button
 
-// meCard is the user's card at the foot of the sidebar: their avatar with
-// their presence, their name, how they stand ("Online", "Do not disturb ·
-// until 14:30"). A click opens their status and account.
+// meCard is the user's avatar in the title bar, before Admin (the owner,
+// 2026-11-16): their initials with their presence (do not disturb red); its
+// tip and name say who and how they stand ("Do not disturb · until 14:30").
+// A click opens their status and account.
 type meCard struct {
 	widget.Base
 	gui     *GUI
@@ -446,7 +445,7 @@ func (thisRef *meCard) status() string {
 }
 
 func (thisRef *meCard) Measure(c layout.Constraints) paint2d.Point {
-	return c.Constrain(paint2d.Pt(c.MaxW, dip(thisRef, 50)))
+	return paint2d.Pt(dip(thisRef, 34), dip(thisRef, 30))
 }
 
 func (thisRef *meCard) Arrange(r paint2d.Rect) { thisRef.SetBounds(r) }
@@ -457,12 +456,9 @@ func (thisRef *meCard) Paint(ctx *paint2d.Context) {
 	d := func(v float32) float32 { return style.Dip(lk, v) }
 	g := thisRef.gui
 	b := thisRef.LocalBounds()
-	fill := palette.Field
 	if thisRef.hovered {
-		fill = palette.Field.Lerp(palette.Text, 0.04)
+		ctx.DrawRoundRect(b, d(6), d(6), paint2d.Fill(palette.Text.WithAlpha(0.08)))
 	}
-	ctx.DrawRoundRect(b, d(8), d(8), paint2d.Fill(fill))
-	ctx.DrawRoundRect(b.Inset(d(0.5)), d(8), d(8), paint2d.StrokePaint(palette.Border, d(1)))
 	me := g.state.Me
 	state := g.presence[me.ID]
 	if state == "" {
@@ -471,14 +467,9 @@ func (thisRef *meCard) Paint(ctx *paint2d.Context) {
 	if live.QuietWords(g.state.Prefs, time.Now()) != "" {
 		state = chatapi.PresenceBusy
 	}
-	size := d(32)
-	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+d(9), b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(me), avatarColor(me.ID), state, fill)
-	x := b.Min.X + d(9) + size + d(10)
-	w := b.Max.X - x - d(8)
-	bold, small := face(lk, style.WeightBold, 1), face(lk, style.WeightRegular, 0.88)
-	top := b.Min.Y + (b.Dy()-bold.Height()-small.Height()-d(1))/2
-	bold.Draw(ctx, bold.Fit(nameOf(me), w), paint2d.Pt(x, top), palette.Text)
-	small.Draw(ctx, small.Fit(thisRef.status(), w), paint2d.Pt(x, top+bold.Height()+d(1)), palette.TextMuted)
+	size := min(b.Dx(), b.Dy()) - d(6)
+	ground := palette.Background
+	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+(b.Dx()-size)/2, b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(me), avatarColor(me.ID), state, ground)
 }
 
 func (thisRef *meCard) MouseMove(widget.MouseEvent) bool {
@@ -504,7 +495,11 @@ func (thisRef *meCard) MousePress(e widget.MouseEvent) bool {
 
 func (thisRef *meCard) CursorAt(paint2d.Point) platform.Cursor { return platform.CursorPointer }
 
-func (thisRef *meCard) Tooltip() string { return "Your status and account" }
+func (thisRef *meCard) Tooltip() string {
+	return nameOf(thisRef.gui.state.Me) + " · " + thisRef.status() + ": your status and account"
+}
+
+func (thisRef *meCard) FocusOnClick() bool { return false }
 
 func (thisRef *meCard) Describe(n *a11y.Node) {
 	n.Role = a11y.RoleButton

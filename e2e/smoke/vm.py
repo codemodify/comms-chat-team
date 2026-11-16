@@ -221,7 +221,7 @@ def smoke(s):
         s.wait("in ana's window", lambda: has_text(gui, "hi ana, bob here"), timeout=10)
         shoot(s, gui, "answered")
         tui.shot("general")
-    with s.step("GUI: ana starts a topic (Ctrl+T: the composer asks its title) and writes its first message; bob's terminal lists it"):
+    with s.step("GUI: ana starts a topic (Ctrl+T: the composer asks its title), its first message opens it in the right panel; bob's terminal lists it"):
         gui.key("t", mods=["ctrl"])
         s.wait("the topic field", lambda: gui.find("Topic") and "focused" in gui.find("Topic")[0]["states"], timeout=8,
                seen=lambda: gui.find("Topic"))
@@ -230,12 +230,12 @@ def smoke(s):
         s.wait("the composer focused", lambda: "focused" in gui.find("Message")[0]["states"], timeout=5)
         typed(s, gui, "the release notes are in")
         send(gui)
-        s.wait("the topic open", lambda: has_text(gui, "#general  ›  Release") or has_text(gui, "# general  ›  Release"), timeout=10,
-               seen=lambda: gui.texts()[:30])
+        s.wait("the topic open on the right, #general still in the middle", lambda: gui.find("Resolve the topic") and gui.find("Release", exact=True)
+               and gui.find("# general", "heading"), timeout=10, seen=lambda: gui.texts()[:40])
         s.wait("in bob's terminal", lambda: "Release" in tui.screen_text(), timeout=10)
         shoot(s, gui, "topic")
         gui.key("Escape")
-        s.wait("back in the channel", lambda: not has_text(gui, "›  Release"), timeout=8)
+        s.wait("the panel closed", lambda: not gui.find("Resolve the topic"), timeout=8)
 
     with s.step("web: bob's page opens, sign-in off, on #general"):
         s.program("wui-bob", "comms-chat-team-wui", ["--config", bob_settings], home=bob)
@@ -282,7 +282,8 @@ def smoke(s):
         ana_page.eval("window.confirm = () => true; true")  # the browser's own question, answered yes
         ana_page.eval(page_message(ana_page, "a message, edited") + ".querySelector('.tools button[title=\"Delete\"]').click(); true")
         bob_page.wait("the tombstone", "!document.body.innerText.includes('a message, edited') && document.body.innerText.includes('(deleted)')")
-        s.wait("gone from ana's window", lambda: not has_text(gui, "a message, edited"), timeout=10)
+        s.wait("gone from ana's window, no placeholder", lambda: not has_text(gui, "a message, edited") and not has_text(gui, "This message was deleted"),
+               timeout=10, seen=lambda: gui.texts()[:40])
     with s.step("web: ana attaches a file in #general; bob's terminal shows it"):
         note = ana.folder / "notes.txt"
         note.write_text("meeting notes\n")
@@ -338,7 +339,7 @@ def smoke(s):
         ana_page.wait("the page's mention badge", "[...document.querySelectorAll('.channel')].some(b => b.textContent.includes('general') && b.querySelector('.badge.mention')?.textContent === '@1')")
         shoot(s, gui, "mentioned")
         ana_page.shot("mentioned")
-    with s.step("GUI: ana's card › Until I turn it off (do not disturb); bob's terminal sees ana busy"):
+    with s.step("GUI: ana's avatar in the title bar › Until I turn it off (do not disturb); bob's terminal sees ana busy"):
         gui.press("Your status and account", exact=False)
         s.wait("the lengths", lambda: gui.find("Until I turn it off"), timeout=8, seen=lambda: gui.texts()[:30])
         gui.dump("dnd")

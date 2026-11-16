@@ -303,10 +303,8 @@ func (thisRef *GUI) apply(state clientapi.State, r reading) {
 			thisRef.requestReload()
 		}
 		if thisRef.newTopic != "" && t.RootID == "" && strings.EqualFold(t.Title, thisRef.newTopic) {
-			// The topic now exists: show it, its messages once read (those
-			// held are the channel's).
-			thisRef.topic, thisRef.newTopic = t.ID, ""
-			thisRef.messages = nil
+			// The topic now exists: the panel shows it, its messages once read.
+			thisRef.threadOf, thisRef.threadTopic, thisRef.newTopic = "", t.ID, ""
 			thisRef.requestReload()
 		}
 	}
@@ -325,9 +323,10 @@ func (thisRef *GUI) draw() {
 	thisRef.drawMe()
 }
 
-func (thisRef *GUI) whole() bool {
-	return thisRef.topic == "" && thisRef.newTopic == "" && !thisRef.starting
-}
+// whole reports whether the conversation shows the whole channel: it always
+// does since topics and threads open in the details panel (the owner,
+// 2026-11-16); kept for what still asks.
+func (thisRef *GUI) whole() bool { return thisRef.topic == "" }
 
 // --- opening
 
@@ -366,23 +365,23 @@ func (thisRef *GUI) openChannel(id string) {
 	thisRef.requestReload()
 }
 
-// openTopic shows a topic of the channel open in the conversation; "" goes
-// back to the channel.
+// openTopic shows a topic of the channel open in the details panel, to the
+// right of the conversation (the owner, 2026-11-16); "" closes it.
 func (thisRef *GUI) openTopic(id string) {
-	if id == thisRef.topic && thisRef.newTopic == "" && !thisRef.starting && thisRef.view == viewChat {
+	if id == "" {
+		if thisRef.panel == panelThread {
+			thisRef.showPanel(panelNone)
+		}
 		return
 	}
-	if t := thisRef.topicByID(id); t != nil && t.RootID != "" {
-		thisRef.openThreadPanel(t.RootID)
+	t := thisRef.topicByID(id)
+	if t == nil {
 		return
 	}
-	thisRef.saveDraft()
 	thisRef.showView(viewChat)
-	thisRef.topic, thisRef.newTopic, thisRef.starting = id, "", false
-	thisRef.messages = nil
-	thisRef.loadDraft()
-	thisRef.draw()
-	thisRef.transcript.End()
+	thisRef.threadOf, thisRef.threadTopic, thisRef.threadMessages = t.RootID, id, nil
+	thisRef.showPanel(panelThread)
+	thisRef.focus(thisRef.threadComposer)
 	thisRef.requestReload()
 }
 

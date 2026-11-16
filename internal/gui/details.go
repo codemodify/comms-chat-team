@@ -26,6 +26,8 @@ import (
 type detailsState struct {
 	detailsTitle *widgets.Label
 	detailsSub   *widgets.Label
+	panelRename  *widgets.IconButton
+	panelResolve *widgets.IconButton
 	pages        *widgets.Stack
 
 	aboutPage *widgets.FlexBox
@@ -62,8 +64,16 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	closeButton := widgets.NewFlatIconButton(style.IconClose, "Close (Escape)", func() { thisRef.showPanel(panelNone); thisRef.composer.RequestFocus() })
 	closeButton.SetFocusOnClick(false)
 	head := widgets.NewRow().WithGap(8).WithAlign(layout.AlignCenter)
+	thisRef.panelRename = widgets.NewFlatIconButton(style.IconPen, "Rename the topic", thisRef.renameTopic)
+	thisRef.panelResolve = widgets.NewFlatIconButton(style.IconCheck, "Resolve the topic", thisRef.toggleResolved)
+	for _, b := range []*widgets.IconButton{thisRef.panelRename, thisRef.panelResolve} {
+		b.SetFocusOnClick(false)
+		b.SetVisible(false)
+	}
 	head.Add(thisRef.detailsTitle)
 	head.AddFlex(thisRef.detailsSub, 1)
+	head.Add(thisRef.panelRename)
+	head.Add(thisRef.panelResolve)
 	head.Add(closeButton)
 	header := widgets.NewBox(widgets.BackgroundNone, widgets.NewHeightBox(52, head)).WithPadding(16, 0, 8, 0).WithRules(style.EdgeBottom)
 
@@ -165,9 +175,25 @@ func (thisRef *GUI) drawDetails() {
 	}
 	switch thisRef.panel {
 	case panelThread:
-		thisRef.detailsTitle.SetText("Thread")
+		title := thisRef.threadTitle()
+		thisRef.detailsTitle.SetText(title)
 		thisRef.detailsSub.SetText(where)
+		t := thisRef.topicByID(thisRef.threadTopic)
+		thisRef.panelResolve.SetVisible(t != nil && c.Member)
+		thisRef.panelRename.SetVisible(t != nil && t.RootID == "" && c.Member)
+		if t != nil && t.Resolved {
+			thisRef.panelResolve.SetAction("Reopen the topic")
+		} else {
+			thisRef.panelResolve.SetAction("Resolve the topic")
+		}
+		thisRef.threadComposer.Placeholder = "Reply…"
+		if t != nil && t.RootID == "" || thisRef.newTopic != "" {
+			thisRef.threadComposer.Placeholder = "Reply in " + title
+		}
 		thisRef.drawThread(c)
+		if thisRef.topicListShown() {
+			thisRef.drawTopicList()
+		}
 	case panelThreads:
 		thisRef.detailsTitle.SetText("Threads")
 		if c.Topics == chatapi.TopicsRequired {
@@ -200,7 +226,7 @@ func (thisRef *GUI) drawDetails() {
 
 func (thisRef *GUI) drawThread(c *clientapi.Channel) {
 	var out []entry
-	if root, ok := thisRef.seen[thisRef.threadOf]; ok {
+	if root, ok := thisRef.seen[thisRef.threadOf]; ok && !root.Deleted {
 		e := thisRef.entryOf(root)
 		e.root = true
 		out = append(out, e)
@@ -208,7 +234,7 @@ func (thisRef *GUI) drawThread(c *clientapi.Channel) {
 	var previous *chatapi.Message
 	for i := range thisRef.threadMessages {
 		m := thisRef.threadMessages[i]
-		if m.ID == thisRef.threadOf {
+		if m.ID == thisRef.threadOf || m.Deleted {
 			continue
 		}
 		e := thisRef.entryOf(m)
@@ -217,7 +243,8 @@ func (thisRef *GUI) drawThread(c *clientapi.Channel) {
 		previous = &thisRef.threadMessages[i]
 	}
 	out = append(out, thisRef.outboxEntries(c, func(o clientapi.Outgoing) bool {
-		return o.ThreadOf == thisRef.threadOf && thisRef.threadOf != "" || o.TopicID != "" && o.TopicID == thisRef.threadTopic
+		return o.ThreadOf == thisRef.threadOf && thisRef.threadOf != "" || o.TopicID != "" && o.TopicID == thisRef.threadTopic ||
+			o.TopicTitle != "" && strings.EqualFold(o.TopicTitle, thisRef.threadTitle())
 	})...)
 	thisRef.threadView.setEntries(out, "")
 	thisRef.threadMessages_.refresh()
@@ -704,4 +731,16 @@ func (thisRef *GUI) removeSelectedMember() {
 			return thisRef.client.RemoveMembers(ctx, chatapi.Members{ChannelID: id, UserIDs: []string{u.ID}})
 		}, "Not removed", nameOf(u)+" is out of #"+name+".")
 	})
+}
+
+// threadTitle is the panel's title: a topic's, the one being started, or
+// "Thread" for a message's replies.
+func (thisRef *GUI) threadTitle() string {
+	if t := thisRef.topicByID(thisRef.threadTopic); t != nil && t.RootID == "" {
+		return t.Title
+	}
+	if thisRef.newTopic != "" && thisRef.threadTopic == "" {
+		return thisRef.newTopic
+	}
+	return "Thread"
 }
