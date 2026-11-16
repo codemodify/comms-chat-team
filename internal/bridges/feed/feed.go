@@ -82,9 +82,11 @@ type account struct {
 	http  *http.Client
 }
 
-// cursor is where reading stopped: the answer's validators, and the
-// entries read, the newest last.
+// cursor is where reading stopped: the answer's validators (and the
+// address they are of: a feed's address changed, they are not sent), and
+// the entries read, the newest last.
 type cursor struct {
+	URL      string   `json:"u,omitempty"`
 	ETag     string   `json:"e,omitempty"`
 	Modified string   `json:"m,omitempty"`
 	Seen     []string `json:"s,omitempty"`
@@ -143,11 +145,15 @@ func (thisRef *account) read(ctx context.Context, at cursor) ([]bridgeapi.Inboun
 	}
 	request.Header.Set("Accept", "application/atom+xml, application/rss+xml, application/rdf+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.1")
 	request.Header.Set("User-Agent", "comms-chat-team bridge-feed/0.1")
-	if at.ETag != "" {
-		request.Header.Set("If-None-Match", at.ETag)
-	}
-	if at.Modified != "" {
-		request.Header.Set("If-Modified-Since", at.Modified)
+	// Another address's validators say nothing of this one (an admin
+	// changed the bridge's feed); a cursor of before 2026-11-16 names none.
+	if at.URL == thisRef.url || at.URL == "" {
+		if at.ETag != "" {
+			request.Header.Set("If-None-Match", at.ETag)
+		}
+		if at.Modified != "" {
+			request.Header.Set("If-Modified-Since", at.Modified)
+		}
 	}
 	// The validators are the cursor's, kept across restarts: sent here,
 	// not by httpclient's Revalidate, whose cache is the process's.
@@ -167,7 +173,7 @@ func (thisRef *account) read(ctx context.Context, at cursor) ([]bridgeapi.Inboun
 	if err != nil {
 		return nil, at, fmt.Errorf("bridge-feed: %s: %w", thisRef.url, err)
 	}
-	next := cursor{ETag: header.Get("ETag"), Modified: header.Get("Last-Modified"), Seen: at.Seen, Started: true}
+	next := cursor{URL: thisRef.url, ETag: header.Get("ETag"), Modified: header.Get("Last-Modified"), Seen: at.Seen, Started: true}
 	var fresh []entry
 	for _, e := range document.entries {
 		if !slices.Contains(next.Seen, e.id) {

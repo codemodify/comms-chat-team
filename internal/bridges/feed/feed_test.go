@@ -153,3 +153,38 @@ func TestAtomAndRDF(t *testing.T) {
 		t.Fatal("read a page as a feed")
 	}
 }
+
+// TestAnotherAddressAsksAfresh: an admin changed the bridge's feed; the
+// first feed's validators are not sent to the second (which may answer
+// 304 to them: the same ETag, an older Last-Modified), so its entries come.
+func TestAnotherAddressAsksAfresh(t *testing.T) {
+	first, second := &server{contentType: "application/rss+xml"}, &server{contentType: "application/rss+xml"}
+	first.set(rss(item(1)))
+	second.set(rss(item(2))) // the same version, so the same ETag: "v1"
+	a, b := httptest.NewServer(first), httptest.NewServer(second)
+	defer a.Close()
+	defer b.Close()
+	reader, err := open(context.Background(), bridgeapi.Open{Settings: map[string]string{"url": a.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := next(t, reader, "")
+	if len(read.Events) != 1 {
+		t.Fatalf("the first feed: %+v", read.Events)
+	}
+	moved, err := open(context.Background(), bridgeapi.Open{Settings: map[string]string{"url": b.URL}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := next(t, moved, read.Cursor); len(got.Events) != 1 || got.Events[0].ID != "post-2" {
+		t.Fatalf("the second feed after the first's cursor: %+v", got.Events)
+	}
+	// A cursor of before (no address): its validators still sent.
+	old := strings.Replace(read.Cursor, `"u":"`+a.URL+`",`, "", 1)
+	if strings.Contains(old, `"u"`) {
+		t.Fatalf("the cursor's address not where it was looked for: %s", old)
+	}
+	if got := next(t, reader, old); len(got.Events) != 0 || first.hits != 2 || first.fresh != 1 {
+		t.Fatalf("an old cursor: %+v (%d of %d answered)", got.Events, first.fresh, first.hits)
+	}
+}
