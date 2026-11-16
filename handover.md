@@ -1159,3 +1159,21 @@ features, following internal/gui's Admin page and bridge editor.
   the next run (the GUI session's; told to the coordinator).
 - **Commits**: 75f65a1 (TUI), a145400 (WUI), bf6be51 (feed), and this
   section's commit (TestSmoke, tty redaction, vm.py, docs).
+
+### TUI admin moved into Settings, 2026-11-16 (the owner: no Alt+G)
+- The Alt+M dialog is **Settings** now: Account (its heading, then the
+  account's summary and buttons as before) and, for admins and owners,
+  **Admin** with its nine pages as buttons in two rows (People… Invites…
+  Roles… Groups… Channels… / Bridges… Imports… Agents… Server…); each
+  opens its dialog, whose **Back to Settings** returns. The Admin… entry
+  and the separate list of sections are gone. Members see Account only.
+- By keys: Alt+M, Tab past Name…, Password…, Two-step…, Devices…, Do not
+  disturb…, Sign out… (plus Providers…/Passkeys… where the server has
+  them) to the page, Enter (TestAdminByKeys: 7 Tabs to Invites…, 10 to
+  Channels…; vm.py's tui_page).
+- **The web UI keeps its Admin page** (the sidebar's Admin): the page has
+  no Settings page of its own (its Account and a channel's Settings are
+  dialogs), and Admin's tables, cards and forms want a page, as the GUI's.
+- Tests: TestAdmin (pages from Settings), TestAdminByKeys,
+  TestSettingsWithoutAdmin; TestSmoke and vm.py reach Admin through
+  Settings.

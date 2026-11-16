@@ -19,45 +19,17 @@ import (
 )
 
 // Admin (the owner, 2026-11-16: the TUI and WUI get the GUI's admin
-// features): reached from the account dialog (Alt+M › Admin…, admins and
-// owners only; no key of its own until the owner picks one), a list of
-// sections as the GUI's Admin page has them: People, Invites, Roles,
-// Groups, Channels, Bridges, Imports (owners), Agents, Server. Each is a
-// dialog of rows, a line and its buttons, over the client daemon's admin
-// calls. The sensitive changes ask the password again first; the grant is
+// features; the TUI's in its Settings, no key of its own): Settings (Alt+M)
+// shows admins and owners Admin's pages after the account's, as the GUI's
+// Admin page has them: People, Invites, Roles, Groups, Channels, Bridges,
+// Imports (owners), Agents, Server. Each is a dialog of rows, a line and
+// its buttons, over the client daemon's admin calls; Back to Settings
+// returns. The sensitive changes ask the password again first; the grant is
 // kept for its five minutes.
 
 var adminSections = []struct{ key, title string }{
 	{"people", "People"}, {"invites", "Invites"}, {"roles", "Roles"}, {"groups", "Groups"}, {"channels", "Channels"},
 	{"bridges", "Bridges"}, {"imports", "Imports"}, {"agents", "Agents"}, {"server", "Server"},
-}
-
-// showAdmin opens the list of Admin's sections.
-func (thisRef *TUI) showAdmin() {
-	if !thisRef.known || !thisRef.state.Me.Role.Admin() {
-		return
-	}
-	titles := make([]string, len(adminSections))
-	for i, s := range adminSections {
-		titles[i] = s.title
-	}
-	list := widgets.NewTextList(titles)
-	list.SetHeight(ui.Cells(len(titles)))
-	list.SetWidth(ui.Cells(30))
-	var dialog *widgets.Dialog
-	open := func(index int) {
-		if index < 0 || index >= len(adminSections) {
-			return
-		}
-		dialog.Close()
-		thisRef.adminSection(adminSections[index].key)
-	}
-	list.OnActivate(open)
-	help := widgets.NewLabel("Enter opens a section.")
-	help.SetTone(widgets.ToneMuted)
-	dialog = widgets.ShowDialog(thisRef.app, "Admin · "+thisRef.state.Org.Name, ui.Column(list, help),
-		widgets.NewButton("Close", func() { dialog.Close() }))
-	list.Focus()
 }
 
 func (thisRef *TUI) adminSection(key string) {
@@ -91,7 +63,7 @@ type adminRow struct {
 
 // rowsDialog opens a section's dialog: its intro, its rows (scrolled when
 // they are more than the screen holds), the buttons under them, and
-// Back to Admin.
+// Back to Settings.
 func (thisRef *TUI) rowsDialog(title, intro string, rows []adminRow, empty string, buttons ...*widgets.Button) *widgets.Dialog {
 	var dialog *widgets.Dialog
 	var lines []ui.Widget
@@ -126,7 +98,7 @@ func (thisRef *TUI) rowsDialog(title, intro string, rows []adminRow, empty strin
 	}
 	content := ui.Column(lines...)
 	content.SetGap(1)
-	back := widgets.NewButton("Back to Admin", func() { dialog.Close(); thisRef.showAdmin() })
+	back := widgets.NewButton("Back to Settings", func() { dialog.Close(); thisRef.showAccount() })
 	all := append(append([]*widgets.Button{}, buttons...), back, widgets.NewButton("Close", func() { dialog.Close() }))
 	dialog = widgets.ShowDialog(thisRef.app, title, widgets.NewScrollView(content), all...)
 	dialog.OnCancel(func() { dialog.Close() })
@@ -1001,7 +973,7 @@ func (thisRef *TUI) adminImports() {
 	help.SetWidth(ui.Cells(72))
 	content := ui.Column(help, kind, path)
 	content.SetGap(1)
-	dialog = widgets.ShowDialog(thisRef.app, "Imports", content, widgets.NewButton("Back to Admin", func() { dialog.Close(); thisRef.showAdmin() }), next)
+	dialog = widgets.ShowDialog(thisRef.app, "Imports", content, widgets.NewButton("Back to Settings", func() { dialog.Close(); thisRef.showAccount() }), next)
 	kind.Focus()
 }
 
@@ -1123,7 +1095,7 @@ func (thisRef *TUI) adminServer() {
 		content := ui.Column(field("Org name", name), field("Edits allowed for, minutes (0: always)", edit),
 			field("Deletes allowed for, minutes (0: always)", remove), about)
 		content.SetGap(1)
-		dialog = widgets.ShowDialog(thisRef.app, "Server", content, widgets.NewButton("Back to Admin", func() { dialog.Close(); thisRef.showAdmin() }), save)
+		dialog = widgets.ShowDialog(thisRef.app, "Server", content, widgets.NewButton("Back to Settings", func() { dialog.Close(); thisRef.showAccount() }), save)
 		name.Focus()
 	})
 }

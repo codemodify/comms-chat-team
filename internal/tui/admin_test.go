@@ -9,20 +9,18 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/core"
 	"goframework.io/terminal-ui/uitest"
 )
 
 var inviteCode = regexp.MustCompile(`cct-inv-[a-z2-7]{26}`)
 
-// adminSection opens Admin from the account dialog, then a section.
+// adminSection opens one of Admin's pages from Settings (Alt+M).
 func adminSection(t *testing.T, driver *uitest.Driver, section string) {
 	t.Helper()
 	driver.Press("alt+m")
-	driver.Wait(shows(driver, "Admin…"))
-	clickOn(t, driver, "Admin…")
-	driver.Wait(shows(driver, "Admin · Acme", "Bridges", "Server"))
-	clickOn(t, driver, section)
-	driver.Press("enter")
+	driver.Wait(shows(driver, "Settings", "Account", "Admin", "Bridges…", "Server…"))
+	clickOn(t, driver, section+"…")
 }
 
 // TestAdmin: the terminal's Admin, over a real stack: an invite made (its
@@ -132,7 +130,7 @@ func TestAdmin(t *testing.T) {
 
 	// Channels: #support deleted, its name typed back (the grant still holds).
 	adminSection(t, driver, "Channels")
-	driver.Wait(shows(driver, "#support", "Delete…"))
+	driver.Wait(shows(driver, "#support ·", "Delete…"))
 	if strings.Contains(lineWith(driver, "#general"), "Delete…") {
 		t.Fatal("#general offers Delete")
 	}
@@ -210,9 +208,11 @@ func TestSignInWithAnInvite(t *testing.T) {
 	_ = time.Second
 }
 
-// TestAdminByKeys: Admin by the keyboard alone, as the VM's gate drives it:
-// Alt+M, Tab, Enter opens it; Down, Enter Invites; Enter, Enter an invite;
-// a channel deleted from Channels' first row.
+// TestAdminByKeys: Admin by the keyboard alone, as the VM's gate drives
+// it: Settings (Alt+M), Tab to a page (Name…, Password…, Two-step…,
+// Devices…, Do not disturb…, Sign out…, then People… Invites… Roles…
+// Groups… Channels…), Enter; Enter, Enter an invite; a channel deleted from
+// Channels' first row. Members see no Admin in Settings.
 func TestAdminByKeys(t *testing.T) {
 	s := newStack(t)
 	ctx := context.Background()
@@ -234,30 +234,25 @@ func TestAdminByKeys(t *testing.T) {
 	driver.Start(view.Root())
 	view.Start()
 	driver.Wait(shows(driver, "#general", "#archive-me", "● online"))
-	driver.Press("alt+m")
-	driver.Wait(shows(driver, "Admin…"))
-	driver.Press("tab")
-	driver.Press("enter")
-	driver.Wait(shows(driver, "Admin · Acme"))
-	driver.Press("down")
-	driver.Press("enter")
-	driver.Wait(shows(driver, "Create invite…"))
+	page := func(tabs int, shown string) {
+		t.Helper()
+		driver.Press("alt+m")
+		driver.Wait(shows(driver, "Settings", "Admin", "People…"))
+		for i := 0; i < tabs; i++ {
+			driver.Press("tab")
+		}
+		driver.Press("enter")
+		driver.Wait(shows(driver, shown))
+	}
+	page(7, "Create invite…")
 	driver.Press("enter")
 	driver.Wait(shows(driver, "Create an invite"))
 	driver.Press("enter")
 	driver.Wait(func() bool { return inviteCode.MatchString(driver.Screen()) })
 	driver.Press("escape")
 	// Channels: Delete… on its first row (#archive-me) has the focus.
-	driver.Press("alt+m")
-	driver.Wait(shows(driver, "Admin…"))
-	driver.Press("tab")
-	driver.Press("enter")
-	driver.Wait(shows(driver, "Admin · Acme"))
-	for i := 0; i < 4; i++ {
-		driver.Press("down")
-	}
-	driver.Press("enter")
-	driver.Wait(shows(driver, "#archive-me ·", "Delete…"))
+	page(10, "#archive-me ·")
+	driver.Wait(shows(driver, "Delete…"))
 	driver.Press("enter")
 	driver.Wait(shows(driver, "Delete #archive-me?"))
 	driver.Type("archive-me")
@@ -266,4 +261,42 @@ func TestAdminByKeys(t *testing.T) {
 	driver.Type("correct horse")
 	driver.Press("enter")
 	driver.Wait(func() bool { _, err := s.core.ChannelNamed(ctx, "archive-me"); return err != nil })
+}
+
+// TestSettingsWithoutAdmin: a member's Settings has the account, and no
+// Admin.
+func TestSettingsWithoutAdmin(t *testing.T) {
+	s := newStack(t)
+	ctx := context.Background()
+	member := chatapi.RoleMember
+	// ana a member: an owner made of bob first, so the last owner stays.
+	ownerRole := chatapi.RoleOwner
+	if _, err := s.core.UpdateUser(ctx, mustLocal(t, s), chatapi.UserUpdate{ID: s.bob.UserID, Role: &ownerRole}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.core.UpdateUser(ctx, mustLocal(t, s), chatapi.UserUpdate{ID: s.ana.UserID, Role: &member}); err != nil {
+		t.Fatal(err)
+	}
+	driver := uitest.NewDriver(t, uitest.Size(140, 44))
+	c, following := s.connect(t)
+	view := New(driver.App, c)
+	following.Set(view)
+	driver.Start(view.Root())
+	view.Start()
+	driver.Wait(shows(driver, "#general", "● online"))
+	driver.Wait(func() bool { return view.state.Me.Role == chatapi.RoleMember })
+	driver.Press("alt+m")
+	driver.Wait(shows(driver, "Settings", "Account", "Devices…"))
+	if strings.Contains(driver.Screen(), "People…") || strings.Contains(driver.Screen(), "Bridges…") {
+		t.Fatalf("a member's Settings shows Admin:\n%s", driver.Screen())
+	}
+}
+
+func mustLocal(t *testing.T, s *stack) core.Actor {
+	t.Helper()
+	owner, err := s.core.Owner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return owner
 }

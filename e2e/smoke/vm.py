@@ -565,35 +565,36 @@ def smoke(s):
         ana_page.eval("document.getElementById('admin-back').click(); true")
         ana_page.wait("back to chat", "document.querySelector('.app') !== null && ![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('feeds-web'))", timeout=10)
     feeds.terminate()
-    with s.step("TUI: bob, made an admin: Alt+M, Tab, Enter opens Admin; Invites makes a code (Enter, Enter)"):
+    def tui_page(tabs, shows):
+        """One of Admin's pages in the TUI's Settings (Alt+M), by keys: Tab
+        from Name… (Password…, Two-step…, Devices…, Do not disturb…, Sign
+        out…, then People… Invites… Roles… Groups… Channels…), Enter."""
+        tui.key("m", mods=["alt"])
+        s.wait("Settings, Admin's pages in it", lambda: "People…" in tui.screen_text() and "Server…" in tui.screen_text(), timeout=8,
+               seen=lambda: tui.screen_text()[-400:])
+        for _ in range(tabs):
+            tui.key("Tab")
+        tui.key("Return")
+        s.wait(f"the page ({shows})", lambda: shows in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-600:])
+
+    with s.step("TUI: bob, made an admin: Settings (Alt+M) shows Admin's pages; Invites… makes a code (Enter, Enter)"):
         command(s, server_home, "comms-chat-team-server", server + ["user", "role", "--handle", "bob", "--role", "admin"])
         command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "archive-me"])  # deleted below
         time.sleep(2)  # the role reaches bob's daemon and terminal (UserUpdated)
         tui.key("m", mods=["alt"])
-        s.wait("Admin… in the account dialog", lambda: "Admin…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
-        tui.key("Tab")
-        tui.key("Return")
-        s.wait("Admin's sections", lambda: "Admin · Acme" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
-        tui.shot("admin")
-        tui.key("Down")
-        tui.key("Return")
-        s.wait("Invites", lambda: "Create invite…" in tui.screen_text(), timeout=8)
+        s.wait("Settings with Admin", lambda: "People…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
+        tui.shot("settings-admin")
+        tui.key("Escape")
+        tui_page(7, "Create invite…")
         tui.key("Return")
         s.wait("the form", lambda: "Create an invite" in tui.screen_text(), timeout=8)
         tui.key("Return")
         s.wait("a code shown", lambda: "cct-inv-" in tui.screen_text(), timeout=8)
         tui.key("Escape")
         s.wait("closed", lambda: "cct-inv-" not in tui.screen_text(), timeout=8)
-    with s.step("TUI: bob's Admin › Channels deletes #archive-me (its first row), its name typed back, his password asked"):
-        tui.key("m", mods=["alt"])
-        s.wait("the account dialog", lambda: "Admin…" in tui.screen_text(), timeout=8)
-        tui.key("Tab")
-        tui.key("Return")
-        s.wait("Admin's sections", lambda: "Admin · Acme" in tui.screen_text(), timeout=8)
-        for _ in range(4):
-            tui.key("Down")
-        tui.key("Return")
-        s.wait("Channels", lambda: "#archive-me ·" in tui.screen_text() and "Delete…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-600:])
+    with s.step("TUI: bob's Settings › Channels… deletes #archive-me (its first row), its name typed back, his password asked"):
+        tui_page(10, "#archive-me ·")
+        s.wait("Delete…", lambda: "Delete…" in tui.screen_text(), timeout=8)
         tui.key("Return")
         s.wait("the name asked", lambda: "Delete #archive-me?" in tui.screen_text(), timeout=8)
         tui.type("archive-me")

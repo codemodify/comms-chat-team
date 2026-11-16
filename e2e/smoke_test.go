@@ -488,20 +488,17 @@ func TestSmoke(t *testing.T) {
 			t.Fatalf("#general deleted: %v\n%s", err, output)
 		}
 	})
-	// Admin in the terminal UI (ana, the owner): an invite made and
+	// Admin in the terminal UI's Settings (Alt+M; ana, the owner): an invite made and
 	// redeemed on dee's sign-in screen, a feed bridge added, edited and
 	// removed, a channel deleted with its name typed back.
 	adminTUI := func(t *testing.T, section string) {
 		anaTUI.send(t, keyEscape)
 		anaTUI.send(t, keyAltM)
-		anaTUI.waitFor(t, "the account dialog", smokeWait, "Admin…")
-		anaTUI.click(t, "Admin…")
-		anaTUI.waitFor(t, "Admin's sections", smokeWait, "Admin · Acme", "Bridges")
-		anaTUI.click(t, section)
-		anaTUI.send(t, keyEnter)
+		anaTUI.waitFor(t, "Settings, Admin's pages in it", smokeWait, "Settings", "Account", "Admin", "People…", "Server…")
+		anaTUI.click(t, section+"…")
 	}
 	var code string
-	step(t, "ana's terminal UI: Admin › Invites makes an invite, its code shown once", func(t *testing.T) {
+	step(t, "ana's terminal UI: Settings (Alt+M) › Invites… makes an invite, its code shown once", func(t *testing.T) {
 		adminTUI(t, "Invites")
 		anaTUI.waitFor(t, "Invites", smokeWait, "Create invite…")
 		anaTUI.click(t, "Create invite…")
@@ -533,7 +530,7 @@ func TestSmoke(t *testing.T) {
 		deeTUI.save("invited")
 		deeTUI.quit(t, ctrl('q'))
 	})
-	step(t, "ana's terminal UI: Admin › Bridges adds a feed bridge to a new channel, edits it to another feed, removes it", func(t *testing.T) {
+	step(t, "ana's terminal UI: Settings › Bridges… adds a feed bridge to a new channel, edits it to another feed, removes it", func(t *testing.T) {
 		adminTUI(t, "Bridges")
 		anaTUI.waitFor(t, "Bridges", smokeWait, "New bridge…")
 		anaTUI.click(t, "New bridge…")
@@ -565,7 +562,7 @@ func TestSmoke(t *testing.T) {
 			t.Fatalf("the bridges after remove:\n%s", list)
 		}
 	})
-	step(t, "ana's terminal UI: Admin › Channels deletes #feeds, its name typed back, her password asked", func(t *testing.T) {
+	step(t, "ana's terminal UI: Settings › Channels… deletes #feeds, its name typed back, her password asked", func(t *testing.T) {
 		adminTUI(t, "Channels")
 		anaTUI.waitFor(t, "Channels", smokeWait, "#feeds ·", "Delete…")
 		_, row, _ := anaTUI.where("#feeds ·")

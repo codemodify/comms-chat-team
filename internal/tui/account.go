@@ -14,9 +14,10 @@ import (
 	widgets "goframework.io/terminal-ui-widgets"
 )
 
-// The account dialog (Alt+M): the user's profile, how they sign in
-// (password, two-step, providers, passkeys), their devices, do-not-disturb,
-// and signing out. Each change to how they sign in asks the password first
+// The settings dialog (Alt+M): the user's account (profile, how they sign
+// in: password, two-step, providers, passkeys; their devices,
+// do-not-disturb, signing out) and, for admins and owners, Admin's pages
+// (the owner, 2026-11-16: the TUI's admin lives in its Settings). Each change to how they sign in asks the password first
 // (the server's re-authentication); a user with none proves it with a
 // passkey, in the web UI.
 
@@ -79,14 +80,11 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	summary := widgets.NewLabel(strings.Join(lines, "\n"))
 	summary.SetWrap(true)
 	first := widgets.NewButton("Name…", then(thisRef.changeName))
-	top := []ui.Widget{first}
-	if me.Role.Admin() {
-		// Admin, next to Name… (Tab, Enter: no key of its own until the owner picks one).
-		top = append(top, widgets.NewButton("Admin…", then(thisRef.showAdmin)))
-	}
-	top = append(top, widgets.NewButton("Password…", then(func() { thisRef.changePassword(methods) })),
-		widgets.NewButton("Two-step…", then(func() { thisRef.twoStep(methods) })))
-	rows := []ui.Widget{summary, ui.Row(top...)}
+	top := []ui.Widget{first, widgets.NewButton("Password…", then(func() { thisRef.changePassword(methods) })),
+		widgets.NewButton("Two-step…", then(func() { thisRef.twoStep(methods) }))}
+	account := widgets.NewLabel("Account")
+	account.SetTone(widgets.ToneAccent)
+	rows := []ui.Widget{account, summary, ui.Row(top...)}
 	more := []ui.Widget{widgets.NewButton("Devices…", then(thisRef.showDevices))}
 	if len(methods.Providers) > 0 {
 		more = append(more, widgets.NewButton("Providers…", then(func() { thisRef.showProviders(methods) })))
@@ -96,12 +94,25 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	}
 	rows = append(rows, ui.Row(more...),
 		ui.Row(widgets.NewButton("Do not disturb…", then(thisRef.showDoNotDisturb)), widgets.NewButton("Sign out…", then(thisRef.confirmSignOut))))
-	for _, row := range rows[1:] {
-		row.(*ui.Flex).SetGap(1)
+	if me.Role.Admin() {
+		// Admin's pages, two rows of them, after the account's.
+		admin := widgets.NewLabel("Admin")
+		admin.SetTone(widgets.ToneAccent)
+		var pages []ui.Widget
+		for _, section := range adminSections {
+			key := section.key
+			pages = append(pages, widgets.NewButton(section.title+"…", then(func() { thisRef.adminSection(key) })))
+		}
+		rows = append(rows, admin, ui.Row(pages[:5]...), ui.Row(pages[5:]...))
+	}
+	for _, row := range rows {
+		if flex, ok := row.(*ui.Flex); ok {
+			flex.SetGap(1)
+		}
 	}
 	content := ui.Column(rows...)
 	content.SetGap(1)
-	dialog = widgets.ShowDialog(thisRef.app, "Account", content, widgets.NewButton("Close", func() { dialog.Close() }))
+	dialog = widgets.ShowDialog(thisRef.app, "Settings", content, widgets.NewButton("Close", func() { dialog.Close() }))
 	first.Focus()
 }
 

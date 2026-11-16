@@ -663,9 +663,9 @@ A channel whose every message is in a topic asks for one when a message
 has none. What is typed is kept as a draft per conversation, in the client
 daemon, while another is open.
 
-**Admin in the terminal UI** (admins and owners): Alt+M › Admin… (Tab,
-Enter from the account dialog; it has no key of its own yet). A list of
-sections, each a dialog of rows: People (Manage…: role, devices, a
+**Admin in the terminal UI** (admins and owners): in Settings (Alt+M),
+after the account's buttons (the owner, 2026-11-16: no key of its own),
+Admin's pages, each a dialog of rows: People (Manage…: role, devices, a
 password or a bot's token, deactivate), Invites (Create invite…: the code
 shown once; Revoke), Roles, Groups, Channels (Delete…: the name typed
 back), Bridges (each with its status; New bridge…: the connector's own
