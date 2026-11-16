@@ -10,6 +10,7 @@
 // comms-chat-team-wui serves the page, to the person given its link.
 //
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --handle ana
+//	comms-chat-teamd setup --server wss://chat.example.com/clients --invite [--handle ana]
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --token <device token>
 //	comms-chat-teamd serve
 //
@@ -85,6 +86,8 @@ type SetupFlags struct {
 	Token     string `flagName:"token" flagDescription:"This device's token, from the server's admin (instead of signing in)"`
 	With      string `flagName:"sign-in-with" flagDescription:"Sign in through this provider the server offers, in a browser on this machine (your account there linked first)"`
 	NoBrowser bool   `flagName:"no-browser" flagDescription:"With --sign-in-with: print the address to open, and open no browser (as over SSH)"`
+	Invite    bool   `flagName:"invite" flagDescription:"Make your account from an invite's code (asked for, then your new password), and sign in; --handle picks your handle when the invite names none"`
+	Name      string `flagName:"name" flagDescription:"With --invite: your name"`
 }
 
 type SendFlags struct {
@@ -204,9 +207,19 @@ func setup(invocation *cliflags.Invocation) error {
 			given++
 		}
 	}
+	if flags.Invite && flags.Handle != "" {
+		given-- // the handle is the new account's
+	}
+	if flags.Invite {
+		given++
+	}
 	switch {
 	case given != 1:
-		return errors.New("give one of --handle, to sign in with a password, --sign-in-with, through a provider, or --token")
+		return errors.New("give one of --handle, to sign in with a password, --invite, with an invite's code, --sign-in-with, through a provider, or --token")
+	case flags.Invite:
+		if token, err = redeemInvite(flags.Server, current.TLS, flags.Handle, flags.Name, flags.Device); err != nil {
+			return err
+		}
 	case flags.Handle != "":
 		if token, err = signIn(flags.Server, current.TLS, flags.Handle, flags.Device); err != nil {
 			return err
@@ -275,6 +288,37 @@ func signIn(server string, tls protocol.TLSFiles, handle, device string) (string
 		return "", brief(err)
 	}
 	fmt.Printf("signed in as @%s, this device as %q\n", signedIn.User.Handle, device)
+	return signedIn.Token, nil
+}
+
+// redeemInvite makes the person's account from an invite's code (asked
+// for, then a new password) and returns the new device's token.
+func redeemInvite(server string, tls protocol.TLSFiles, handle, name, device string) (string, error) {
+	if device == "" {
+		device, _ = os.Hostname()
+	}
+	code, err := prompt.Secret("Invite code: ")
+	if err != nil {
+		return "", err
+	}
+	secret, err := prompt.NewSecret("Your new password: ")
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	// No token: the server lets the connection redeem an invite, and
+	// nothing else.
+	connection, err := client.Connect(ctx, client.Options{Address: server, Name: Name, Version: Version, TLS: tls})
+	if err != nil {
+		return "", fmt.Errorf("reaching the server at %s: %w", server, err)
+	}
+	defer connection.Close()
+	signedIn, err := chatapi.NewServer(connection).RedeemInvite(ctx, chatapi.Redeem{Code: code, Handle: handle, Name: name, Password: secret, Device: device})
+	if err != nil {
+		return "", brief(err)
+	}
+	fmt.Printf("account @%s made, signed in, this device as %q\n", signedIn.User.Handle, device)
 	return signedIn.Token, nil
 }
 

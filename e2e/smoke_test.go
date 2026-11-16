@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,6 +85,61 @@ func tokenIn(t *testing.T, output string) string {
 	return ""
 }
 
+// codeIn is the code a line "code (shown once): <code>" gives.
+func codeIn(t *testing.T, output string) string {
+	t.Helper()
+	for _, line := range strings.Split(output, "\n") {
+		if _, code, found := strings.Cut(line, "code (shown once): "); found && strings.TrimSpace(code) != "" {
+			return strings.TrimSpace(code)
+		}
+	}
+	t.Fatal("no invite code in the output (withheld)")
+	return ""
+}
+
+// waitOutput runs output until what it prints holds every one of wants.
+func waitOutput(t *testing.T, what string, output func() string, wants ...string) {
+	t.Helper()
+	deadline := time.Now().Add(smokeWait)
+	for {
+		got := output()
+		missing := ""
+		for _, want := range wants {
+			if !strings.Contains(got, want) {
+				missing = want
+			}
+		}
+		if missing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waited too long for %s (%q):\n%s", what, missing, got)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// loopbackFeeds serves two RSS feeds on the loopback interface, a.xml and
+// b.xml, and returns their base address.
+func loopbackFeeds(t *testing.T) string {
+	feed := func(title, link string) string {
+		return `<?xml version="1.0"?><rss version="2.0"><channel><title>` + title + `</title><link>http://example.invalid/</link>` +
+			`<item><title>` + title + ` entry</title><link>` + link + `</link><guid>` + link + `</guid><description>Read it.</description></item></channel></rss>`
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/a.xml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		io.WriteString(w, feed("First feed", "http://example.invalid/a1"))
+	})
+	mux.HandleFunc("/b.xml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/rss+xml")
+		io.WriteString(w, feed("Second feed", "http://example.invalid/b1"))
+	})
+	feeds := httptest.NewServer(mux)
+	t.Cleanup(feeds.Close)
+	return feeds.URL
+}
+
 // person is one person's machine: their folders, settings and client daemon.
 type person struct {
 	handle string
@@ -117,6 +173,12 @@ func TestSmoke(t *testing.T) {
 	tuiBinary := apptest.Build(t, "../cmd/comms-chat-team-tui")
 	wuiBinary := apptest.Build(t, "../cmd/comms-chat-team-wui")
 	guiBinary := apptest.Build(t, "../cmd/comms-chat-team")
+	// The feed connector beside the server, which finds bridge-* there.
+	feedBinary := apptest.Build(t, "../cmd/bridge-feed")
+	if data, err := os.ReadFile(feedBinary); err != nil || os.WriteFile(filepath.Join(filepath.Dir(serverBinary), "bridge-feed"), data, 0o755) != nil {
+		t.Fatalf("the feed connector beside the server: %v", err)
+	}
+	feeds := loopbackFeeds(t)
 
 	server := apptest.Address(t)
 	serverPlaces := apptest.NewPlaces(t)
@@ -312,6 +374,47 @@ func TestSmoke(t *testing.T) {
 		response.Body.Close()
 		if response.StatusCode != http.StatusOK || signIn.On {
 			t.Fatalf("GET /sign-in: %d, on %v", response.StatusCode, signIn.On)
+		}
+	})
+	serverCLI := func(t *testing.T, stdin string, args ...string) string {
+		return run(t, serverPlaces.Environ(), stdin, serverBinary, append([]string{"--config", serverConfig}, args...)...)
+	}
+	teamdCLI := func(t *testing.T, who *person, stdin string, args ...string) string {
+		return run(t, who.places.Environ(), stdin, teamdBinary, append([]string{"--config", who.config}, args...)...)
+	}
+	carl := newPerson(t, "carl", server)
+	step(t, "server: invite create; carl's client daemon: setup --invite makes his account, serves online", func(t *testing.T) {
+		code := codeIn(t, serverCLI(t, "", "invite", "create", "--role", "member", "--expires", "1d"))
+		teamdCLI(t, carl, code+"\ncarl's own password\n", "setup", "--server", "ws://"+server+"/clients", "--invite", "--handle", "carl", "--name", "Carl")
+		apptest.Start(top, teamdBinary, apptest.Options{Env: carl.places.Environ(), Args: []string{"--config", carl.config, "serve"}})
+		waitOutput(t, "carl online", func() string { return teamdCLI(t, carl, "", "status") }, ": online", "Acme, as @carl")
+		if list := serverCLI(t, "", "invite", "list"); !strings.Contains(list, "1/1 used") || !strings.Contains(list, "spent") {
+			t.Fatalf("the invite listed:\n%s", list)
+		}
+		if users := serverCLI(t, "", "user", "list"); !strings.Contains(users, "@carl  member  active") {
+			t.Fatalf("the people:\n%s", users)
+		}
+	})
+	step(t, "server: bridge add, edit, pause, resume, remove over the feed connector and a loopback feed", func(t *testing.T) {
+		teamdCLI(t, ana, "", "create-channel", "--name", "news")
+		serverCLI(t, "", "bridge", "add", "--channel", "news", "--connector", "bridge-feed", "--settings", "url="+feeds+"/a.xml,poll=1")
+		waitOutput(t, "the first feed's entry in #news", func() string { return teamdCLI(t, ana, "", "history", "--channel", "news") }, "example.invalid/a1")
+		if list := serverCLI(t, "", "bridge", "list"); !strings.Contains(list, "bridge-feed") {
+			t.Fatalf("the bridges:\n%s", list)
+		}
+		serverCLI(t, "", "bridge", "edit", "--channel", "news", "--settings", "url="+feeds+"/b.xml,poll=1")
+		waitOutput(t, "the second feed's entry in #news", func() string { return teamdCLI(t, ana, "", "history", "--channel", "news") }, "example.invalid/b1")
+		serverCLI(t, "", "bridge", "pause", "--channel", "news")
+		serverCLI(t, "", "bridge", "resume", "--channel", "news")
+		serverCLI(t, "", "bridge", "remove", "--channel", "news")
+		if list := serverCLI(t, "", "bridge", "list"); strings.Contains(list, "bridge-feed") {
+			t.Fatalf("the bridges after remove:\n%s", list)
+		}
+		if history := teamdCLI(t, ana, "", "history", "--channel", "news"); !strings.Contains(history, "example.invalid/a1") {
+			t.Fatalf("#news lost its history:\n%s", history)
+		}
+		if org := serverCLI(t, "", "org", "--edit-limit", "15m"); !strings.Contains(org, "edit limit 15m0s") {
+			t.Fatalf("the org:\n%s", org)
 		}
 	})
 	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
