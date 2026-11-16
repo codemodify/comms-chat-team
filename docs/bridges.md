@@ -296,9 +296,15 @@ before Tier 4 platforms (research report, decision 1).
 
 ## 9. Credentials, deletion, retention
 
-- Credentials encrypted at rest; refreshed by the connector's `Refresh`
-  and stored by the core; a health panel per bridge account (Threads'
-  60-day tokens, LinkedIn's yearly re-authorisation, failed refreshes).
+- Credentials sealed at rest (built 2026-11-15: AES-256-GCM under the
+  server's `secretsKeyFile`, their own HKDF purpose, each bound to its
+  bridge's ID; plain ones sealed at the server's start) and write-only
+  from clients (a client sees the keys set, never the values; pointing
+  kept credentials at other settings wants a re-authentication, as new
+  credentials do). Refreshed by the connector's `Refresh` and stored by
+  the core (not yet: next step 5 in handover.md); a health panel per
+  bridge account (built: `chatapi.Bridge`'s state, last error, failures
+  in a row, last read, sends waiting and failed).
 - Platform deletes (a comment deleted on LinkedIn, a post on Threads, a
   Telegram business message) become **tombstones**; the deletion event
   carries no content (D6).
@@ -308,6 +314,19 @@ before Tier 4 platforms (research report, decision 1).
 - Bridged channels are never end-to-end encrypted (D6).
 
 ## 10. Order of work
+
+*Status 2026-11-15 (the API round):* bridges are managed from clients
+(chatapi's Connectors, Bridges, AddBridge, UpdateBridge, RemoveBridge,
+PauseBridge, RetryBridge, TestBridge, Begin/FinishBridgeAuthorize) and
+from the server's command line (`bridge edit|pause|resume|retry|remove`).
+`bridgeapi` 0.2.0 adds `Connector.Form`, outside any session: the form a
+connector describes itself with (fields, credentials among them,
+advanced ones, OAuth, read-only); one too old to answer is listed
+without a form. The host stops a bridge paused or removed and starts
+again one an admin changed (its `updated`), at once on `Refresh` and at
+each poll. Mastodon's OAuth runs from a client: `mastodon.Begin` (the app
+registered for the client's loopback redirect) and `Complete` (the code
+exchanged on the server).
 
 *Status 2026-11-03:* the first part is built: the model (schema migration
 6: bridge accounts, external refs, contacts, the outbound queue),

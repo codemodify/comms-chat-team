@@ -277,6 +277,39 @@ last resort and is named here.
 - Keys: the terminal's Alt+C (channel) and Alt+M (account); the desktop
   and web UIs add menu items and buttons, no shortcut.
 
+### D17. Everything an admin does, from a client (2026-11-15, the owner; the API round)
+- **All features are manageable from the UIs**: chatapi 0.4.0 and
+  clientapi 0.4.0 carry people, bots, invites, groups, channels, the org,
+  bridges and imports; the server's command line has a command for each
+  admin action besides (CLI and UIs level).
+- **Invites replace printed device tokens for people**: a code
+  (`cct-inv-` and 130 random bits in base32), shown once, kept as its
+  SHA-256; a role (admin, member, guest), an expiry (30 days at most),
+  uses; redeemed without a token (`RedeemInvite`, bounded by the server's
+  sign-in rate) with the handle, name and password the person picks.
+  Tokens stay for bots and recovery.
+- **Admin checks in the core**, in the transaction that changes things;
+  owners only touch owners; the last owner stays.
+- **Sensitive calls want a re-authentication grant** (`Reauthenticate`:
+  the password, or a passkey for a user with none; good 5 minutes, for
+  that user on that device; `ErrReauth` without it): tokens, passwords,
+  admin and owner roles, admin invites, bridge credentials (and kept ones
+  pointed at other settings), OAuth, imports. A token alone never makes
+  them; a user with no password and no passkey cannot.
+- **Bridge credentials are write-only and sealed** (AES-256-GCM under
+  `secretsKeyFile`, their own HKDF purpose, bound to the bridge's ID); a
+  client sees the keys set. OAuth is run by the server for the client's
+  loopback redirect; the client gets a reference.
+- **A client never names a program**: it picks among the connectors the
+  server found, each describing its own form (`bridgeapi.Connector`).
+- **Imports read only what is uploaded**, owners only.
+- **What stays server-side** (the settings file or the command line):
+  connector programs, TLS, listen addresses, the database, the secrets
+  key, the passkeys' domain and origins, the providers and their secrets,
+  the MCP address, `init`, an owner's recovery.
+- **Audit**: every admin call to the server's log (who, which, on what;
+  never a secret).
+
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.

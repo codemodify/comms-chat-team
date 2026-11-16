@@ -62,8 +62,8 @@ workspace `~/go/src/goframework.io`.
 | `chatapi/` | the server's API (`Server`), its types and errors, `EventKinds`; `server_stub.go` generated (`go generate ./chatapi`) |
 | `clientapi/` | the client daemon's API for the UIs (`Client`), `Update`s, `ClientEvents`, `Following`, `KeepOlder`; Go and TypeScript stubs generated (`go generate ./clientapi`) |
 | `bridgeapi/` | the connectors' API |
-| `internal/core` | the org: SQLite through data-sql, migrations in `schema.go` (11 so far), the kept event log (`kept.go`), search, imports, sign-in (`signin.go`) |
-| `internal/server` | `chatapi.Server` over core: `Admit` (device token, or none for `SignIn` only), `Wake`, `Kept` |
+| `internal/core` | the org: SQLite through data-sql, migrations in `schema.go` (14 so far), the kept event log (`kept.go`), search, imports, sign-in (`signin.go`), the admins' calls (`admin.go`, `invites.go`, `bridgeadmin.go`, `importui.go`) |
+| `internal/server` | `chatapi.Server` over core: `Admit` (device token, or none for `SignIn`, `RedeemInvite` and the begin calls only), `Wake`, `Kept`; `admin.go` the admins' calls (`Options`: the bridges' host, OAuth, the audit log) |
 | `internal/clientd` | the client daemon: cache (data-sql), outbox, drafts, the following of the server's kept events, its own kept updates for the UIs |
 | `internal/tui`, `internal/gui`, `web/` | the three UIs; `web/build.sh` bundles `web/src` into `internal/webui/frontend` (needs tsc and esbuild, both local: it builds offline) |
 | `internal/webui` | `comms-chat-team-wui`'s server: the page (`httpserver.Page`), its WebSocket at `/clients` passed on to the daemon's `webClients` |
@@ -177,6 +177,9 @@ Done and committed (see `git log`):
   or `comms-chat-teamd web` prints).
 
 ## Next, in order
+0. (2026-11-15) The API round is in: see "The API round" at the end, the
+   calls the GUI adopts. Next for it: the TUI's and WUI's invite sign-in
+   and admin screens when the owner asks (phase 10).
 1. (Done 2026-11-12: the owner answered the nine sign-in questions; see
    "Sign-in round" below.) Open from it: Bluesky's OAuth (a server with a
    public https address only); a passkey check from the command line or
@@ -709,3 +712,192 @@ a3d2924 (ledger R215, the size baseline).
 - Minor, seen in the pictures: the terminal draws 📎 and 👍 small or as
   another glyph (the faces, R226/R235's family); owntheme's page opens with
   the chosen theme (Breeze (Plasma 6)) scrolled out of sight.
+
+## The API round (phase 6 of the GUI's redesign), 2026-11-15
+The owner's decisions (2026-11-15): every feature manageable from the UI;
+Admin a full page in the GUI; **invite codes replace printed device tokens
+for people** (tokens stay for bots); bridges fully manageable. This round
+built the server and client-daemon side; the GUI (internal/gui, another
+session) adopts the calls; the TUI and WUI only keep building (the WUI's
+bundle rebuilt for the new stub, the page unchanged).
+
+Commits (dev): 013da1c (server: chatapi 0.4.0, core, bridges, server
+commands), 57bdf8e (comms-chat-teamd: clientapi 0.4.0), 6e0cb9b (`setup
+--invite`, TestSmoke), 68d2f10 (kept credentials pointed elsewhere, the
+audit log, fuzzing), and this section's docs commit.
+
+### For the GUI: the calls (clientapi.Client, 0.4.0)
+Each is chatapi.Server's of the same name, passed on by the daemon
+(`clientapi.ErrOffline` while the server is away). Admin-only calls answer
+`chatapi.ErrForbidden` to others: show the Admin page only when
+`State.Me.Role.Admin()`; Imports only for `RoleOwner`.
+
+**Re-authentication.** The sensitive calls take `Reauth string`, a grant's
+token: on `chatapi.ErrReauth` (or before a sensitive form's Save), ask the
+user's password, call `Reauthenticate(chatapi.Reauth{Password})` (a user
+without a password: `BeginPasskeyCheck` and the passkey's answer, as the
+account screens do), keep the `ReauthGrant{Token, Expires}` until Expires
+(`chatapi.ReauthFor`, 5 minutes) and pass the token to each sensitive call;
+ask again after it. `ErrForbidden` from Reauthenticate itself: a wrong
+password, or a user with neither a password nor a passkey ("set a
+password first"). Sensitive: AddBot, IssueToken, SetUserPassword;
+UpdateUser changing a role to or from admin/owner, or deactivating an
+admin/owner; CreateInvite with RoleAdmin; AddBridge/UpdateBridge carrying
+Credentials or CredentialsRef; UpdateBridge with Settings on a bridge that
+keeps credentials; TestBridge{ID, Settings} of a bridge with credentials;
+StartBridgeAuthorize; Import, RunImport.
+
+**People** (Admin › People, the person drawer, Agents):
+- `People() []chatapi.Person`: User plus Created, LastSeen, Devices (signed
+  in), Password, TwoStep, Passkeys, InvitedBy (a user ID). Contacts left out.
+- `UpdateUser(UserUpdate{ID, Name *string, Role *Role, Deactivated *bool,
+  Reauth})`: owners only make/unmake/change owners; the last owner stays
+  (ErrInvalid); nobody deactivates themselves; contacts refused
+  (ErrInvalid). Deactivating signs every device out at once.
+- `AddBot(NewBot{Handle, Name, Device, Reauth}) BotAdded{User, Token}`:
+  the token shown once (Agents' "claude mcp add … --header" line).
+- `IssueToken(TokenIssue{UserID, Device, Reauth}) string`: bots only
+  (ErrInvalid for a person: invite them).
+- `SetUserPassword(UserPassword{UserID, New, Reauth})`: not bots; an
+  admin's or owner's by owners only.
+- `UserDevices(userID) []Device`, `RevokeUserDevice(UserDevice{UserID,
+  DeviceID})`.
+
+**Invites** (Admin › Invites; the sign-in screen's "I have an invite"):
+- `CreateInvite(NewInvite{Role, Handle, Name, Expires time.Duration, Uses,
+  Reauth}) InviteCreated{Invite, Code}`: Role admin|member (default)|guest;
+  Expires 0 = `chatapi.InviteFor` (7 days), at most `InviteMaxFor` (30
+  days); Uses 0 = 1, at most `InviteMaxUses`; a Handle only with one use.
+  The Code (`cct-inv-` + 26 base32 characters) is shown once: copy button.
+- `Invites() []Invite` (newest first; `Invite.Open(now)` tells open from
+  spent/expired/revoked), `RevokeInvite(id)`.
+- Redeeming: `SignIn(clientapi.SignIn{Server, Invite: code, Handle, Name,
+  Password, Device})` on a signed-out (or not set up) daemon: the account
+  is made and signed in, as a password sign-in. `chatapi.ErrSignIn` for a
+  wrong/spent/expired/revoked code (all alike), ErrInvalid for a short
+  password (`chatapi.MinPassword`) or a handle taken/invalid. Codes are
+  case-insensitive and the prefix may be left out.
+
+**Groups and channels**: `DeleteGroup(id)` (channels to the top level:
+ChannelUpdated each, then GroupDeleted); `RemoveMembers(Members)` (admins,
+or the channel's creator; not direct); `ChannelFiles(FilesQuery{ChannelID,
+Before (a file ID), Limit}) FilesPage{Files []ChannelFile{File, MessageID,
+TopicID, Seq, AuthorID}, More}` (newest first); `Directory(DirectoryQuery{
+Query, Archived, All (admins: private too), Limit}) []DirectoryEntry{
+Channel (no Members), Members (count), LastActive, Member}` for explore.
+
+**The org and the server**: `UpdateOrg(OrgUpdate{Name, EditLimit,
+DeleteLimit *time.Duration, NoReceipts *bool}) Org` (OrgUpdated to
+everyone; the daemon's State.Org follows); `ServerInfo() ServerInfo{
+Version, MaxFileMiB, KeepEvents, Providers, Passkeys, PasskeysID, MCP,
+Connectors}` (read-only: "set in the server's settings file").
+
+**Bridges** (Admin › Bridges, the editor):
+- `Connectors() []chatapi.Connector{Name, Platform, Help, OAuth, ReadOnly,
+  Fields []ConnectorField{Key, Label, Kind (text|url|secret|number|switch|
+  choice), Required, Default, Help, Advanced, Credential, Choices}}`: the
+  editor's platform cards and its form. A field with Credential goes into
+  NewBridge.Credentials, the others into Settings. A connector with no
+  Fields is an old one: offer key=value rows. bridge-fake appears only
+  where its program is installed (development).
+- `Bridges() []chatapi.Bridge{ID, ChannelID, Connector, Settings,
+  Credentials (the keys set, never values: "Set · Replace"), PublicDefault,
+  State (working|retrying|failing|paused), LastError, Failures, LastRead,
+  Queued, Failed, Created, Updated}`. Failing = `BridgeFailingAfter` (3)
+  failures in a row, or a send refused for good (Fix → editor, Retry).
+- `AddBridge(NewBridge{ChannelID, Connector, Settings, Credentials,
+  CredentialsRef, PublicDefault, Reauth}) Bridge` (make the channel first
+  with CreateChannel for "Create a new channel"; it becomes topics-required).
+- `UpdateBridge(BridgeUpdate{ID, ChannelID *string, Settings (whole, nil
+  keeps), Credentials (whole, nil keeps), CredentialsRef, PublicDefault
+  *bool, Reauth}) Bridge`: the composer's default (A8) is
+  `PublicDefault`; the channel's `BridgePublic` follows (ChannelUpdated).
+- `RemoveBridge(id)`, `PauseBridge(BridgePause{ID, Paused}) Bridge`,
+  `RetryBridge(id) Bridge`.
+- `TestBridge(BridgeTest{ID | Connector, Settings, Credentials,
+  CredentialsRef, Reauth}) BridgeTested{Platform, MaxText, DMs, Edits,
+  Events}`: "Test connection"; errors are ErrInvalid with the connector's
+  words.
+- OAuth (Mastodon, `Connector.OAuth`): `StartBridgeAuthorize(clientapi.
+  BridgeAuthorizeStart{Connector, Settings{"instance": …}, Reauth, Open:
+  true})` (the daemon opens the browser, as StartProvider), then
+  `FinishBridgeAuthorize() BridgeAuthorized{Ref, Expires}` (blocks until
+  the browser comes back; cancel the call's ctx to give up), then AddBridge
+  or UpdateBridge with `CredentialsRef: Ref` (good 15 minutes, once;
+  TestBridge with it does not spend it).
+- Events (Update{Kind: ServerEvent}): `BridgeChanged` (Event.Bridge, as
+  Bridges() shows it) and `BridgeRemoved` (Event.Bridge.ID), told to
+  admins only: refresh the list from them.
+
+**Imports** (owners): `Import(ImportStart{Kind slack|mattermost|zulip,
+Name (the file's), Reauth}, reader) ImportPreview{ID, Kind, Name, Size,
+Users, NewUsers, Channels, NewChannels, Messages, Expires}` (streams like
+Upload; 4 GiB at most, ErrTooLarge), then `RunImport(ImportRun{ID,
+Reauth}) Imported{Users, Channels, Messages, Reactions, Skipped}` (runs to
+the end in the call; give it a long ctx). No progress events yet.
+
+### Security, as built
+- Roles checked in core, in the changing transaction; the server's token-
+  less identity can call only SignIn, the begin calls and RedeemInvite
+  (server TestAdminOverTheProtocol checks the new calls refuse it).
+- Re-auth grants: core `Reauthenticate`/`mustReauth`, in memory (a
+  restart drops them), the server's command line exempt (`Actor.Local`,
+  set only by `core.Owner`).
+- Bridge credentials: `bridge_accounts.credentials` = `sealed1:` +
+  AES-256-GCM under HKDF(secrets.key, "comms-chat-team bridge credentials
+  v1"), the bridge's ID as additional data; plain ones sealed at Open
+  (`sealPlainCredentials`; TestBridgeCredentialsSealed is the migration's
+  test). Without the key file nothing opens: the bridges stop until it is
+  back (each credential re-entered otherwise).
+- OAuth: the server registers the app for the client's loopback redirect
+  (`core.CheckLoopback`), keeps the flow (bridges.Authorizers, 10 minutes,
+  64 at once), exchanges the code; the tokens wait under a reference
+  (core, 15 minutes, for that admin and connector, once).
+- Audit: `server.Options.Audit` (the daemon's log at info): "admin: <call>
+  <target IDs> by user <id>, device <id>: done|refused: …".
+- Not from clients (settings file / command line): connector programs,
+  TLS, listen addresses, the database, secrets key, passkeys' domain,
+  providers' secrets, MCP address, `init`, owner recovery.
+
+### Schema 14
+bridge_accounts: paused, failures, last_read, updated; invites (id,
+code_hash, role, handle, name, created_by, created, expires, uses, used,
+revoked); users.invited_by. An older database upgrades at Open.
+
+### Server commands added
+`user role|deactivate|reactivate|list`, `invite create|list|revoke`,
+`org [--name] [--edit-limit] [--delete-limit]` (durations take `d`, 0 to
+36500), `group delete`, `bridge edit|pause|resume|retry|remove`; teamd
+`setup --invite [--handle] [--name]`.
+
+### Tests
+core TestReauthenticate, TestPeopleAndRoles, TestBotsTokensAndPasswords,
+TestInvites, TestGroupsChannelsAndTheOrg, TestBridgeAdmin,
+TestBridgeCredentialsSealed, TestImportFromAClient; fuzz FuzzInviteCode,
+FuzzExportName, FuzzPreviewMattermost (core), FuzzParseDuration,
+FuzzParseSettings (server command; found the days overflow, input kept);
+server TestAdminOverTheProtocol (a member refused 26 calls, the token-less
+list, grants, redeem, bridges, OAuth, kept credentials elsewhere, the
+audit log without secrets, deactivation ending a connection); bridges
+TestHostManagesBridges (forms, an old connector, test, pause, resume,
+edit, remove); mastodon TestBeginAndComplete; clientd
+TestAdminThroughTheDaemon, TestBridgeOAuthFromAUI (a fake instance, the
+test's browser), TestImportFromAUI (a UI's stream through both hops);
+e2e TestSmoke's two new steps (invite → `setup --invite`; bridge
+add/edit/pause/resume/remove over bridge-feed and a loopback feed).
+Checks: `go test -race ./...` all ok (TestSmoke included) and `go vet
+./...` on linux, windows, darwin, freebsd, after 0390da9 (the GUI
+session's redesign) and this round's last commit. Fuzzed 15-20 s each.
+Not run: tools/e2e scripts, pretry.py's VM part, a real Mastodon.
+
+### Not done, next
+- The TUI's and WUI's admin screens (phase 10, the owner's call); the
+  TUI's and WUI's sign-in screens have no "I have an invite" yet (the
+  daemon's SignIn takes it).
+- Import progress events (RunImport answers at its end); group members
+  and guest scope (D2's model first); avatars (A9); OpenWebAccount (A10).
+- A bridge's settings changed keep its cursor (the fake's line number, the
+  feed's seen entries): a different account on the same bridge should be
+  a new bridge (remove, add).
+- goframework: R215 (the seal helper) now has two users in this app (the
+  two-step keys, the bridges' credentials, each its own HKDF purpose).

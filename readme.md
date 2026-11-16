@@ -76,10 +76,19 @@ SQLite is pure Go (`modernc.org/sqlite`): no cgo.
 # running the server
 ```sh
 bin/comms-chat-team-server init --org Acme --handle ana --name "Ana"   # prints ana's token
-bin/comms-chat-team-server user add --handle bob --name "Bob"         # prints bob's token
-bin/comms-chat-team-server user password --handle bob                 # or sets bob a password
+bin/comms-chat-team-server invite create --role member --expires 7d  # prints an invite's code, once
+bin/comms-chat-team-server user password --handle ana                 # gives ana a password (admin changes ask it again)
 bin/comms-chat-team-server serve
 ```
+
+People come in by **invites** (the owner, 2026-11-15): an admin makes one
+(here, or in a UI's Admin page) with a role (admin, member or guest), an
+expiry (7 days by default, 30 at most) and a number of uses; its code,
+`cct-inv-…`, is shown once and kept only as a hash. The person redeems it
+on a sign-in screen ("I have an invite") or with `comms-chat-teamd setup
+--invite`, picking their handle (unless the invite names one) and
+password. Device tokens stay for bots (`user add --role bot`, `token`) and
+for recovery; `user add` still prints a token for anyone.
 
 It listens on a Unix socket in the user's runtime folder and on
 `ws://127.0.0.1:7480/clients` (for a proxy ending TLS in front of it, or
@@ -97,11 +106,13 @@ user's config folder, or `--config`, and `COMMS_CHAT_TEAM_SERVER_*`:
 
 # running the client daemon
 Signed in with the user's password (asked for; with two-step sign-in on,
-the authenticator app's code after it), or with the token the server's
+the authenticator app's code after it), with an invite's code (asked for,
+then a new password: the account is made), or with the token the server's
 admin printed for this device:
 
 ```sh
 bin/comms-chat-teamd setup --server wss://chat.example.com/clients --handle bob
+bin/comms-chat-teamd setup --server wss://chat.example.com/clients --invite --handle bob --name "Bob"
 bin/comms-chat-teamd setup --server wss://chat.example.com/clients --token cct_…
 bin/comms-chat-teamd serve
 ```
@@ -296,6 +307,56 @@ found marked; and operators, `from:@bob`, `in:#support`, `topic:"Login
 fails"`, `before:2026-11-03`, `after:2026-11-01`. The server indexes the
 messages with SQLite's FTS5 as they are posted, edited and deleted.
 
+# administering
+Admins (and owners) manage the org from the UIs' Admin page, through the
+client daemon (clientapi), or from the server's command line on its
+machine. Every admin call checks the caller's role on the server, in the
+same transaction as the change, and is written to the server's log (who,
+which call, on what; never a secret).
+
+- **People**: the list (role, active or deactivated, devices, how they
+  sign in, who invited them), a role changed, a name, deactivated (every
+  device signed out at once) or reactivated, a password set, someone's
+  devices listed and revoked. Owners are made, unmade and changed by
+  owners only; the last owner stays one; nobody deactivates themselves.
+- **Bots** (agents): added with their first token (shown once), more
+  tokens issued; people get no token from a client: they are invited.
+- **Invites**: made, listed (used, spent, expired, revoked), revoked.
+- **Groups** deleted (their channels move to the top level); people taken
+  out of a channel (by admins, or by the one who made it); a channel's
+  files listed; a directory of the channels to browse and join.
+- **The org**: its name, the edit and delete limits, read receipts.
+- **Bridges** and **imports**: below.
+
+**Sensitive changes ask the password again.** Issuing a token, setting
+someone's password, making or unmaking an admin or an owner (or
+deactivating one), an admin's invite, a bridge's credentials (or pointing
+the credentials a bridge keeps at other settings), an OAuth authorization
+and an import want a re-authentication: the UI asks the user's password
+(or a passkey, for a user with none) and gets a grant good for 5 minutes,
+on that device only. A user with neither a password nor a passkey cannot
+make these changes from a client: give them a password first. The server's
+command line needs none (whoever runs it holds the database).
+
+What stays in the server's settings file, never set from a client: which
+connectors may run (a client picks among those the server found), TLS, the
+listen addresses, the database, `secretsKeyFile`, the passkeys' domain and
+origins, the sign-in providers and their secrets, the MCP address. Making
+the org (`init`) and an owner locked out (`user password`) stay on the
+command line.
+
+```sh
+bin/comms-chat-team-server user list
+bin/comms-chat-team-server user role --handle bob --role admin
+bin/comms-chat-team-server user deactivate --handle bob      # reactivate to undo
+bin/comms-chat-team-server invite create --role guest --expires 1d --uses 5
+bin/comms-chat-team-server invite list
+bin/comms-chat-team-server invite revoke --id <id>
+bin/comms-chat-team-server org --name "Acme Corp" --edit-limit 15m --delete-limit 0
+bin/comms-chat-team-server receipts --off
+bin/comms-chat-team-server group delete --name Eng
+```
+
 # importing from Slack, Mattermost and Zulip
 A Slack export (Slack's admin settings › Import/Export), the zip or its
 folder unpacked: users (matched by handle, or added), channels, messages at
@@ -334,6 +395,14 @@ link). Imports keep files in the server's files folder.
 bin/comms-chat-team-server import zulip --from ~/Downloads/zulip-export-q1.tar.gz
 ```
 
+From a UI (Admin › Imports, owners only, the password asked again): the
+export's file is uploaded over the connection (a zip for Slack, a zip or a
+`.jsonl` for Mattermost, a `.tar.gz` for Zulip; 4 GiB at most), into the
+server's files folder, never read from a path on the server; a preview
+says how many people (and how many are new), channels and messages it
+brings; importing runs from the upload, which is then deleted (an upload
+not run is dropped after an hour).
+
 # bridges
 A channel can be bridged to an account on another platform, through a
 connector: a goframework.io plugin the server starts. Each post there is a
@@ -350,7 +419,30 @@ taken for new messages.
 ```sh
 bin/comms-chat-team-server bridge add --channel social --connector bridge-fake --settings folder=/tmp/fake-platform
 bin/comms-chat-team-server bridge list
+bin/comms-chat-team-server bridge edit --channel social --settings folder=/tmp/other --public
+bin/comms-chat-team-server bridge pause --channel social          # resume to go on
+bin/comms-chat-team-server bridge retry --channel social          # failed sends queued again
+bin/comms-chat-team-server bridge remove --channel social         # the channel keeps its history
 ```
+
+Bridges are managed from the UIs too (Admin › Bridges): each with its
+status (working; retrying, with its last error; failing, after three
+failures in a row or a send refused for good; paused), when it last read,
+how many sends wait and failed; added from a form each connector describes
+itself (its fields, which of them are credentials, which advanced), tested
+(a session opened, the platform described, one read, nothing kept), edited
+(settings and credentials replaced whole, the public default, moved to
+another channel; its session starts again), paused and resumed, retried,
+removed (the messages waiting to go out are dropped). A bridge's
+**credentials are write-only** from clients: a UI sees which keys are set,
+never their values, and they are **sealed at rest** (AES-256-GCM under
+`secretsKeyFile`, as the two-step keys; those kept plain by older
+versions are sealed at the server's next start). Mastodon's OAuth runs
+from a UI: the browser comes back to the client daemon on the admin's
+machine, and the server exchanges the code and keeps the tokens; the UI
+gets only a reference to them for the bridge it saves. A channel's
+default (internal notes or public replies) is kept on the server, for
+every member's composer.
 
 The connectors are `bridge-*` programs beside the server or in its data
 folder's `connectors` folder, found as they come, and those the settings
