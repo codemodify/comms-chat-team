@@ -273,7 +273,8 @@ def smoke(s):
         s.wait("the thread on the right", lambda: gui.find("Thread", exact=True) and gui.find("Reply"), timeout=8, seen=lambda: gui.texts()[:40])
         width = gui.size()[0]
         title_x = gui.find("Thread", exact=True)[0]["box"][0]
-        s.check(abs(title_x - width / 2) < 80, "the panel at half the width", (title_x, width))
+        sidebar_end = min(n["box"][0] for n in gui.find("Divider"))
+        s.check(abs(title_x - (sidebar_end + width) / 2) < 60, "the panel at half the conversation's width", (title_x, sidebar_end, width))
         shoot(s, gui, "thread-half")
         dividers = sorted(gui.find("Divider"), key=lambda n: n["box"][0])
         dx, dy, dw, dh = dividers[-1]["box"]

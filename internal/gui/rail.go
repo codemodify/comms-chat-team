@@ -149,8 +149,6 @@ func (thisRef *GUI) drawRail() {
 // --- the search pane
 
 func (thisRef *GUI) buildSearchPane() widget.Component {
-	title := widgets.NewLabel("Search")
-	title.Bold, title.Scale = true, 1.05
 	help := muted("Words, and from:@handle, in:#channel, topic:title, before:2026-11-03, after:2026-11-01.")
 	help.Scale = 0.88
 	recent := widgets.NewLabel("RECENT")
@@ -168,7 +166,7 @@ func (thisRef *GUI) buildSearchPane() widget.Component {
 	})
 	thisRef.recentList.Sidebar = true
 	thisRef.recentList.SetAccessibleName("Recent searches")
-	column := widgets.NewColumn(widgets.NewColumn(title, thisRef.search, help).WithGap(8).WithPadding(6, 6, 6, 4), widgets.NewColumn(recent).WithPadding(6, 8, 6, 2)).WithGap(4)
+	column := widgets.NewColumn(widgets.NewColumn(thisRef.search, help).WithGap(8).WithPadding(6, 6, 6, 4), widgets.NewColumn(recent).WithPadding(6, 8, 6, 2)).WithGap(4)
 	column.AddFlex(thisRef.recentList, 1)
 	return column
 }
