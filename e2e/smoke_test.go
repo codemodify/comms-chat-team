@@ -439,6 +439,9 @@ func TestSmoke(t *testing.T) {
 		if out := serverCLI(t, "", "message", "move", "--channel", "general", "--seq", seq, "--new-channel", "incidents", "--title", "Moved"); !strings.Contains(out, "moved to #incidents › Moved") {
 			t.Fatalf("message move:\n%s", out)
 		}
+		// A command's events reach the clients at the running server's next
+		// commit (its readme): one of ana's.
+		teamdCLI(t, ana, "", "send", "--channel", "general", "--text", "after the move")
 		waitOutput(t, "the message in #incidents", func() string {
 			// The channel may not be known to ana's daemon yet: an error then.
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
