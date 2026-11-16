@@ -8,7 +8,6 @@ import (
 	widgets "goframework.io/desktop-ui-widgets"
 	wtranscript "goframework.io/desktop-ui-widgets/transcript"
 	"goframework.io/desktop-ui/a11y"
-	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
@@ -88,6 +87,9 @@ type transcript struct {
 	chipAt  *chipBox             // the chip under the pointer
 	pressed *chipBox
 	onChip  func(key, emoji string, anchor paint2d.Rect)
+	onClick func(key string) // a click on an entry, not on a link or a chip
+	pressAt paint2d.Point
+	pressOn string // the entry a press began on
 }
 
 // Design lengths, at 1x; style.Dip scales them.
@@ -299,6 +301,10 @@ func (thisRef *transcript) MousePress(e widget.MouseEvent) bool {
 		return true
 	}
 	thisRef.pressed = nil
+	thisRef.pressOn = ""
+	if e.Button == platform.ButtonLeft && thisRef.Transcript.Tooltip() == "" {
+		thisRef.pressAt, thisRef.pressOn = e.Pos, thisRef.keyAt(e.Pos)
+	}
 	return thisRef.Transcript.MousePress(e)
 }
 
@@ -311,7 +317,15 @@ func (thisRef *transcript) MouseRelease(e widget.MouseEvent) bool {
 		}
 		return true
 	}
-	return thisRef.Transcript.MouseRelease(e)
+	taken := thisRef.Transcript.MouseRelease(e)
+	if key := thisRef.pressOn; key != "" && thisRef.onClick != nil {
+		thisRef.pressOn = ""
+		dx, dy := e.Pos.X-thisRef.pressAt.X, e.Pos.Y-thisRef.pressAt.Y
+		if dx*dx+dy*dy < 25 && thisRef.keyAt(e.Pos) == key {
+			thisRef.onClick(key)
+		}
+	}
+	return taken
 }
 
 func (thisRef *transcript) CursorAt(p paint2d.Point) platform.Cursor {
@@ -401,244 +415,11 @@ func (thisRef *transcript) selectedID() string {
 	return ""
 }
 
-// target is the message the hover bar is for: the one under the pointer,
-// else the one selected.
+// target is the message a key acts on: the one under the pointer, else
+// the one selected.
 func (thisRef *transcript) target() string {
 	if e, ok := thisRef.byKey[thisRef.hover]; ok && e.id != "" {
 		return e.id
 	}
 	return thisRef.selectedID()
-}
-
-// --- the hover bar
-
-// barAction is a button of a message's hover bar: an emoji (a quick
-// reaction) or an icon, its tip, what it does.
-type barAction struct {
-	emoji string
-	icon  style.ToolIcon
-	tip   string
-	on    func(anchor widget.Component)
-}
-
-// messageView is a transcript with the hover bar over the message under the
-// pointer (or the one selected): the buttons that apply to that message.
-type messageView struct {
-	widget.Base
-	t       *transcript
-	bar     *card
-	row     *widgets.FlexBox
-	barKey  string
-	actions func(id string) []barAction
-	post    func(func())
-}
-
-func newMessageView(t *transcript, actions func(id string) []barAction, post func(func())) *messageView {
-	v := &messageView{t: t, actions: actions, post: post}
-	v.Init(v)
-	v.row = widgets.NewRow().WithGap(1).WithAlign(layout.AlignCenter)
-	v.bar = newCard(v.row, 3)
-	v.bar.SetVisible(false)
-	v.Add(t)
-	v.Add(v.bar)
-	t.onHover = func() {
-		if t.hover == "" {
-			// the pointer may have gone onto the bar itself: looked at once
-			// the move is handled
-			post(func() {
-				if t.hover == "" && !v.bar.hovered() {
-					v.place()
-				}
-			})
-			return
-		}
-		v.place()
-	}
-	t.OnSelect = func(string) { v.place() }
-	return v
-}
-
-// refresh places the bar again after the messages changed: its buttons
-// are made again only when what applies changed.
-func (thisRef *messageView) refresh() { thisRef.place() }
-
-// place puts the bar on the message it is for, its buttons that message's.
-func (thisRef *messageView) place() {
-	if b := thisRef.Bounds(); !b.Empty() {
-		thisRef.Arrange(b)
-	}
-	thisRef.Invalidate()
-}
-
-func (thisRef *messageView) Measure(c layout.Constraints) paint2d.Point { return thisRef.t.Measure(c) }
-
-func (thisRef *messageView) Arrange(b paint2d.Rect) {
-	thisRef.SetBounds(b)
-	thisRef.t.Arrange(paint2d.XYWH(0, 0, b.Dx(), b.Dy()))
-	id := thisRef.t.target()
-	box, drawn := thisRef.t.boxes[id]
-	if id == "" || !drawn {
-		thisRef.barKey = ""
-		thisRef.bar.SetVisible(false)
-		thisRef.bar.Arrange(paint2d.Rect{})
-		return
-	}
-	actions := thisRef.actions(id)
-	var tips []string
-	for _, a := range actions {
-		tips = append(tips, a.emoji+a.tip)
-	}
-	if sig := id + "\x00" + strings.Join(tips, "\x00"); sig != thisRef.barKey {
-		thisRef.barKey = sig
-		thisRef.row.ClearChildren()
-		for _, a := range actions {
-			on := a.on
-			var button widget.Component
-			if a.emoji != "" {
-				eb := newEmojiButton(a.emoji, a.tip, nil)
-				eb.on = func() { on(eb) }
-				button = eb
-			} else {
-				ib := widgets.NewFlatIconButton(a.icon, a.tip, nil)
-				ib.OnClick = func() { on(ib) }
-				ib.SetFocusOnClick(false)
-				button = ib
-			}
-			thisRef.row.Add(button)
-		}
-	}
-	if len(thisRef.row.Children()) == 0 {
-		thisRef.bar.SetVisible(false)
-		return
-	}
-	size := thisRef.bar.Measure(layout.Loose(b.Dx(), b.Dy()))
-	x := b.Dx() - size.X - dip(thisRef, 18)
-	y := max(0, min(box.Min.Y-size.Y/2-dip(thisRef, 2), b.Dy()-size.Y))
-	thisRef.bar.SetVisible(true)
-	thisRef.bar.Arrange(paint2d.XYWH(x, y, size.X, size.Y))
-}
-
-func (thisRef *messageView) Paint(*paint2d.Context) {}
-
-// --- small pieces
-
-// card is a child on the look's popup frame: the hover bar's ground.
-type card struct {
-	widget.Base
-	child widget.Component
-	pad   float32
-}
-
-func newCard(child widget.Component, pad float32) *card {
-	c := &card{child: child, pad: pad}
-	c.Init(c)
-	c.Add(child)
-	return c
-}
-
-func (thisRef *card) hovered() bool {
-	found := false
-	widget.Walk(thisRef, func(c widget.Component) {
-		if h, ok := c.(interface{ Hovered() bool }); ok && h.Hovered() {
-			found = true
-		}
-	})
-	return found
-}
-
-func (thisRef *card) Measure(c layout.Constraints) paint2d.Point {
-	pad := dip(thisRef, thisRef.pad)
-	size := thisRef.child.Measure(c.Inset(pad*2, pad*2))
-	return paint2d.Pt(size.X+pad*2, size.Y+pad*2)
-}
-
-func (thisRef *card) Arrange(r paint2d.Rect) {
-	thisRef.SetBounds(r)
-	pad := dip(thisRef, thisRef.pad)
-	thisRef.child.Arrange(paint2d.XYWH(pad, pad, r.Dx()-pad*2, r.Dy()-pad*2))
-}
-
-func (thisRef *card) Paint(ctx *paint2d.Context) {
-	drawCard(ctx, thisRef.Look(), thisRef.LocalBounds())
-}
-
-// emojiButton is a flat button showing an emoji: a quick reaction, a pick
-// of the emoji picker.
-type emojiButton struct {
-	widget.Base
-	emoji   string
-	tip     string
-	on      func()
-	hover   bool
-	pressed bool
-}
-
-func newEmojiButton(emoji, tip string, on func()) *emojiButton {
-	b := &emojiButton{emoji: emoji, tip: tip, on: on}
-	b.Init(b)
-	return b
-}
-
-func (thisRef *emojiButton) Hovered() bool { return thisRef.hover }
-
-func (thisRef *emojiButton) Measure(c layout.Constraints) paint2d.Point {
-	return paint2d.Pt(dip(thisRef, 30), dip(thisRef, 28))
-}
-
-func (thisRef *emojiButton) Arrange(r paint2d.Rect) { thisRef.SetBounds(r) }
-
-func (thisRef *emojiButton) Paint(ctx *paint2d.Context) {
-	lk := thisRef.Look()
-	b := thisRef.LocalBounds()
-	if thisRef.hover {
-		ctx.DrawRoundRect(b, dip(thisRef, 6), dip(thisRef, 6), paint2d.Fill(lk.Palette().Text.WithAlpha(0.08)))
-	}
-	f := face(lk, style.WeightRegular, 1.25)
-	f.Draw(ctx, thisRef.emoji, paint2d.Pt(b.Min.X+(b.Dx()-f.Advance(thisRef.emoji))/2, b.Min.Y+(b.Dy()-f.Height())/2), lk.Palette().Text)
-}
-
-func (thisRef *emojiButton) MouseMove(widget.MouseEvent) bool {
-	if !thisRef.hover {
-		thisRef.hover = true
-		thisRef.Invalidate()
-	}
-	return true
-}
-
-func (thisRef *emojiButton) MouseExit() {
-	thisRef.hover, thisRef.pressed = false, false
-	thisRef.Invalidate()
-}
-
-func (thisRef *emojiButton) MousePress(e widget.MouseEvent) bool {
-	thisRef.pressed = e.Button == platform.ButtonLeft
-	return thisRef.pressed
-}
-
-func (thisRef *emojiButton) MouseRelease(widget.MouseEvent) bool {
-	if thisRef.pressed && thisRef.on != nil {
-		thisRef.pressed = false
-		thisRef.on()
-	}
-	return true
-}
-
-func (thisRef *emojiButton) FocusOnClick() bool { return false }
-
-func (thisRef *emojiButton) CursorAt(paint2d.Point) platform.Cursor { return platform.CursorPointer }
-
-func (thisRef *emojiButton) Tooltip() string { return thisRef.tip }
-
-func (thisRef *emojiButton) Describe(n *a11y.Node) {
-	n.Role = a11y.RoleButton
-	n.Name = thisRef.tip
-	n.Actions = n.Actions.With(a11y.ActionDefault)
-}
-
-func (thisRef *emojiButton) AccessibleAction(_ int, a a11y.Action) bool {
-	if a != a11y.ActionDefault || thisRef.on == nil {
-		return false
-	}
-	thisRef.on()
-	return true
 }

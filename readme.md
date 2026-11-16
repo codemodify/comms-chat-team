@@ -754,20 +754,25 @@ It builds without cgo (`CGO_ENABLED=0`; Wayland and X11 are spoken in Go).
 No menu bar and no status bar (the owner's redesign, 2026-11-15): every
 action sits where the thing it acts on is.
 
-- **The title bar** (the window's caption): the org, the search field
-  (Ctrl+F), your **avatar** (your presence; do not disturb for 30 min, 1
+- **The rail**, at the far left: **Direct messages**, **Channels** and
+  **Search** (Ctrl+F: the field and your recent searches), each a pane of
+  the sidebar, unread counts on the first two; the last one is
+  remembered.
+- **The title bar** (the window's caption): the org, your **avatar** (your presence; do not disturb for 30 min, 1
   hour, 8 hours or until you turn it off; Account and security; Sign
   out), **Admin** (admins and owners) and **Settings** (the gear, Ctrl+,)
   before the caption buttons.
 - **The sidebar**: Channels with **+** (new channel, Ctrl+N) and
   **explore** (browse and join, Ctrl+Shift+J) on its header, each group
-  with its **+**, Direct messages with its **+** (Ctrl+O); bold while
+  with its **+**; Direct messages (its own pane) with its **+** (Ctrl+O); bold while
   unread, a pill for mentions, dimmed when muted, a bell on the row under
   the pointer mutes it.
 - **The conversation**: its header opens the details panel on the right:
   threads (or topics), members, files, About (name and purpose edited in
   place, notifications, members, More: group, conversations, read
-  receipts; Leave and Archive). **Threads and topics open there**, with
+  receipts; Leave, Archive and Delete, which asks the channel's name typed
+  back and your password). **A click on a message opens its thread
+  there**, a new one when it has none; **threads and topics open there**, with
   their own composer (a topic's title, rename and Resolve at its top),
   never in place of the messages. A channel that keeps every message in a
   topic shows its topic list in the middle (Open, Resolved, All; New

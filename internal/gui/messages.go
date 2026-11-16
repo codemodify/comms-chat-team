@@ -25,42 +25,47 @@ import (
 // quickReactions are the hover bar's reactions (the owner, 2026-11-15).
 var quickReactions = []string{"👍", "👀", "✅", "🔥"}
 
-// barActions are the buttons of a message's hover bar: only what applies to
-// it. thread says the message is in the thread panel (no reply there).
-func (thisRef *GUI) barActions(id string, thread bool) []barAction {
+// barActions are the buttons of a message's hover bar (goframework's
+// Transcript.Actions, R269, the emoji drawn by RowAction.Text, R280): only
+// what applies to it. view is the transcript it is in; the thread panel's
+// has no reply.
+func (thisRef *GUI) barActions(view *transcript, id string) []widgets.RowAction {
 	m, ok := thisRef.seen[id]
 	if !ok || m.Deleted {
 		return nil
 	}
+	thread := view != thisRef.transcript
+	at := func() paint2d.Rect { return thisRef.entryAnchor(view, id) }
 	me := thisRef.state.Me
 	c := thisRef.current()
 	member := c != nil && c.Member && !c.Archived
-	var out []barAction
+	names := map[string]string{"👍": "thumbs up", "👀": "eyes", "✅": "check mark", "🔥": "fire"}
+	var out []widgets.RowAction
 	if member {
 		for _, emoji := range quickReactions {
-			out = append(out, barAction{emoji: emoji, tip: "React with " + emoji, on: func(widget.Component) { thisRef.react(id, emoji) }})
+			out = append(out, widgets.RowAction{Text: emoji, Tip: "React with " + names[emoji], OnClick: func() { thisRef.react(id, emoji) }})
 		}
-		out = append(out, barAction{icon: style.IconEmoji, tip: "More reactions… (Ctrl+Shift+R)", on: func(anchor widget.Component) {
-			thisRef.emojiPicker(anchorOf(anchor), func(emoji string) { thisRef.react(id, emoji) })
+		out = append(out, widgets.RowAction{Icon: style.IconEmoji, Tip: "More reactions… (Ctrl+Shift+R)", OnClick: func() {
+			thisRef.emojiPicker(at(), func(emoji string) { thisRef.react(id, emoji) })
 		}})
 	}
-	if t := thisRef.topicByID(m.TopicID); !thread && thisRef.whole() && (m.TopicID == "" || t != nil && t.RootID == id) && c != nil && c.Topics != chatapi.TopicsRequired {
-		out = append(out, barAction{icon: style.IconReply, tip: "Reply in thread (Ctrl+R)", on: func(widget.Component) { thisRef.openThread(id) }})
+	if t := thisRef.topicByID(m.TopicID); !thread && (m.TopicID == "" || t != nil && t.RootID == id) && c != nil && c.Topics != chatapi.TopicsRequired {
+		out = append(out, widgets.RowAction{Icon: style.IconReply, Tip: "Reply in thread (Ctrl+R)", OnClick: func() { thisRef.openThread(id) }})
 	}
 	if m.AuthorID == me.ID && member {
-		out = append(out, barAction{icon: style.IconPen, tip: "Edit (Ctrl+Shift+E)", on: func(widget.Component) { thisRef.editMessage(id) }})
+		out = append(out, widgets.RowAction{Icon: style.IconPen, Tip: "Edit (Ctrl+Shift+E)", OnClick: func() { thisRef.editMessage(id) }})
 	}
 	if member && !thread && c.Topics != chatapi.TopicsRequired && !c.Direct && m.TopicID == "" {
-		out = append(out, barAction{icon: style.IconForward, tip: "Move to topic…: the message and its thread", on: func(widget.Component) { thisRef.moveToTopic(id) }})
+		out = append(out, widgets.RowAction{Icon: style.IconForward, Tip: "Move to topic…: the message and its thread", OnClick: func() { thisRef.moveToTopic(id) }})
 	}
 	if (m.AuthorID == me.ID || me.Role.Admin()) && member {
-		out = append(out, barAction{icon: style.IconTrash, tip: "Delete (Ctrl+Shift+D)", on: func(anchor widget.Component) { thisRef.confirmDelete(id, anchorOf(anchor)) }})
+		out = append(out, widgets.RowAction{Icon: style.IconTrash, Tip: "Delete (Ctrl+Shift+D)", OnClick: func() { thisRef.confirmDelete(id, at()) }})
 	}
 	if len(m.Files) > 0 {
-		out = append(out, barAction{icon: style.IconDownload, tip: "Save its files to Downloads (Ctrl+Shift+S)", on: func(widget.Component) { thisRef.saveFiles(id) }})
+		out = append(out, widgets.RowAction{Icon: style.IconDownload, Tip: "Save its files to Downloads (Ctrl+Shift+S)", OnClick: func() { thisRef.saveFiles(id) }})
 	}
 	if m.AwaitingApproval && member {
-		out = append(out, barAction{icon: style.IconCheck, tip: "Approve: send it publicly (Ctrl+Shift+A)", on: func(anchor widget.Component) { thisRef.confirmApprove(id, anchorOf(anchor)) }})
+		out = append(out, widgets.RowAction{Icon: style.IconCheck, Tip: "Approve: send it publicly (Ctrl+Shift+A)", OnClick: func() { thisRef.confirmApprove(id, at()) }})
 	}
 	return out
 }

@@ -43,22 +43,39 @@ type sideRow struct {
 	hint    string // a quiet line in place of an empty section's rows
 }
 
-func (thisRef *GUI) buildSidebar() widget.Component {
-	thisRef.channelList = widgets.NewListView(0, thisRef.rowText, thisRef.openRow)
-	l := thisRef.channelList
+// sideListOf is a list over the sidebar's rows from base: the channels'
+// (base 0) or the direct messages' (base dmStart).
+func (thisRef *GUI) sideListOf(name string, base func() int) *widgets.ListView {
+	at := func(i int) int { return base() + i }
+	l := widgets.NewListView(0, func(i int) string { return thisRef.rowText(at(i)) }, func(i int) { thisRef.openRow(at(i)) })
 	l.Sidebar, l.Frameless, l.DisableTypeAhead = true, true, true
 	l.RowHeight = 30
-	l.Selectable = func(i int) bool { return i < len(thisRef.rows) && thisRef.rows[i].channel != nil }
+	l.Selectable = func(i int) bool { return at(i) < len(thisRef.rows) && thisRef.rows[at(i)].channel != nil }
 	// the sections' headers and their buttons, the bell on a row (R268)
 	l.Header = func(i int) bool {
-		return i < len(thisRef.rows) && thisRef.rows[i].channel == nil && thisRef.rows[i].hint == ""
+		return at(i) < len(thisRef.rows) && thisRef.rows[at(i)].channel == nil && thisRef.rows[at(i)].hint == ""
 	}
-	l.RowActions = thisRef.rowActions
-	l.RowPaint = thisRef.paintRow
-	l.SetAccessibleName("Channels")
-	column := widgets.NewColumn().WithGap(0).WithPadding(6, 6, 6, 6)
-	column.AddFlex(l, 1)
-	return newGround(column)
+	l.RowActions = func(i int) []widgets.RowAction { return thisRef.rowActions(at(i)) }
+	l.RowPaint = func(ctx *paint2d.Context, b paint2d.Rect, i int, st style.ControlState) bool {
+		return thisRef.paintRow(ctx, b, at(i), st)
+	}
+	l.SetAccessibleName(name)
+	return l
+}
+
+func (thisRef *GUI) buildSidebar() widget.Component {
+	thisRef.channelList = thisRef.sideListOf("Channels", func() int { return 0 })
+	thisRef.dmList = thisRef.sideListOf("Direct messages", func() int { return thisRef.dmStart })
+	pane := func(c widget.Component) widget.Component {
+		column := widgets.NewColumn().WithGap(0).WithPadding(6, 6, 6, 6)
+		column.AddFlex(c, 1)
+		return column
+	}
+	thisRef.panes = widgets.NewStack(pane(thisRef.dmList), pane(thisRef.channelList), pane(thisRef.buildSearchPane()))
+	row := widgets.NewRow().WithGap(0)
+	row.Add(thisRef.buildRail())
+	row.AddFlex(thisRef.panes, 1)
+	return newGround(row)
 }
 
 // rowActions are a row's buttons: a header's + (and explore for the
@@ -135,6 +152,7 @@ func (thisRef *GUI) drawSidebar() {
 			thisRef.rows = append(thisRef.rows, sideRow{channel: c})
 		}
 	}
+	thisRef.dmStart = len(thisRef.rows)
 	thisRef.rows = append(thisRef.rows, sideRow{section: sectionDirect, title: "Direct messages"})
 	slices.SortFunc(direct, func(a, b *clientapi.Channel) int {
 		return strings.Compare(thisRef.directName(a), thisRef.directName(b))
@@ -145,16 +163,22 @@ func (thisRef *GUI) drawSidebar() {
 	if len(direct) == 0 {
 		thisRef.rows = append(thisRef.rows, sideRow{hint: "Start a conversation with +"})
 	}
-	l := thisRef.channelList
-	l.Count = len(thisRef.rows)
-	l.Selected = -1
+	thisRef.channelList.Count, thisRef.dmList.Count = thisRef.dmStart, len(thisRef.rows)-thisRef.dmStart
+	thisRef.channelList.Selected, thisRef.dmList.Selected = -1, -1
 	for i, row := range thisRef.rows {
 		if row.channel != nil && row.channel.ID == thisRef.channel && thisRef.view == viewChat {
-			l.Selected = i
+			if i < thisRef.dmStart {
+				thisRef.channelList.Selected = i
+			} else {
+				thisRef.dmList.Selected = i - thisRef.dmStart
+			}
 		}
 	}
-	l.RequestLayout()
-	l.Invalidate()
+	for _, l := range []*widgets.ListView{thisRef.channelList, thisRef.dmList} {
+		l.RequestLayout()
+		l.Invalidate()
+	}
+	thisRef.drawRail()
 }
 
 // rowText is a row as a screen reader says it: "# general, 2 mentions".

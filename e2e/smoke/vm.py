@@ -15,6 +15,7 @@ fits the screen and keeps its first size.
 import json
 import os
 import subprocess
+import time
 
 SERVER = "ws://127.0.0.1:7480/clients"
 ANA_PAGE, BOB_PAGE = "http://127.0.0.1:7482/", "http://127.0.0.1:7492/"
@@ -137,6 +138,8 @@ def smoke(s):
         ana_token = token_in(command(s, server_home, "comms-chat-team-server", server + ["init", "--org", "Acme", "--handle", "ana", "--name", "Ana"]))
         token_in(command(s, server_home, "comms-chat-team-server", server + ["user", "add", "--handle", "bob", "--name", "Bob"]))
         command(s, server_home, "comms-chat-team-server", server + ["user", "password", "--handle", "bob"], stdin=PASSWORD + "\n")
+        # ana's too: deleting a channel asks it again
+        command(s, server_home, "comms-chat-team-server", server + ["user", "password", "--handle", "ana"], stdin=PASSWORD + "\n")
         s.program("server", "comms-chat-team-server", server + ["serve"], home=server_home)
         s.wait_port(7480)
     with s.step("ana's client daemon: setup with her token, then serve", critical=True):
@@ -156,6 +159,9 @@ def smoke(s):
         s.check(not gui.find("Problem"), "a problem strip at the start", [n["name"] for n in gui.find("Problem")])
         s.check(not [n for n in gui.tree() if n["role"] in ("menu bar", "status bar")], "a menu bar or status bar", "")
         s.check(gui.find("Settings (Ctrl+,)") and gui.find("Admin", exact=False), "the gear and Admin in the title bar", gui.texts()[:20])
+        s.check(not gui.find("Search"), "a search field before the rail's Search is chosen", [n["role"] for n in gui.find("Search")])
+        s.check(gui.find("Direct messages", "button", exact=False) and gui.find("Channels", "button", exact=False) and gui.find("Search (Ctrl+F)"),
+                "the rail's three buttons", gui.texts()[:20])
     with s.step("GUI: the first window fits the screen"):
         gui.shot("main")
     with s.step("GUI: Ctrl+N makes #general"):
@@ -259,6 +265,32 @@ def smoke(s):
         s.wait("the reaction in ana's window", lambda: has_text(gui, "👍"), timeout=10, seen=lambda: gui.texts()[:40])
         shoot(s, gui, "reacted")
 
+    with s.step("GUI: a click on ana's message opens its thread on the right, half the width; dragging the divider resizes it"):
+        s.wait("ana's message", lambda: gui.find("hello from ana", "list item", exact=False), timeout=8)
+        found = gui.find("hello from ana", "list item", exact=False)[0]
+        x, y, w, h = found["box"]
+        gui.click(x + 120, y + 12)
+        s.wait("the thread on the right", lambda: gui.find("Thread", exact=True) and gui.find("Reply"), timeout=8, seen=lambda: gui.texts()[:40])
+        width = gui.size()[0]
+        title_x = gui.find("Thread", exact=True)[0]["box"][0]
+        s.check(abs(title_x - width / 2) < 80, "the panel at half the width", (title_x, width))
+        shoot(s, gui, "thread-half")
+        dividers = sorted(gui.find("Divider"), key=lambda n: n["box"][0])
+        dx, dy, dw, dh = dividers[-1]["box"]
+        cx, cy = gui.window()["client"][:2]
+        pointer = s.pointer()
+        pointer.move(cx + dx + dw // 2, cy + dy + dh // 2)
+        time.sleep(0.2)
+        pointer.button(True, "left")
+        for step in range(1, 7):
+            pointer.move(cx + dx + dw // 2 - 25 * step, cy + dy + dh // 2)
+            time.sleep(0.05)
+        pointer.button(False, "left")
+        s.wait("wider", lambda: gui.find("Thread", exact=True)[0]["box"][0] < title_x - 60, timeout=5,
+               seen=lambda: gui.find("Thread", exact=True)[0]["box"])
+        shoot(s, gui, "thread-resized")
+        gui.key("Escape")
+        s.wait("closed", lambda: not gui.find("Reply"), timeout=8)
     with s.step("GUI: ana edits her last message (Up in the empty composer); bob's page shows it edited"):
         composer(s, gui)
         typed(s, gui, "a message to edit")
@@ -312,7 +344,7 @@ def smoke(s):
                seen=lambda: tui.screen_text()[-600:])
         shoot(s, gui, "direct")
         tui.shot("direct")
-    with s.step("GUI: Search (Ctrl+F, the title bar's field) shows the topic's message in the conversation's place; Escape goes back"):
+    with s.step("GUI: Search (Ctrl+F, the rail's search pane) shows the topic's message in the conversation's place; Escape goes back"):
         gui.key("f", mods=["ctrl"])
         s.wait("the search field focused", lambda: gui.find("Search") and "focused" in gui.find("Search")[0]["states"], timeout=8,
                seen=lambda: gui.find("Search"))
@@ -323,6 +355,7 @@ def smoke(s):
         shoot(s, gui, "search")
         gui.key("Escape")
         s.wait("back in the conversation", lambda: not has_text(gui, "1 found."), timeout=8, seen=lambda: gui.texts()[:30])
+        gui.press("Channels", "button", exact=False)  # the rail back on the channels
     with s.step("TUI: Alt+Down opens the direct conversation, Alt+Up goes back to #general"):
         tui.key("Down", mods=["alt"])
         s.wait("the direct conversation", lambda: "Message ana" in tui.screen_text(), timeout=6, seen=lambda: tui.screen_text()[-400:])
@@ -375,6 +408,18 @@ def smoke(s):
         shoot(s, gui, "palette")
         gui.key("Return")
         s.wait("the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
+    with s.step("GUI: the rail: Direct messages, Search with the recent searches, Channels; no direct message in the channels pane"):
+        gui.press("Direct messages", "button", exact=False)
+        s.wait("the direct messages alone", lambda: gui.find("Bob, ", "list item", exact=False) and not gui.find("# general", "list item", exact=False),
+               timeout=8, seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "list item"][:12])
+        shoot(s, gui, "rail-direct")
+        gui.press("Search (Ctrl+F)")
+        s.wait("the search pane, release among the recent", lambda: gui.find("Search") and gui.find("release", "list item"), timeout=8,
+               seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "list item"][:12])
+        shoot(s, gui, "rail-search")
+        gui.press("Channels", "button", exact=False)
+        s.wait("the channels alone", lambda: gui.find("# general", "list item", exact=False) and not gui.find("Bob, ", "list item", exact=False),
+               timeout=8, seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "list item"][:12])
     with s.step("GUI: Admin (the title bar's shield) is a full page with Back to chat"):
         gui.press("Admin", exact=False, role="button")
         s.wait("Admin", lambda: gui.find("Back to chat") and gui.find("Roles", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
@@ -397,7 +442,26 @@ def smoke(s):
                lambda: gui.find("# release-notes", "heading") and gui.find("hello from ana", exact=True) and has_text(gui, "a reply in the thread"),
                timeout=10, seen=lambda: gui.texts()[:40])
         shoot(s, gui, "moved")
-        gui.key("Escape")
+    with s.step("GUI: the topic deleted from its panel (asked beside it), then #release-notes from its About (its name typed back, the password asked again)"):
+        gui.press("Delete the topic…")
+        s.wait("asked", lambda: gui.find("Delete", "button", exact=True), timeout=8, seen=lambda: gui.texts()[-15:])
+        shoot(s, gui, "delete-topic")
+        gui.press("Delete", "button", exact=True)
+        s.wait("the topic gone", lambda: not gui.find("Delete the topic…") and not gui.find("hello from ana", exact=True), timeout=10,
+               seen=lambda: gui.texts()[:30])
+        gui.key("i", mods=["ctrl"])
+        gui.press("Delete channel…")
+        s.wait("the name asked", lambda: gui.find("Type the channel's name to confirm"), timeout=8)
+        click_node(gui, "Type the channel's name to confirm")
+        typed(s, gui, "release-notes")
+        shoot(s, gui, "delete-channel")
+        gui.key("Return")
+        s.wait("the password asked", lambda: gui.find("Your password"), timeout=8, seen=lambda: gui.texts()[-15:])
+        gui.type(PASSWORD)
+        time.sleep(0.8)  # a secret field shows nothing to wait for
+        gui.key("Return")
+        s.wait("#release-notes gone", lambda: not gui.find("# release-notes", "list item", exact=False) and not gui.find("# release-notes", "heading"),
+               timeout=10, seen=lambda: gui.texts()[:30])
     with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen, within the screen"):
         gui.press("Settings (Ctrl+,)")
         s.wait("Settings", lambda: gui.find("Sign-in and security", exact=False), timeout=8, seen=lambda: gui.texts()[:30])

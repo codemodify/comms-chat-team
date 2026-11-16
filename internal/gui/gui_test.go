@@ -23,6 +23,7 @@ import (
 	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui-widgets/uitest"
 	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 	paint2d "goframework.io/graphics-paint2d"
 	disk "goframework.io/vfs-source-disk"
@@ -287,8 +288,8 @@ func TestGUI(t *testing.T) {
 		t.Fatalf("the link: found %v, opened %v", found, opened)
 	}
 	// the pointer over a message: its hover bar
-	if transcript.hover == "" || !w.gui.messages_.bar.Visible() {
-		t.Fatalf("no hover bar over the message under the pointer (hover %q)", transcript.hover)
+	if acts := w.gui.barActions(transcript, transcript.hover); transcript.hover == "" || len(acts) < 5 || acts[0].Text != "👍" {
+		t.Fatalf("no hover bar for the message under the pointer (hover %q)", transcript.hover)
 	}
 	w.shot("1-general.png")
 	transcript.MouseExit()
@@ -401,6 +402,46 @@ func TestGUI(t *testing.T) {
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
 	w.waitFor("the message gone, no trace left", func() bool { return !w.shows("hi from the desktop")() && !w.shows("deleted")() })
 	w.shot("4-reacted.png")
+
+	// A click on a message opens its thread on the right, a new one when it
+	// has none, the panel at half the width; the divider's place is kept.
+	w.session.Layout()
+	w.session.Paint()
+	morning := w.messageID("Morning all")
+	box, drawn := w.gui.transcript.boxes[morning]
+	if !drawn {
+		t.Fatal("the first message is not drawn")
+	}
+	at := widget.MouseEvent{Pos: paint2d.Pt(box.Min.X+style.Dip(w.gui.transcript.Look(), float32(w.gui.transcript.Gutter))+60, box.Min.Y+box.Dy()/2), Button: platform.ButtonLeft}
+	w.gui.transcript.MouseMove(at)
+	w.gui.transcript.MousePress(at)
+	w.gui.transcript.MouseRelease(at)
+	w.waitFor("its thread on the right, at half the width", func() bool {
+		return w.gui.panel == panelThread && w.gui.threadOf == morning && w.gui.panelSplit.Ratio == 0.5 &&
+			len(w.gui.threadView.entries) == 1 && w.gui.threadView.entries[0].root
+	})
+	w.shot("4-clicked-thread.png")
+	w.gui.panelSplit.SetRatio(0.6)
+	if w.gui.ui.PanelRatio != 0.6 {
+		t.Fatalf("the divider's place not kept: %v", w.gui.ui.PanelRatio)
+	}
+	w.key(widget.KeyEvent{Key: platform.KeyEscape})
+	w.waitFor("closed", func() bool { return w.gui.panel == panelNone })
+
+	// The rail: the channels pane holds no direct messages; Direct messages
+	// and Search are their own panes; Ctrl+F opens Search.
+	for i := 0; i < w.gui.dmStart; i++ {
+		if w.gui.rows[i].section == sectionDirect || w.gui.rows[i].channel != nil && w.gui.rows[i].channel.Direct {
+			t.Fatal("a direct message in the channels pane")
+		}
+	}
+	w.gui.showPane(paneDirect)
+	w.shot("rail-direct.png")
+	w.shortcut("ctrl+f")
+	if w.gui.pane != paneSearch || w.session.Host.Focus() != w.gui.search {
+		t.Fatal("Ctrl+F did not open the search pane with the keyboard in its field")
+	}
+	w.gui.showPane(paneChannels)
 
 	// A mention, while another channel is open: a desktop notification.
 	s.core.Send(ctx, s.bob, chatapi.Outgoing{ChannelID: s.help.ID, TopicTitle: "Billing", Text: "@ana it was the tax rate", ClientMsgID: "b10"})

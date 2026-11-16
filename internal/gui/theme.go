@@ -79,4 +79,5 @@ func lightPack() string {
 // item says it is not there.
 func (thisRef *GUI) SetAppearance(app *ui.Application, path string) {
 	thisRef.app, thisRef.themeFile = app, path
+	thisRef.loadState()
 }

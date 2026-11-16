@@ -65,14 +65,23 @@ type shell struct {
 	daemonLost  bool
 
 	channelList *widgets.ListView
+	dmList      *widgets.ListView
+	dmStart     int            // the rows' index of the direct messages' header
+	panes       *widgets.Stack // the rail's: direct messages, channels, search
+	pane        int
+	rail        []*widgets.IconButton
 	rows        []sideRow
 	me          *meCard
 
-	split   *widgets.Splitter
-	places  *widgets.Stack // the conversation, Browse channels, search results
-	view    view
-	details *widgets.Box
-	panel   panel
+	split       *widgets.Splitter
+	mainArea    *widgets.FlexBox // the conversation, or it beside the details panel
+	panelSplit  *widgets.Splitter
+	placesSlot  *widgets.FlexBox
+	detailsSlot *widgets.FlexBox
+	places      *widgets.Stack // the conversation, Browse channels, search results
+	view        view
+	details     *widgets.Box
+	panel       panel
 
 	pop *popover // the popover up, if any
 }
@@ -104,8 +113,7 @@ func (thisRef *GUI) buildShell() {
 	thisRef.me = newMeCard(thisRef)
 	thisRef.gear = widgets.NewIconButton(style.IconSettings, "Settings (Ctrl+,)", func() { thisRef.openSettings("") })
 	start := widgets.NewRow(widgets.NewWidthBox(200, thisRef.org)).WithPadding(6, 0, 0, 0).WithAlign(layout.AlignCenter)
-	centre := widgets.NewRow(widgets.NewWidthBox(440, thisRef.search)).WithJustify(layout.JustifyCenter).WithAlign(layout.AlignCenter)
-	thisRef.head = widgets.NewHeaderBar([]widget.Component{start}, centre,
+	thisRef.head = widgets.NewHeaderBar([]widget.Component{start}, nil,
 		[]widget.Component{thisRef.me, thisRef.adminButton, thisRef.gear})
 
 	thisRef.problemText = widgets.NewLabel("")
@@ -117,14 +125,21 @@ func (thisRef *GUI) buildShell() {
 
 	thisRef.buildConversation()
 	thisRef.places = widgets.NewStack(thisRef.chatView, thisRef.buildExplore(), thisRef.buildSearch())
-	thisRef.details = widgets.NewBox(widgets.BackgroundWindow, widgets.NewWidthBox(400, thisRef.buildDetails())).WithRules(style.EdgeLeft)
+	thisRef.details = widgets.NewBox(widgets.BackgroundWindow, thisRef.buildDetails())
 	thisRef.details.SetVisible(false)
-	main := widgets.NewRow().WithGap(0)
+	// The details panel beside the conversation, resizable (the owner,
+	// 2026-11-16): half the width until the user sets it, then theirs.
+	thisRef.placesSlot = widgets.NewColumn().WithGap(0)
+	thisRef.detailsSlot = widgets.NewColumn().WithGap(0)
+	thisRef.panelSplit = widgets.NewSplitter(widgets.SplitColumns, thisRef.placesSlot, thisRef.detailsSlot)
+	thisRef.panelSplit.Ratio, thisRef.panelSplit.MinA, thisRef.panelSplit.MinB = 0.5, 360, 320
+	thisRef.panelSplit.OnRatioChanged = func(_, ratio float32) { thisRef.ui.PanelRatio = ratio; thisRef.saveState() }
+	main := widgets.NewColumn().WithGap(0)
 	main.AddFlex(thisRef.places, 1)
-	main.Add(thisRef.details)
+	thisRef.mainArea = main
 
 	thisRef.split = widgets.NewSplitter(widgets.SplitColumns, thisRef.buildSidebar(), main)
-	thisRef.split.Ratio, thisRef.split.MinA, thisRef.split.MinB = 0.2, 220, 560
+	thisRef.split.Ratio, thisRef.split.MinA, thisRef.split.MinB = 0.24, 270, 560
 
 	thisRef.chat = widgets.NewColumn(thisRef.head, thisRef.problemBar).WithGap(0)
 	thisRef.chat.AddFlex(thisRef.split, 1)
@@ -133,6 +148,7 @@ func (thisRef *GUI) buildShell() {
 	thisRef.frame.AddFlex(thisRef.chat, 1)
 	thisRef.root = newRoot(thisRef, thisRef.frame)
 	thisRef.showView(viewChat)
+	thisRef.showPane(paneChannels)
 }
 
 // drawTitle names the window after the org, and shows Admin to those who
@@ -178,6 +194,7 @@ func (thisRef *GUI) showPanel(p panel) {
 		thisRef.closeThread()
 	}
 	thisRef.details.SetVisible(p != panelNone)
+	thisRef.placePanel(p != panelNone)
 	thisRef.drawDetails()
 	thisRef.drawHeaderButtons()
 	if p != panelThread && thisRef.topicListShown() {
@@ -185,6 +202,25 @@ func (thisRef *GUI) showPanel(p panel) {
 	}
 	thisRef.details.RequestLayout()
 	thisRef.split.RequestLayout()
+}
+
+// placePanel puts the conversation beside the details panel in the
+// splitter, or alone.
+func (thisRef *GUI) placePanel(open bool) {
+	if open == (thisRef.places.Parent() == widget.Component(thisRef.placesSlot)) {
+		return
+	}
+	thisRef.mainArea.ClearChildren()
+	if open {
+		thisRef.placesSlot.AddFlex(thisRef.places, 1)
+		thisRef.detailsSlot.AddFlex(thisRef.details, 1)
+		thisRef.mainArea.AddFlex(thisRef.panelSplit, 1)
+	} else {
+		thisRef.placesSlot.Remove(thisRef.places)
+		thisRef.detailsSlot.Remove(thisRef.details)
+		thisRef.mainArea.AddFlex(thisRef.places, 1)
+	}
+	thisRef.mainArea.RequestLayout()
 }
 
 // togglePanel opens the details panel on p, or closes it when it shows p.

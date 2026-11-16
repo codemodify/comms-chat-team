@@ -28,6 +28,7 @@ type detailsState struct {
 	detailsSub   *widgets.Label
 	panelRename  *widgets.IconButton
 	panelResolve *widgets.IconButton
+	panelDelete  *widgets.IconButton
 	pages        *widgets.Stack
 
 	aboutPage *widgets.FlexBox
@@ -45,9 +46,8 @@ type detailsState struct {
 	threadList *clickList
 	threadNone *widgets.Label
 
-	threadView      *transcript
-	threadMessages_ *messageView
-	threadComposer  *composerArea
+	threadView     *transcript
+	threadComposer *composerArea
 }
 
 type fileRow struct {
@@ -72,8 +72,12 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	}
 	head.Add(thisRef.detailsTitle)
 	head.AddFlex(thisRef.detailsSub, 1)
+	thisRef.panelDelete = widgets.NewFlatIconButton(style.IconTrash, "Delete the topic…", func() { thisRef.deleteTopic() })
+	thisRef.panelDelete.SetFocusOnClick(false)
+	thisRef.panelDelete.SetVisible(false)
 	head.Add(thisRef.panelRename)
 	head.Add(thisRef.panelResolve)
+	head.Add(thisRef.panelDelete)
 	head.Add(closeButton)
 	header := widgets.NewBox(widgets.BackgroundNone, widgets.NewHeightBox(52, head)).WithPadding(16, 0, 8, 0).WithRules(style.EdgeBottom)
 
@@ -83,7 +87,7 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	thisRef.threadView.tip = thisRef.linkTip
 	thisRef.threadView.onChip = thisRef.chipClicked
 	thisRef.threadView.SetAccessibleName("Thread")
-	thisRef.threadMessages_ = newMessageView(thisRef.threadView, func(id string) []barAction { return thisRef.barActions(id, true) }, thisRef.post)
+	thisRef.threadView.Actions = func(key string) []widgets.RowAction { return thisRef.barActions(thisRef.threadView, key) }
 	thisRef.threadComposer = newComposerArea("Reply…", thisRef.sendThread)
 	thisRef.threadComposer.SetAccessibleName("Reply")
 	thisRef.threadComposer.accel = thisRef.accelerator
@@ -94,7 +98,7 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	replyRow.AddFlex(thisRef.threadComposer, 1)
 	replyRow.Add(send)
 	threadPage := widgets.NewColumn().WithGap(0)
-	threadPage.AddFlex(thisRef.threadMessages_, 1)
+	threadPage.AddFlex(thisRef.threadView, 1)
 	threadPage.Add(widgets.NewColumn(replyRow).WithPadding(12, 6, 12, 12))
 
 	// the threads
@@ -181,6 +185,8 @@ func (thisRef *GUI) drawDetails() {
 		t := thisRef.topicByID(thisRef.threadTopic)
 		thisRef.panelResolve.SetVisible(t != nil && c.Member)
 		thisRef.panelRename.SetVisible(t != nil && t.RootID == "" && c.Member)
+		me := thisRef.state.Me
+		thisRef.panelDelete.SetVisible(t != nil && t.RootID == "" && c.Member && c.Bridge == "" && (me.Role.Admin() || t.CreatedBy == me.ID || c.CreatedBy == me.ID))
 		if t != nil && t.Resolved {
 			thisRef.panelResolve.SetAction("Reopen the topic")
 		} else {
@@ -247,7 +253,6 @@ func (thisRef *GUI) drawThread(c *clientapi.Channel) {
 			o.TopicTitle != "" && strings.EqualFold(o.TopicTitle, thisRef.threadTitle())
 	})...)
 	thisRef.threadView.setEntries(out, "")
-	thisRef.threadMessages_.refresh()
 	thisRef.threadComposer.SetVisible(c.Member && !c.Archived)
 }
 
@@ -667,6 +672,15 @@ func (thisRef *GUI) drawAbout(c *clientapi.Channel) {
 			archive.Icon = style.IconArchive
 			foot.Add(widgets.NewRow(archive))
 		}
+		switch {
+		case !(me.Role.Admin() || c.CreatedBy == me.ID):
+		case c.Bridge != "":
+			foot.Add(muted("A bridged channel is deleted once its bridge is removed (Admin › Bridges)."))
+		default:
+			remove := widgets.NewButton("Delete channel…", func() { thisRef.deleteChannel(c) })
+			remove.Icon, remove.Tip = style.IconTrash, "Delete #"+c.Name+" and everything in it, for everyone"
+			foot.Add(widgets.NewRow(remove))
+		}
 		page.Add(widgets.NewSeparator())
 		page.Add(foot)
 	}
@@ -743,4 +757,63 @@ func (thisRef *GUI) threadTitle() string {
 		return thisRef.newTopic
 	}
 	return "Thread"
+}
+
+// deleteChannel deletes a channel and everything in it, for everyone, once
+// its name is typed back and the password asked again (the server's
+// DeleteChannel wants a grant).
+func (thisRef *GUI) deleteChannel(c *clientapi.Channel) {
+	id, name := c.ID, c.Name
+	files := len(thisRef.fileRows)
+	lost := "Every message, topic, thread, reaction and file of #" + name + " goes from the server for everyone. It can't be undone; Archive keeps it read-only instead."
+	if files > 0 {
+		lost += fmt.Sprintf(" (%d files at least.)", files)
+	}
+	text := muted(lost)
+	text.Tone = widgets.ToneDanger
+	typed := widgets.NewTextField("", name, nil)
+	typed.SetAccessibleName("Type the channel's name to confirm")
+	remove := widgets.NewButton("Delete #"+name, nil)
+	remove.Primary = true
+	remove.SetEnabled(false)
+	typed.OnChange = func(t string) { remove.SetEnabled(strings.TrimPrefix(strings.TrimSpace(t), "#") == name) }
+	remove.OnClick = func() {
+		if strings.TrimPrefix(strings.TrimSpace(typed.Text), "#") != name {
+			return
+		}
+		thisRef.close()
+		thisRef.sensitive(func(ctx context.Context, reauth string) error {
+			err := thisRef.client.DeleteChannel(ctx, chatapi.ChannelDelete{ID: id, Reauth: reauth})
+			if err == nil {
+				thisRef.post(func() {
+					thisRef.showPanel(panelNone)
+					thisRef.channel = ""
+					thisRef.requestReload()
+				})
+			}
+			return err
+		}, "Not deleted", "#"+name+" is deleted.")
+	}
+	body := widgets.NewColumn(text, labelled("Type “"+name+"” to confirm", typed)).WithGap(12)
+	thisRef.dialog("Delete #"+name+"?", widgets.NewWidthBox(440, body), typed, widgets.NewButton("Cancel", thisRef.close), remove)
+}
+
+// deleteTopic deletes the topic open in the panel and its messages, once
+// asked beside its button.
+func (thisRef *GUI) deleteTopic() {
+	t := thisRef.topicByID(thisRef.threadTopic)
+	if t == nil {
+		return
+	}
+	id, title, n := t.ID, t.Title, t.Replies
+	thisRef.confirm(anchorOf(thisRef.panelDelete), "Delete “"+title+"”?",
+		fmt.Sprintf("Its %d %s and their files go from the server for everyone; it can't be undone.", n, plural(n, "message", "messages")), "Delete", func() {
+			thisRef.background(func(ctx context.Context) error {
+				err := thisRef.client.DeleteTopic(ctx, id)
+				if err == nil {
+					thisRef.post(func() { thisRef.showPanel(panelNone) })
+				}
+				return err
+			}, "Not deleted", "“"+title+"” is deleted.")
+		})
 }

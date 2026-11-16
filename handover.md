@@ -1089,3 +1089,23 @@ WUI's bundle regenerated, the page unchanged; schema 15).
 core TestDeleteChannel, TestDeleteTopic; clientd TestDeleteThroughTheDaemon;
 the server's token-less list; TestSmoke's delete step. Nothing new to fuzz
 (no parser). `go test -race ./...`, vet on four systems: pass.
+
+## The owner's try, round 2, 2026-11-16 (the GUI)
+- **The rail** (rail.go): Direct messages, Channels, Search as panes of the
+  sidebar (two ListViews over the same rows, `dmStart` splits them); the
+  title bar's search field moved into the Search pane with the recent
+  searches. Badges: unread direct messages, mentions in channels.
+- **The window's own file** `comms-chat-team-gui-state.json` beside the
+  theme's: the pane, the details panel's ratio, the recent searches.
+- **The details panel** sits in a Splitter with the conversation (shell.go
+  placePanel), 50/50 until the user moves it.
+- **A click on a message** opens its thread on the right (transcript.go
+  onClick: a press and release on an entry, not on a link, a chip or the
+  hover bar).
+- **R269 and R280 adopted:** the hover bar is goframework's
+  (Transcript.Actions, the quick reactions as RowAction.Text); the app's
+  messageView, card and emojiButton are gone.
+- **Delete** (details.go): a channel's in About's foot (creator or admin;
+  not a bridged one: remove the bridge first), its name typed back, the
+  password asked again (DeleteChannel's grant); a topic's from the panel's
+  header (DeleteTopic). The gate sets ana a password for it.

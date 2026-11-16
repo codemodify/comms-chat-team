@@ -139,13 +139,3 @@ func (thisRef *clickList) MouseRelease(e widget.MouseEvent) bool {
 	}
 	return taken
 }
-
-// drawCard paints a floating card in b, the look's field colour and its border
-// (the hover bar, the popovers).
-func drawCard(ctx *paint2d.Context, lk style.LookAndFeel, b paint2d.Rect) {
-	palette := lk.Palette()
-	d := func(v float32) float32 { return style.Dip(lk, v) }
-	r := d(8)
-	ctx.DrawRoundRect(b, r, r, paint2d.Fill(palette.Field))
-	ctx.DrawRoundRect(inset(b, d(0.5), d(0.5)), r, r, paint2d.StrokePaint(palette.Border.Lerp(palette.Text, 0.18), d(1)))
-}

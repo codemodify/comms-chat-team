@@ -39,7 +39,6 @@ type conversation struct {
 	about        *widgets.IconButton
 
 	transcript *transcript
-	messages_  *messageView
 	topicsView *widgets.FlexBox
 	topicList  *clickList
 	topicShown []string // the topic list's rows
@@ -133,12 +132,21 @@ func (thisRef *GUI) buildConversation() {
 			thisRef.openThread(e.id)
 		}
 	}
+	// a click on a message opens its thread on the right (the owner,
+	// 2026-11-16), a new one when it has none
+	thisRef.transcript.onClick = func(key string) {
+		if e, ok := thisRef.transcript.byKey[key]; ok && e.id != "" {
+			if m, ok := thisRef.seen[e.id]; ok && !m.Deleted || ok && thisRef.hasThread(e.id) {
+				thisRef.openThread(e.id)
+			}
+		}
+	}
 	thisRef.transcript.OnLink = thisRef.followLink
 	thisRef.transcript.OnTop = thisRef.loadOlder
 	thisRef.transcript.tip = thisRef.linkTip
 	thisRef.transcript.onChip = thisRef.chipClicked
 	thisRef.transcript.SetAccessibleName("Messages")
-	thisRef.messages_ = newMessageView(thisRef.transcript, func(id string) []barAction { return thisRef.barActions(id, false) }, thisRef.post)
+	thisRef.transcript.Actions = func(key string) []widgets.RowAction { return thisRef.barActions(thisRef.transcript, key) }
 
 	thisRef.buildTopicList()
 
@@ -212,7 +220,7 @@ func (thisRef *GUI) buildConversation() {
 	thisRef.archived = widgets.NewBox(widgets.BackgroundSurfaceAlt, archivedRow).WithPadding(18, 10, 14, 10).WithRules(style.EdgeTop)
 
 	body := widgets.NewColumn().WithGap(0)
-	body.AddFlex(widgets.NewStack(thisRef.messages_, thisRef.topicsView), 1)
+	body.AddFlex(widgets.NewStack(thisRef.transcript, thisRef.topicsView), 1)
 	body.Add(widgets.NewPad(2, widgets.NewRow(thisRef.typingLine).WithPadding(16, 0, 16, 0)))
 	body.Add(thisRef.composing)
 	body.Add(thisRef.preview)
@@ -234,7 +242,7 @@ func (thisRef *GUI) drawConversation() {
 	}
 	thisRef.drawHeader()
 	topicList := thisRef.topicListShown()
-	thisRef.messages_.SetVisible(!topicList)
+	thisRef.transcript.SetVisible(!topicList)
 	thisRef.topicsView.SetVisible(topicList)
 	if topicList {
 		thisRef.drawTopicList()
@@ -350,7 +358,6 @@ func (thisRef *GUI) drawMessages() {
 		}
 	}
 	thisRef.transcript.setEntries(thisRef.entries(c), empty) // following the newest while it did
-	thisRef.messages_.refresh()
 }
 
 // entries are the messages of the conversation open, and the outbox's for
@@ -815,4 +822,9 @@ func (thisRef *GUI) people() []chatapi.User {
 		return strings.Compare(strings.ToLower(nameOf(a)), strings.ToLower(nameOf(b)))
 	})
 	return out
+}
+
+// hasThread reports whether a message starts a thread.
+func (thisRef *GUI) hasThread(id string) bool {
+	return slices.ContainsFunc(thisRef.topics, func(t chatapi.Topic) bool { return t.RootID == id })
 }

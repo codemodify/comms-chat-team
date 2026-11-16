@@ -85,6 +85,18 @@ func TestAdmin(t *testing.T) {
 		t.Fatal("the grant was not kept")
 	}
 
+	// Delete a channel: its name typed back, the grant kept from above.
+	w.gui.closeAdmin()
+	scratch, _ := s.core.CreateChannel(ctx, s.ana, chatapi.NewChannel{Name: "scratch"})
+	w.waitFor("#scratch known", func() bool { return channelIn(w.gui.state, scratch.ID) != nil })
+	w.gui.openChannel(scratch.ID)
+	w.gui.deleteChannel(w.gui.current())
+	w.waitFor("the delete dialog", func() bool { return w.session.Host.Overlay() != nil })
+	w.session.Type("scratch")
+	w.shot("delete-channel.png")
+	w.key(widget.KeyEvent{Key: platform.KeyReturn})
+	w.waitFor("#scratch deleted", func() bool { return channelIn(w.gui.state, scratch.ID) == nil })
+	w.gui.openAdmin()
 	w.gui.openAdminOn("bridges")
 	settle()
 	w.shot("admin-bridges.png")

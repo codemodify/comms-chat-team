@@ -23,6 +23,8 @@ type searchState struct {
 	searchList  *clickList
 	searchHits  []chatapi.SearchHit
 	searchQuery string
+	recentList  *clickList
+	ui          uiState
 }
 
 func (thisRef *GUI) buildSearch() widget.Component {
@@ -51,8 +53,10 @@ func (thisRef *GUI) buildSearch() widget.Component {
 	return view
 }
 
-// focusSearch puts the keyboard in the title bar's search field (Ctrl+F).
+// focusSearch shows the rail's search pane and puts the keyboard in its
+// field (Ctrl+F).
 func (thisRef *GUI) focusSearch() {
+	thisRef.showPane(paneSearch)
 	thisRef.focus(thisRef.search)
 	thisRef.search.SelectAll()
 }
@@ -64,6 +68,7 @@ func (thisRef *GUI) runSearch(query string) {
 		return
 	}
 	thisRef.saveDraft()
+	thisRef.noteSearch(query)
 	thisRef.searchQuery = query
 	thisRef.searchTitle.SetText("Results for “" + query + "”")
 	thisRef.searchNote.SetText("Searching…")
