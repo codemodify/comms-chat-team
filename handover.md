@@ -1182,3 +1182,4 @@ features, following internal/gui's Admin page and bridge editor.
   (tests, build 14 s, VM 170 s). Seen on the way: TestGUI's "#customer-
   feedback made and open" failed 1 run in 4 under -race (internal/gui,
   the GUI session's: told to the coordinator).
+- Flakes fixed in d07905d: a channel or topic just made, joined, opened as a DM or moved to reaches the daemon by the server event a moment after the call returns; the window now waits for it (gui.go reloadUntil, known) instead of opening at once and falling back to #general. The gate waits for the password mask instead of a fixed pause. go test -race -count=10 ./internal/gui ok; gate PASS at d07905d.
