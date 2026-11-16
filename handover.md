@@ -1013,8 +1013,8 @@ TestMoveToTopicThroughTheDaemon; server's token-less list; TestSmoke's
   Admin) opens the same popover; the sidebar's foot card is gone.
 - Move to topic… (messages.go moveToTopic, movetopic.go runMove over
   MoveToTopic): outside topics channels, not in a thread panel.
-- Commits 0d90fca (gate PASS: items 1-3 and the dialog), 2aa… the
-  MoveToTopic wiring (see git log), and the widgets' adoption below.
+- Commits 0d90fca (gate PASS: items 1-3 and the dialog), a663df6 (the
+  MoveToTopic wiring), 40d7e4a (the widgets' adoption below).
 
 ## goframework's widgets adopted, 2026-11-16 (R268, R270-R275)
 - R268: the sidebar is a plain ListView with `Header` (the sections) and
@@ -1038,6 +1038,8 @@ TestMoveToTopicThroughTheDaemon; server's token-less list; TestSmoke's
   reactions on the hover bar are emoji (👍 👀 ✅ 🔥). Filed R280
   (`RowAction.Text`); the app keeps its own bar (transcript.go
   messageView, emojiButton) until it lands.
+- **The gate: PASS** at 40d7e4a (2026-11-16 01:10, every step, the move
+  into #release-notes among them); earlier 0d90fca PASS (items 1-3).
 - **Emoji in the VM:** desk has no emoji face and goframework bundles none,
   so the gate's pictures show the reactions, the quick reactions and the
   picker's emoji as boxes; a desktop with an emoji face (Noto Color Emoji)
