@@ -127,6 +127,7 @@ func (thisRef *GUI) openHit(i int) {
 		return
 	}
 	m := thisRef.searchHits[i].Message
+	thisRef.search.SetText("")
 	thisRef.openMessage(m)
 	thisRef.composer.RequestFocus()
 }

@@ -226,7 +226,7 @@ func (thisRef *GUI) drawDetails() {
 
 func (thisRef *GUI) drawThread(c *clientapi.Channel) {
 	var out []entry
-	if root, ok := thisRef.seen[thisRef.threadOf]; ok && !root.Deleted {
+	if root, ok := thisRef.seen[thisRef.threadOf]; ok {
 		e := thisRef.entryOf(root)
 		e.root = true
 		out = append(out, e)

@@ -538,7 +538,16 @@ func TestGUI(t *testing.T) {
 		return w.session.Host.Overlay() != nil && ok && f.Text == "Lunch at noon?"
 	})
 	w.shot("12-move.png")
-	widget.DismissOverlay(w.gui.root)
+	w.key(widget.KeyEvent{Key: platform.KeyReturn})
+	w.waitFor("moved: the topic open on the right in #support, with its reply", func() bool {
+		return w.gui.title.Text == "# support" && w.gui.panel == panelThread && w.gui.detailsTitle.Text == "Lunch at noon?" &&
+			slices.ContainsFunc(w.gui.threadView.entries, func(e entry) bool { return e.text == "Count me in" })
+	})
+	w.shot("12-moved.png")
+	general, _ := s.core.History(ctx, s.ana, chatapi.HistoryQuery{ChannelID: s.general.ID})
+	if slices.ContainsFunc(general.Messages, func(m chatapi.Message) bool { return m.Text == "Lunch at noon?" }) {
+		t.Fatal("the message stayed in #general")
+	}
 
 	// A bridged channel: internal notes by default, Ctrl+P for public
 	// replies, which go to the platform's queue.

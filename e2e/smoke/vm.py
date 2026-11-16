@@ -381,6 +381,22 @@ def smoke(s):
         shoot(s, gui, "admin")
         gui.key("Escape")
         s.wait("back to chat", lambda: not gui.find("Back to chat"), timeout=8)
+    with s.step("GUI: Move to topic… turns ana's message and bob's thread into a topic of a new channel, open on the right"):
+        gui.press("general", "list item", exact=False)
+        s.wait("#general", lambda: gui.find("# general", "heading"), timeout=8)
+        click_node(gui, "hello from ana", exact=False, role="list item")
+        s.wait("the hover bar", lambda: gui.find("Move to topic", exact=False), timeout=8, seen=lambda: gui.texts()[:40])
+        gui.press("Move to topic", exact=False)
+        s.wait("the dialog, the title proposed", lambda: gui.find("Topic title") and gui.find("New channel"), timeout=8, seen=lambda: gui.texts()[-20:])
+        click_node(gui, "New channel")
+        typed(s, gui, "release-notes")
+        shoot(s, gui, "move")
+        gui.key("Return")
+        s.wait("moved: #release-notes, the topic on the right with bob's reply",
+               lambda: gui.find("# release-notes", "heading") and gui.find("hello from ana", exact=True) and has_text(gui, "a reply in the thread"),
+               timeout=10, seen=lambda: gui.texts()[:40])
+        shoot(s, gui, "moved")
+        gui.key("Escape")
     with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen, within the screen"):
         gui.press("Settings (Ctrl+,)")
         s.wait("Settings", lambda: gui.find("Sign-in and security", exact=False), timeout=8, seen=lambda: gui.texts()[:30])

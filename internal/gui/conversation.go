@@ -381,13 +381,14 @@ func (thisRef *GUI) entries(c *clientapi.Channel) []entry {
 				tag = t.Title
 			}
 		}
-		if m.Deleted {
+		t, thread := threads[m.ID]
+		if m.Deleted && !thread {
 			continue // a deleted message leaves nothing behind (the owner, 2026-11-16)
 		}
 		e := thisRef.entryOf(m)
 		e.tag = tag
 		e.grouped = previous != nil && previous.AuthorID == m.AuthorID && tag == "" && m.Created.Sub(previous.Created) < 5*time.Minute
-		if t, ok := threads[m.ID]; ok && thisRef.whole() {
+		if thread && thisRef.whole() {
 			e.tail = append(e.tail, thisRef.threadNote(m.ID, t))
 		}
 		if i == len(thisRef.messages)-1 {
@@ -451,7 +452,8 @@ func (thisRef *GUI) entryOf(m chatapi.Message) entry {
 	e := entry{id: m.ID, userID: m.AuthorID, author: nameOf(user), meta: "@" + user.Handle + " · " + m.Created.Local().Format("15:04"), text: m.Text,
 		markdown: true, public: m.Public}
 	if m.Deleted {
-		e.text, e.muted, e.markdown = "This message was deleted.", true, false
+		// only a thread's first message, kept so its replies stay reachable
+		e.text, e.muted, e.markdown = "Deleted; its thread stays.", true, false
 		return e
 	}
 	e.edited = m.Edited != nil

@@ -1,8 +1,36 @@
 package gui
 
-// runMove moves a message (and its thread) into a topic: of channelID, or
-// of a new channel named name. It waits for the server's MoveToTopic (the
-// API agent's, 2026-11-16) and says so meanwhile.
+import (
+	"context"
+
+	"github.com/codemodify/comms-chat-team/chatapi"
+)
+
+// runMove moves a message (and its thread) into a topic of channelID, or of
+// a new channel named name (topics required), titled title: the server's
+// MoveToTopic (clientapi 0.5.0). The topic opens on the right in its
+// channel once moved; the message leaves where it was.
 func (thisRef *GUI) runMove(messageID, channelID, name, title string) {
-	thisRef.toast("Moving to a topic comes with the server's MoveToTopic call, not here yet.")
+	c := thisRef.current()
+	if c == nil {
+		return
+	}
+	move := chatapi.TopicMove{ChannelID: c.ID, MessageID: messageID, TargetID: channelID, Title: title}
+	if channelID == "" {
+		move.NewChannel = &chatapi.NewChannel{Name: name, Topics: chatapi.TopicsRequired}
+	}
+	go func() {
+		topic, err := thisRef.client.MoveToTopic(context.Background(), move)
+		thisRef.post(func() {
+			if err != nil {
+				thisRef.toast("Not moved: " + reason(err))
+				return
+			}
+			thisRef.reloadThen(func() {
+				thisRef.openChannel(topic.ChannelID)
+				thisRef.reloadThen(func() { thisRef.openTopic(topic.ID) })
+				thisRef.told("Moved to #" + channelName(thisRef.state, topic.ChannelID) + " › " + topic.Title + ".")
+			})
+		})
+	}()
 }

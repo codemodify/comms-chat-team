@@ -601,7 +601,7 @@ func (thisRef *GUI) moveToTopic(id string) {
 	if replies > 0 {
 		what = fmt.Sprintf("The message and its %d %s move", replies, plural(replies, "reply", "replies"))
 	}
-	note := muted(what + " into a topic of the channel chosen; a line in #" + channelName(thisRef.state, m.ChannelID) + " says where it went.")
+	note := muted(what + " out of #" + channelName(thisRef.state, m.ChannelID) + " into a topic of the channel chosen, which keeps every message in a topic.")
 	move := func() {
 		topic := strings.TrimSpace(title.Text)
 		if topic == "" {
