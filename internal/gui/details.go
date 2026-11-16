@@ -789,7 +789,7 @@ func (thisRef *GUI) deleteChannel(c *clientapi.Channel) {
 				thisRef.post(func() {
 					thisRef.showPanel(panelNone)
 					thisRef.channel = ""
-					thisRef.reloadThen(func() {
+					thisRef.reloadUntil(func() bool { return channelIn(thisRef.state, id) == nil }, func() {
 						if id := generalOr(thisRef.state); id != "" {
 							thisRef.openChannel(id)
 						}

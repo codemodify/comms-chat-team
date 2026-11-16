@@ -26,9 +26,9 @@ func (thisRef *GUI) runMove(messageID, channelID, name, title string) {
 				thisRef.toast("Not moved: " + reason(err))
 				return
 			}
-			thisRef.reloadThen(func() {
+			thisRef.reloadUntil(thisRef.known(topic.ChannelID, true), func() {
 				thisRef.openChannel(topic.ChannelID)
-				thisRef.reloadThen(func() { thisRef.openTopic(topic.ID) })
+				thisRef.reloadUntil(func() bool { return thisRef.topicByID(topic.ID) != nil }, func() { thisRef.openTopic(topic.ID) })
 				thisRef.told("Moved to #" + channelName(thisRef.state, topic.ChannelID) + " › " + topic.Title + ".")
 			})
 		})

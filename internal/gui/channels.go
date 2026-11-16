@@ -141,7 +141,7 @@ func (thisRef *GUI) newChannel(groupID string) {
 						return
 					}
 				}
-				thisRef.reloadThen(func() { thisRef.openChannel(made.ID); thisRef.composer.RequestFocus() })
+				thisRef.reloadUntil(thisRef.known(made.ID, true), func() { thisRef.openChannel(made.ID); thisRef.composer.RequestFocus() })
 			})
 		}()
 	}
@@ -418,7 +418,7 @@ func (thisRef *exploreList) press() {
 				g.toast("Not joined: " + reason(err))
 				return
 			}
-			g.reloadThen(func() { g.openChannel(id); g.told("You joined #" + name + "."); g.composer.RequestFocus() })
+			g.reloadUntil(g.known(id, true), func() { g.openChannel(id); g.told("You joined #" + name + "."); g.composer.RequestFocus() })
 		})
 	}()
 }
@@ -549,7 +549,7 @@ func (thisRef *GUI) openDirect(ids []string) {
 				thisRef.toast("Not opened: " + reason(err))
 				return
 			}
-			thisRef.reloadThen(func() { thisRef.openChannel(channel.ID); thisRef.composer.RequestFocus() })
+			thisRef.reloadUntil(thisRef.known(channel.ID, false), func() { thisRef.openChannel(channel.ID); thisRef.composer.RequestFocus() })
 		})
 	}()
 }

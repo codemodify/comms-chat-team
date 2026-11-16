@@ -392,7 +392,8 @@ func (thisRef *GUI) openTopic(id string) {
 func (thisRef *GUI) openMessage(m chatapi.Message) {
 	thisRef.openChannel(m.ChannelID)
 	if m.TopicID != "" {
-		thisRef.reloadThen(func() { thisRef.openTopic(m.TopicID) })
+		thisRef.reloadUntil(func() bool { return thisRef.channel == m.ChannelID && thisRef.topicByID(m.TopicID) != nil },
+			func() { thisRef.openTopic(m.TopicID) })
 	}
 }
 
@@ -523,6 +524,38 @@ func (thisRef *GUI) reloadThen(then func()) {
 		thisRef.reload()
 		thisRef.post(then)
 	}()
+}
+
+// reloadUntil reads the state again until ready holds (asked on the UI
+// thread, once the state read is shown), then runs then there: a channel
+// or a topic just made, joined or moved reaches the client daemon by the
+// server's event, a moment after the call that made it returned. It gives
+// up waiting after ten seconds and runs then anyway.
+func (thisRef *GUI) reloadUntil(ready func() bool, then func()) {
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			thisRef.reload()
+			ok := false
+			if !thisRef.onUI(func() { ok = ready() }) {
+				return
+			}
+			if ok || time.Now().After(deadline) {
+				thisRef.post(then)
+				return
+			}
+			sleep(thisRef.ctx, 40*time.Millisecond)
+		}
+	}()
+}
+
+// known reports whether the client daemon's state has a channel (and the
+// user in it, when member says so).
+func (thisRef *GUI) known(id string, member bool) func() bool {
+	return func() bool {
+		c := channelIn(thisRef.state, id)
+		return c != nil && (!member || c.Member)
+	}
 }
 
 // --- helpers

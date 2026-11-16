@@ -460,7 +460,9 @@ def smoke(s):
         gui.key("Return")
         s.wait("the password asked", lambda: gui.find("Your password"), timeout=8, seen=lambda: gui.texts()[-15:])
         gui.type(PASSWORD)
-        time.sleep(0.8)  # a secret field shows nothing to wait for
+        # a secret field shows its mask: one bullet a character, all of them come
+        s.wait("the password typed", lambda: len((gui.find("Your password") or [{}])[0].get("text") or "") >= len(PASSWORD), timeout=5,
+               seen=lambda: gui.find("Your password"))
         gui.key("Return")
         s.wait("#release-notes gone, #general open", lambda: not gui.find("# release-notes", "list item", exact=False) and gui.find("# general", "heading"),
                timeout=10, seen=lambda: gui.texts()[:30])
