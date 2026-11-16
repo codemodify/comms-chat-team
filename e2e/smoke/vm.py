@@ -79,6 +79,14 @@ def composer(s, gui):
                seen=lambda: gui.find("Message"))
 
 
+def typed(s, gui, text, shows=None):
+    """Types text, and waits until the window shows it (the field's value, or
+    what shows says): the text comes by the input method, and a key pressed
+    straight after can reach the window before it."""
+    gui.type(text)
+    s.wait(f"{text!r} in the window", lambda: has_text(gui, shows or text), timeout=5)
+
+
 def send(gui):
     """Shift+Enter sends from the desktop UI's composer; Enter is a new line (the owner, 2026-11-15)."""
     gui.key("Return", mods=["shift"])
@@ -154,9 +162,9 @@ def smoke(s):
         gui.key("n", mods=["ctrl"])
         s.wait("the channel name field focused", lambda: gui.find("Channel name") and "focused" in gui.find("Channel name")[0]["states"], timeout=8,
                seen=lambda: gui.find("Channel name"))
-        gui.type("general")
+        typed(s, gui, "general", "#general")
         gui.key("Return")
-        s.wait("#general open", lambda: has_text(gui, "# general"), timeout=10, seen=lambda: gui.texts()[:30])
+        s.wait("#general open", lambda: has_text(gui, "# general"), timeout=10, seen=lambda: gui.texts()[-25:])
         shoot(s, gui, "general")
 
     with s.step("TUI: bob's terminal opens on the sign-in screen", critical=True):
@@ -204,7 +212,7 @@ def smoke(s):
 
     with s.step("GUI: ana writes in #general (Shift+Enter sends), bob's terminal reads it"):
         composer(s, gui)
-        gui.type("hello from ana")
+        typed(s, gui, "hello from ana")
         send(gui)
         s.wait("in bob's terminal", lambda: "hello from ana" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
     with s.step("TUI: bob answers, ana's window shows it (a screen reader reads it)"):
@@ -217,10 +225,10 @@ def smoke(s):
         gui.key("t", mods=["ctrl"])
         s.wait("the topic field", lambda: gui.find("Topic") and "focused" in gui.find("Topic")[0]["states"], timeout=8,
                seen=lambda: gui.find("Topic"))
-        gui.type("Release")
+        typed(s, gui, "Release")
         gui.key("Return")  # on to the message
         s.wait("the composer focused", lambda: "focused" in gui.find("Message")[0]["states"], timeout=5)
-        gui.type("the release notes are in")
+        typed(s, gui, "the release notes are in")
         send(gui)
         s.wait("the topic open", lambda: has_text(gui, "#general  ›  Release") or has_text(gui, "# general  ›  Release"), timeout=10,
                seen=lambda: gui.texts()[:30])
@@ -253,7 +261,7 @@ def smoke(s):
 
     with s.step("GUI: ana edits her last message (Up in the empty composer); bob's page shows it edited"):
         composer(s, gui)
-        gui.type("a message to edit")
+        typed(s, gui, "a message to edit")
         gui.key("Return")
         bob_page.wait("the message", "document.body.innerText.includes('a message to edit')")
         composer(s, gui)
@@ -261,7 +269,7 @@ def smoke(s):
         s.wait("the editor over the message", lambda: gui.find("Edit message"), timeout=8)
         shoot(s, gui, "editing")
         gui.key("a", mods=["ctrl"])
-        gui.type("a message, edited")
+        typed(s, gui, "a message, edited")
         send(gui)
         bob_page.wait("the edit", "document.body.innerText.includes('a message, edited (edited)')")
     with s.step("web: ana's page opens, sign-in off; she deletes the edited message; bob's page and her window show it gone"):
@@ -291,13 +299,13 @@ def smoke(s):
     with s.step("GUI: ana opens a direct message to bob (Ctrl+O); bob's terminal is told"):
         gui.key("o", mods=["ctrl"])
         s.wait("the people field", lambda: gui.find("People"), timeout=8)
-        gui.type("@bob")
+        typed(s, gui, "@bob")
         gui.key("Return")  # a token
         shoot(s, gui, "new-message")
         gui.key("Return")  # nothing pending: Open
         s.wait("the conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=10, seen=lambda: gui.texts()[:30])
         composer(s, gui)
-        gui.type("are you around?")
+        typed(s, gui, "are you around?")
         send(gui)
         s.wait("bob told", lambda: "are you around?" in tui.screen_text() and "Direct messages" in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-600:])
@@ -307,7 +315,7 @@ def smoke(s):
         gui.key("f", mods=["ctrl"])
         s.wait("the search field focused", lambda: gui.find("Search") and "focused" in gui.find("Search")[0]["states"], timeout=8,
                seen=lambda: gui.find("Search"))
-        gui.type("release")
+        typed(s, gui, "release")
         gui.key("Return")
         s.wait("one found", lambda: has_text(gui, "1 found."), timeout=10, seen=lambda: gui.texts()[:40])
         gui.dump("search")
@@ -362,6 +370,7 @@ def smoke(s):
         s.wait("the palette", lambda: gui.find("Commands", exact=False) or gui.find("Jump to a channel or a person", exact=False), timeout=8,
                seen=lambda: gui.texts()[:30])
         gui.type("bob")
+        s.wait("Bob found", lambda: has_text(gui, "Bob"), timeout=5)
         shoot(s, gui, "palette")
         gui.key("Return")
         s.wait("the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
