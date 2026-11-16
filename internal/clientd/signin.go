@@ -129,8 +129,15 @@ func (thisRef *Daemon) SignIn(ctx context.Context, in clientapi.SignIn) (chatapi
 		return chatapi.User{}, err
 	}
 	defer connection.Close()
-	signedIn, err := chatapi.NewServer(connection).SignIn(ctx, chatapi.SignIn{Handle: in.Handle, Password: in.Password, Code: in.Code,
-		Device: thisRef.device(in.Device), Passkey: in.Passkey})
+	var signedIn chatapi.SignedIn
+	if strings.TrimSpace(in.Invite) != "" {
+		// An invite: the account made, and signed in.
+		signedIn, err = chatapi.NewServer(connection).RedeemInvite(ctx, chatapi.Redeem{Code: in.Invite, Handle: in.Handle, Name: in.Name,
+			Password: in.Password, Device: thisRef.device(in.Device)})
+	} else {
+		signedIn, err = chatapi.NewServer(connection).SignIn(ctx, chatapi.SignIn{Handle: in.Handle, Password: in.Password, Code: in.Code,
+			Device: thisRef.device(in.Device), Passkey: in.Passkey})
+	}
 	if err != nil {
 		return chatapi.User{}, err
 	}

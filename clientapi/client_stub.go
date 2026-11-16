@@ -25,59 +25,88 @@ type clientStub struct{ caller protocol.Caller }
 // Describe take its methods.
 func init() {
 	protocol.RegisterMethods[Client](
+		protocol.Method{Name: "AddBot", Func: Client.AddBot},
+		protocol.Method{Name: "AddBridge", Func: Client.AddBridge},
 		protocol.Method{Name: "AddMembers", Func: Client.AddMembers},
 		protocol.Method{Name: "Approve", Func: Client.Approve},
 		protocol.Method{Name: "BeginPasskey", Func: Client.BeginPasskey},
 		protocol.Method{Name: "BeginPasskeyCheck", Func: Client.BeginPasskeyCheck},
 		protocol.Method{Name: "BeginPasskeySignIn", Func: Client.BeginPasskeySignIn},
 		protocol.Method{Name: "BeginSignInWith", Func: Client.BeginSignInWith},
+		protocol.Method{Name: "Bridges", Func: Client.Bridges},
+		protocol.Method{Name: "ChannelFiles", Func: Client.ChannelFiles},
 		protocol.Method{Name: "ConfirmTwoStep", Func: Client.ConfirmTwoStep},
+		protocol.Method{Name: "Connectors", Func: Client.Connectors},
 		protocol.Method{Name: "CreateChannel", Func: Client.CreateChannel},
 		protocol.Method{Name: "CreateGroup", Func: Client.CreateGroup},
+		protocol.Method{Name: "CreateInvite", Func: Client.CreateInvite},
 		protocol.Method{Name: "Delete", Func: Client.Delete},
+		protocol.Method{Name: "DeleteGroup", Func: Client.DeleteGroup},
 		protocol.Method{Name: "Devices", Func: Client.Devices},
+		protocol.Method{Name: "Directory", Func: Client.Directory},
 		protocol.Method{Name: "Discard", Func: Client.Discard},
 		protocol.Method{Name: "Download", Func: Client.Download},
 		protocol.Method{Name: "Edit", Func: Client.Edit},
 		protocol.Method{Name: "EditHistory", Func: Client.EditHistory},
+		protocol.Method{Name: "FinishBridgeAuthorize", Func: Client.FinishBridgeAuthorize},
 		protocol.Method{Name: "FinishPasskey", Func: Client.FinishPasskey},
 		protocol.Method{Name: "FinishProvider", Func: Client.FinishProvider},
 		protocol.Method{Name: "History", Func: Client.History},
+		protocol.Method{Name: "Import", Func: Client.Import},
+		protocol.Method{Name: "Invites", Func: Client.Invites},
+		protocol.Method{Name: "IssueToken", Func: Client.IssueToken},
 		protocol.Method{Name: "JoinChannel", Func: Client.JoinChannel},
 		protocol.Method{Name: "LeaveChannel", Func: Client.LeaveChannel},
 		protocol.Method{Name: "LinkSignInWith", Func: Client.LinkSignInWith},
 		protocol.Method{Name: "MarkRead", Func: Client.MarkRead},
 		protocol.Method{Name: "OpenDirect", Func: Client.OpenDirect},
+		protocol.Method{Name: "PauseBridge", Func: Client.PauseBridge},
+		protocol.Method{Name: "People", Func: Client.People},
 		protocol.Method{Name: "React", Func: Client.React},
+		protocol.Method{Name: "Reauthenticate", Func: Client.Reauthenticate},
 		protocol.Method{Name: "Receipts", Func: Client.Receipts},
+		protocol.Method{Name: "RemoveBridge", Func: Client.RemoveBridge},
+		protocol.Method{Name: "RemoveMembers", Func: Client.RemoveMembers},
 		protocol.Method{Name: "RemovePasskey", Func: Client.RemovePasskey},
 		protocol.Method{Name: "RemovePassword", Func: Client.RemovePassword},
 		protocol.Method{Name: "Retry", Func: Client.Retry},
+		protocol.Method{Name: "RetryBridge", Func: Client.RetryBridge},
 		protocol.Method{Name: "RevokeDevice", Func: Client.RevokeDevice},
+		protocol.Method{Name: "RevokeInvite", Func: Client.RevokeInvite},
+		protocol.Method{Name: "RevokeUserDevice", Func: Client.RevokeUserDevice},
+		protocol.Method{Name: "RunImport", Func: Client.RunImport},
 		protocol.Method{Name: "Search", Func: Client.Search},
 		protocol.Method{Name: "Send", Func: Client.Send},
 		protocol.Method{Name: "SendReceipts", Func: Client.SendReceipts},
+		protocol.Method{Name: "ServerInfo", Func: Client.ServerInfo},
 		protocol.Method{Name: "SetAway", Func: Client.SetAway},
 		protocol.Method{Name: "SetDoNotDisturb", Func: Client.SetDoNotDisturb},
 		protocol.Method{Name: "SetDraft", Func: Client.SetDraft},
 		protocol.Method{Name: "SetNotify", Func: Client.SetNotify},
 		protocol.Method{Name: "SetPassword", Func: Client.SetPassword},
+		protocol.Method{Name: "SetUserPassword", Func: Client.SetUserPassword},
 		protocol.Method{Name: "SignIn", Func: Client.SignIn},
 		protocol.Method{Name: "SignInMethods", Func: Client.SignInMethods},
 		protocol.Method{Name: "SignInOptions", Func: Client.SignInOptions},
 		protocol.Method{Name: "SignOut", Func: Client.SignOut},
+		protocol.Method{Name: "StartBridgeAuthorize", Func: Client.StartBridgeAuthorize},
 		protocol.Method{Name: "StartProvider", Func: Client.StartProvider},
 		protocol.Method{Name: "StartTwoStep", Func: Client.StartTwoStep},
 		protocol.Method{Name: "State", Func: Client.State},
 		protocol.Method{Name: "StopTwoStep", Func: Client.StopTwoStep},
+		protocol.Method{Name: "TestBridge", Func: Client.TestBridge},
 		protocol.Method{Name: "Topics", Func: Client.Topics},
 		protocol.Method{Name: "Typing", Func: Client.Typing},
 		protocol.Method{Name: "UnlinkSignInWith", Func: Client.UnlinkSignInWith},
+		protocol.Method{Name: "UpdateBridge", Func: Client.UpdateBridge},
 		protocol.Method{Name: "UpdateChannel", Func: Client.UpdateChannel},
 		protocol.Method{Name: "UpdateGroup", Func: Client.UpdateGroup},
+		protocol.Method{Name: "UpdateOrg", Func: Client.UpdateOrg},
 		protocol.Method{Name: "UpdateProfile", Func: Client.UpdateProfile},
 		protocol.Method{Name: "UpdateTopic", Func: Client.UpdateTopic},
+		protocol.Method{Name: "UpdateUser", Func: Client.UpdateUser},
 		protocol.Method{Name: "Upload", Func: Client.Upload},
+		protocol.Method{Name: "UserDevices", Func: Client.UserDevices},
 	)
 }
 
@@ -355,4 +384,166 @@ func (thisRef clientStub) Typing(ctx context.Context, in chatapi.Typing) error {
 
 func (thisRef clientStub) SetAway(ctx context.Context, in bool) error {
 	return thisRef.caller.Invoke(ctx, clientAPI+".SetAway", in, nil)
+}
+
+func (thisRef clientStub) Reauthenticate(ctx context.Context, in chatapi.Reauth) (chatapi.ReauthGrant, error) {
+	var out chatapi.ReauthGrant
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Reauthenticate", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) People(ctx context.Context) ([]chatapi.Person, error) {
+	var out []chatapi.Person
+	err := thisRef.caller.Invoke(ctx, clientAPI+".People", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) UpdateUser(ctx context.Context, in chatapi.UserUpdate) (chatapi.User, error) {
+	var out chatapi.User
+	err := thisRef.caller.Invoke(ctx, clientAPI+".UpdateUser", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) AddBot(ctx context.Context, in chatapi.NewBot) (chatapi.BotAdded, error) {
+	var out chatapi.BotAdded
+	err := thisRef.caller.Invoke(ctx, clientAPI+".AddBot", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) IssueToken(ctx context.Context, in chatapi.TokenIssue) (string, error) {
+	var out string
+	err := thisRef.caller.Invoke(ctx, clientAPI+".IssueToken", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) SetUserPassword(ctx context.Context, in chatapi.UserPassword) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".SetUserPassword", in, nil)
+}
+
+func (thisRef clientStub) UserDevices(ctx context.Context, in string) ([]chatapi.Device, error) {
+	var out []chatapi.Device
+	err := thisRef.caller.Invoke(ctx, clientAPI+".UserDevices", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RevokeUserDevice(ctx context.Context, in chatapi.UserDevice) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RevokeUserDevice", in, nil)
+}
+
+func (thisRef clientStub) CreateInvite(ctx context.Context, in chatapi.NewInvite) (chatapi.InviteCreated, error) {
+	var out chatapi.InviteCreated
+	err := thisRef.caller.Invoke(ctx, clientAPI+".CreateInvite", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Invites(ctx context.Context) ([]chatapi.Invite, error) {
+	var out []chatapi.Invite
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Invites", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RevokeInvite(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RevokeInvite", in, nil)
+}
+
+func (thisRef clientStub) DeleteGroup(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".DeleteGroup", in, nil)
+}
+
+func (thisRef clientStub) RemoveMembers(ctx context.Context, in chatapi.Members) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RemoveMembers", in, nil)
+}
+
+func (thisRef clientStub) ChannelFiles(ctx context.Context, in chatapi.FilesQuery) (chatapi.FilesPage, error) {
+	var out chatapi.FilesPage
+	err := thisRef.caller.Invoke(ctx, clientAPI+".ChannelFiles", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Directory(ctx context.Context, in chatapi.DirectoryQuery) ([]chatapi.DirectoryEntry, error) {
+	var out []chatapi.DirectoryEntry
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Directory", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) UpdateOrg(ctx context.Context, in chatapi.OrgUpdate) (chatapi.Org, error) {
+	var out chatapi.Org
+	err := thisRef.caller.Invoke(ctx, clientAPI+".UpdateOrg", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) ServerInfo(ctx context.Context) (chatapi.ServerInfo, error) {
+	var out chatapi.ServerInfo
+	err := thisRef.caller.Invoke(ctx, clientAPI+".ServerInfo", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Connectors(ctx context.Context) ([]chatapi.Connector, error) {
+	var out []chatapi.Connector
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Connectors", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Bridges(ctx context.Context) ([]chatapi.Bridge, error) {
+	var out []chatapi.Bridge
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Bridges", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) AddBridge(ctx context.Context, in chatapi.NewBridge) (chatapi.Bridge, error) {
+	var out chatapi.Bridge
+	err := thisRef.caller.Invoke(ctx, clientAPI+".AddBridge", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) UpdateBridge(ctx context.Context, in chatapi.BridgeUpdate) (chatapi.Bridge, error) {
+	var out chatapi.Bridge
+	err := thisRef.caller.Invoke(ctx, clientAPI+".UpdateBridge", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RemoveBridge(ctx context.Context, in string) error {
+	return thisRef.caller.Invoke(ctx, clientAPI+".RemoveBridge", in, nil)
+}
+
+func (thisRef clientStub) PauseBridge(ctx context.Context, in chatapi.BridgePause) (chatapi.Bridge, error) {
+	var out chatapi.Bridge
+	err := thisRef.caller.Invoke(ctx, clientAPI+".PauseBridge", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RetryBridge(ctx context.Context, in string) (chatapi.Bridge, error) {
+	var out chatapi.Bridge
+	err := thisRef.caller.Invoke(ctx, clientAPI+".RetryBridge", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) TestBridge(ctx context.Context, in chatapi.BridgeTest) (chatapi.BridgeTested, error) {
+	var out chatapi.BridgeTested
+	err := thisRef.caller.Invoke(ctx, clientAPI+".TestBridge", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) StartBridgeAuthorize(ctx context.Context, in BridgeAuthorizeStart) (chatapi.SignInWithStart, error) {
+	var out chatapi.SignInWithStart
+	err := thisRef.caller.Invoke(ctx, clientAPI+".StartBridgeAuthorize", in, &out)
+	return out, err
+}
+
+func (thisRef clientStub) FinishBridgeAuthorize(ctx context.Context) (chatapi.BridgeAuthorized, error) {
+	var out chatapi.BridgeAuthorized
+	err := thisRef.caller.Invoke(ctx, clientAPI+".FinishBridgeAuthorize", nil, &out)
+	return out, err
+}
+
+func (thisRef clientStub) Import(ctx context.Context, in chatapi.ImportStart, stream io.Reader) (chatapi.ImportPreview, error) {
+	var out chatapi.ImportPreview
+	err := thisRef.caller.Invoke(ctx, clientAPI+".Import", protocol.Arguments{in, stream}, &out)
+	return out, err
+}
+
+func (thisRef clientStub) RunImport(ctx context.Context, in chatapi.ImportRun) (chatapi.Imported, error) {
+	var out chatapi.Imported
+	err := thisRef.caller.Invoke(ctx, clientAPI+".RunImport", in, &out)
+	return out, err
 }

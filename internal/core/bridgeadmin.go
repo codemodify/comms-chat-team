@@ -171,7 +171,14 @@ func (thisRef *Core) UpdateBridge(ctx context.Context, actor Actor, change Bridg
 				return err
 			}
 		}
-		if change.ChannelID != nil && *change.ChannelID != account.ChannelID {
+		moved := change.ChannelID != nil && *change.ChannelID != account.ChannelID
+		if change.PublicDefault != nil && *change.PublicDefault != account.PublicDefault && !moved {
+			// The channel's members' composers follow its default.
+			if err := t.bridgeChannel(ctx, account.ChannelID, account.Connector); err != nil {
+				return err
+			}
+		}
+		if moved {
 			channel, err := bridgeable(ctx, t, *change.ChannelID)
 			if err != nil {
 				return err

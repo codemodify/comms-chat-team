@@ -28,6 +28,7 @@ type testServer struct {
 	core    *core.Core
 	wake    server.Wake
 	clients *clienthost.Clients
+	options server.Options // the server's (its bridges)
 }
 
 func newServer(t *testing.T) *testServer {
@@ -38,6 +39,13 @@ func newServer(t *testing.T) *testServer {
 // newServerWith is newServer with the core's options (providers, the
 // passwords' policy).
 func newServerWith(t *testing.T, options core.Options) *testServer {
+	t.Helper()
+	return newServerOf(t, options, nil)
+}
+
+// newServerOf is newServerWith with the server's options, made from its
+// core (its bridges' host).
+func newServerOf(t *testing.T, options core.Options, serverOptions func(*core.Core) server.Options) *testServer {
 	t.Helper()
 	blobs, err := disk.Open(t.TempDir())
 	if err != nil {
@@ -53,12 +61,15 @@ func newServerWith(t *testing.T, options core.Options) *testServer {
 		s.stop()
 		s.core.Close()
 	})
+	if serverOptions != nil {
+		s.options = serverOptions(s.core)
+	}
 	s.start()
 	return s
 }
 
 func (thisRef *testServer) start() {
-	served := server.New(thisRef.core)
+	served := server.NewWith(thisRef.core, thisRef.options)
 	live := served.Live()
 	thisRef.clients = clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{thisRef.address}, Admit: server.Admit(thisRef.core), Kept: server.Kept(thisRef.core),
 		Connected: live.Connected, Disconnected: live.Disconnected},
@@ -118,7 +129,13 @@ func online(t *testing.T, d *Daemon) func() bool {
 // a daemon for ana.
 func setup(t *testing.T) (*testServer, *Daemon, chatapi.Channel, core.Actor) {
 	t.Helper()
-	s := newServer(t)
+	return setupWith(t, core.Options{})
+}
+
+// setupWith is setup with the core's options.
+func setupWith(t *testing.T, options core.Options) (*testServer, *Daemon, chatapi.Channel, core.Actor) {
+	t.Helper()
+	s := newServerWith(t, options)
 	ctx := context.Background()
 	_, token, err := s.core.Init(ctx, "Acme", core.NewUser{Handle: "ana"}, "laptop")
 	if err != nil {

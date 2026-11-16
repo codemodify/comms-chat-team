@@ -29,7 +29,7 @@ import (
 //go:generate go run goframework.io/app-plugin/stub -typescript ../web/src/clientapi.ts -events Client=ClientEvents -states Client=ClientStates Client
 
 // Version is the version of the Client API.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Client is offered by the client daemon to the UIs.
 type Client interface {
@@ -118,7 +118,10 @@ type Client interface {
 	// SignIn signs in with a handle and password (and the authenticator
 	// app's code: chatapi.ErrCodeNeeded asks for it, the same sign-in
 	// again with Code finishes it), with a passkey's answer to a ceremony
-	// BeginPasskeySignIn began, or with a token the server's admin printed.
+	// BeginPasskeySignIn began, with a token the server's admin printed
+	// (bots), or makes the account an invite's code is for (Invite, with
+	// the handle, name and password the person picks; chatapi.RedeemInvite)
+	// and signs it in.
 	SignIn(ctx context.Context, signIn SignIn) (chatapi.User, error)
 	// BeginPasskeySignIn begins a passkey's sign-in at a server, its
 	// options for the browser (the web UI runs it).
@@ -154,12 +157,69 @@ type Client interface {
 	// SetAway says the user is away (or back) on this device. The daemon
 	// is away by itself while no UI is connected to it.
 	SetAway(ctx context.Context, away bool) error
+
+	// The admins' calls are chatapi.Server's, passed on (ErrOffline while
+	// the server is away); the server checks the roles. The sensitive ones
+	// take a Reauthenticate grant's token as their Reauth (chatapi's
+	// admin.go says which): ask the user's password, Reauthenticate, keep
+	// the grant for its life (chatapi.ReauthFor) and give it to each.
+	Reauthenticate(ctx context.Context, reauth chatapi.Reauth) (chatapi.ReauthGrant, error)
+	People(ctx context.Context) ([]chatapi.Person, error)
+	UpdateUser(ctx context.Context, update chatapi.UserUpdate) (chatapi.User, error)
+	AddBot(ctx context.Context, bot chatapi.NewBot) (chatapi.BotAdded, error)
+	IssueToken(ctx context.Context, issue chatapi.TokenIssue) (string, error)
+	SetUserPassword(ctx context.Context, set chatapi.UserPassword) error
+	UserDevices(ctx context.Context, userID string) ([]chatapi.Device, error)
+	RevokeUserDevice(ctx context.Context, device chatapi.UserDevice) error
+	CreateInvite(ctx context.Context, invite chatapi.NewInvite) (chatapi.InviteCreated, error)
+	Invites(ctx context.Context) ([]chatapi.Invite, error)
+	RevokeInvite(ctx context.Context, id string) error
+	DeleteGroup(ctx context.Context, id string) error
+	RemoveMembers(ctx context.Context, members chatapi.Members) error
+	ChannelFiles(ctx context.Context, query chatapi.FilesQuery) (chatapi.FilesPage, error)
+	Directory(ctx context.Context, query chatapi.DirectoryQuery) ([]chatapi.DirectoryEntry, error)
+	UpdateOrg(ctx context.Context, update chatapi.OrgUpdate) (chatapi.Org, error)
+	ServerInfo(ctx context.Context) (chatapi.ServerInfo, error)
+	Connectors(ctx context.Context) ([]chatapi.Connector, error)
+	Bridges(ctx context.Context) ([]chatapi.Bridge, error)
+	AddBridge(ctx context.Context, bridge chatapi.NewBridge) (chatapi.Bridge, error)
+	UpdateBridge(ctx context.Context, update chatapi.BridgeUpdate) (chatapi.Bridge, error)
+	RemoveBridge(ctx context.Context, id string) error
+	PauseBridge(ctx context.Context, pause chatapi.BridgePause) (chatapi.Bridge, error)
+	RetryBridge(ctx context.Context, id string) (chatapi.Bridge, error)
+	TestBridge(ctx context.Context, test chatapi.BridgeTest) (chatapi.BridgeTested, error)
+	// StartBridgeAuthorize begins authorizing a connector's account in the
+	// browser (a connector whose form says OAuth: Mastodon), the browser
+	// coming back to a port of this machine the daemon listens on; the
+	// server registers its app for it. It returns the address the browser
+	// opens, which the daemon opens itself when Open says so (as
+	// StartProvider). FinishBridgeAuthorize waits for the browser's return
+	// and has the server get the account's tokens: it returns their
+	// reference (never the tokens), for AddBridge's or UpdateBridge's
+	// CredentialsRef. A new StartBridgeAuthorize replaces one begun.
+	StartBridgeAuthorize(ctx context.Context, start BridgeAuthorizeStart) (chatapi.SignInWithStart, error)
+	FinishBridgeAuthorize(ctx context.Context) (chatapi.BridgeAuthorized, error)
+	// Import streams an export to the server and returns its preview;
+	// RunImport imports it (the owners only).
+	Import(ctx context.Context, start chatapi.ImportStart, data io.Reader) (chatapi.ImportPreview, error)
+	RunImport(ctx context.Context, run chatapi.ImportRun) (chatapi.Imported, error)
+}
+
+// BridgeAuthorizeStart begins authorizing a connector's account
+// (Client.StartBridgeAuthorize): the connector, its settings (Mastodon's
+// instance), the Reauthenticate grant's token; Open asks the daemon to
+// open the browser.
+type BridgeAuthorizeStart struct {
+	Connector string            `json:"connector"`
+	Settings  map[string]string `json:"settings,omitempty"`
+	Reauth    string            `json:"reauth,omitempty"`
+	Open      bool              `json:"open,omitempty"`
 }
 
 // SignIn is a sign-in from a UI (Client.SignIn): at Server (the one set up
 // when empty), one of a handle and password (Code after
-// chatapi.ErrCodeNeeded), a passkey's answer, or an admin's token; Device
-// names this device (the machine's name by default).
+// chatapi.ErrCodeNeeded), a passkey's answer, an admin's token, or an
+// invite's code; Device names this device (the machine's name by default).
 type SignIn struct {
 	Server   string                 `json:"server,omitempty"`
 	Handle   string                 `json:"handle,omitempty"`
@@ -168,6 +228,10 @@ type SignIn struct {
 	Device   string                 `json:"device,omitempty"`
 	Passkey  *chatapi.PasskeyAnswer `json:"passkey,omitempty"`
 	Token    string                 `json:"token,omitempty"`
+	// Invite is an invite's code: the account is made (Handle when the
+	// invite names none, Name, Password) and signed in.
+	Invite string `json:"invite,omitempty"`
+	Name   string `json:"name,omitempty"`
 }
 
 // ProviderStart begins a provider's flow (Client.StartProvider): at Server

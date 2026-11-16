@@ -83,8 +83,9 @@ type Daemon struct {
 	stopped sync.WaitGroup
 	client  *client.Connection
 
-	live  live         // presence and typing, passed on to the UIs
-	flows providerFlows // a provider's flow begun from a UI
+	live        live          // presence and typing, passed on to the UIs
+	flows       providerFlows // a provider's flow begun from a UI
+	bridgeFlows bridgeFlows   // a bridge's OAuth begun from a UI
 }
 
 var _ clientapi.Client = (*Daemon)(nil)

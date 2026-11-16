@@ -385,6 +385,11 @@ func (thisRef *wtx) apply(me chatapi.User, event chatapi.Event) error {
 		return thisRef.moveRead(*event.Read)
 	case chatapi.PrefsChanged:
 		return thisRef.setMeta("prefs", *event.Prefs)
+	case chatapi.OrgUpdated:
+		return thisRef.setMeta("org", *event.Org)
+	case chatapi.GroupDeleted:
+		_, err := thisRef.ExecContext(thisRef, `DELETE FROM groups_ WHERE id = ?`, event.Group.ID)
+		return err
 	}
 	return nil // a kind this version does not know: told to the UIs as it is
 }
