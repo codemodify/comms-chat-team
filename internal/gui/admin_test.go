@@ -8,6 +8,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/core"
+	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
 )
@@ -95,7 +96,18 @@ func TestAdmin(t *testing.T) {
 	w.session.Type("scratch")
 	w.shot("delete-channel.png")
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
-	w.waitFor("#scratch deleted", func() bool { return channelIn(w.gui.state, scratch.ID) == nil })
+	w.waitFor("#scratch deleted, #general open", func() bool { return channelIn(w.gui.state, scratch.ID) == nil && w.gui.channel == s.general.ID })
+	w.gui.showPanel(panelAbout)
+	offered := false
+	widget.Walk(w.gui.aboutPage, func(c widget.Component) {
+		if b, ok := c.(*widgets.Button); ok && strings.HasPrefix(b.Text, "Delete channel") {
+			offered = true
+		}
+	})
+	if offered {
+		t.Fatal("#general offers Delete channel")
+	}
+	w.gui.showPanel(panelNone)
 	w.gui.openAdmin()
 	w.gui.openAdminOn("bridges")
 	settle()

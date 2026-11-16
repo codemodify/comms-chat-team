@@ -388,6 +388,7 @@ def smoke(s):
         s.wait("#general", lambda: gui.find("# general", "heading"), timeout=8)
         gui.key("i", mods=["ctrl"])
         s.wait("About", lambda: gui.find("About", exact=True) and gui.find("Notifications"), timeout=8, seen=lambda: gui.texts()[:40])
+        s.check(not gui.find("Delete channel…"), "Delete channel offered on #general (the server refuses it)", "")
         shoot(s, gui, "about")
         gui.press("Members", exact=False, role="button")
         s.wait("the members", lambda: gui.find("Find a member"), timeout=8, seen=lambda: gui.texts()[:40])
@@ -461,7 +462,7 @@ def smoke(s):
         gui.type(PASSWORD)
         time.sleep(0.8)  # a secret field shows nothing to wait for
         gui.key("Return")
-        s.wait("#release-notes gone", lambda: not gui.find("# release-notes", "list item", exact=False) and not gui.find("# release-notes", "heading"),
+        s.wait("#release-notes gone, #general open", lambda: not gui.find("# release-notes", "list item", exact=False) and gui.find("# general", "heading"),
                timeout=10, seen=lambda: gui.texts()[:30])
     with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen, within the screen"):
         gui.press("Settings (Ctrl+,)")

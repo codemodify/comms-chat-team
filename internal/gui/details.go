@@ -673,7 +673,8 @@ func (thisRef *GUI) drawAbout(c *clientapi.Channel) {
 			foot.Add(widgets.NewRow(archive))
 		}
 		switch {
-		case !(me.Role.Admin() || c.CreatedBy == me.ID):
+		case !(me.Role.Admin() || c.CreatedBy == me.ID), c.Name == "general":
+			// #general stays (the server refuses it); nothing offered
 		case c.Bridge != "":
 			foot.Add(muted("A bridged channel is deleted once its bridge is removed (Admin › Bridges)."))
 		default:
@@ -788,7 +789,11 @@ func (thisRef *GUI) deleteChannel(c *clientapi.Channel) {
 				thisRef.post(func() {
 					thisRef.showPanel(panelNone)
 					thisRef.channel = ""
-					thisRef.requestReload()
+					thisRef.reloadThen(func() {
+						if id := generalOr(thisRef.state); id != "" {
+							thisRef.openChannel(id)
+						}
+					})
 				})
 			}
 			return err

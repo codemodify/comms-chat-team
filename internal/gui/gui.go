@@ -225,7 +225,8 @@ func (thisRef *GUI) reload() {
 		return
 	}
 	if r.channel == "" || channelIn(state, r.channel) == nil {
-		r.channel, r.topic, r.threadTopic = firstChannel(state), "", ""
+		// none open yet, or the one open was deleted: #general
+		r.channel, r.topic, r.threadTopic = generalOr(state), "", ""
 	}
 	if c := channelIn(state, r.channel); c != nil && (c.Member || !c.Private) {
 		r.topics, _ = thisRef.client.Topics(ctx, chatapi.TopicQuery{ChannelID: r.channel})
@@ -551,6 +552,17 @@ func channelName(state clientapi.State, id string) string {
 		return c.Name
 	}
 	return ""
+}
+
+// generalOr is #general, where the window goes when the channel open is
+// deleted (and first), else the first channel of the sidebar.
+func generalOr(state clientapi.State) string {
+	for _, c := range state.Channels {
+		if c.Name == "general" && !c.Direct && c.Member {
+			return c.ID
+		}
+	}
+	return firstChannel(state)
 }
 
 // firstChannel is the channel opened first: the first the user is in, in
