@@ -540,6 +540,24 @@ it, save its files), the reactions a chip each (a click toggles yours),
 "(edited)" a link to the earlier texts, and Up in the empty composer. In the web UI they are on a message's
 hover, the reactions a chip each, and Up in the empty composer.
 
+# moving a message into a topic
+A message (outside any topic) and its thread can be turned into a new
+topic of a channel whose topics are required, an existing one or one made
+on the spot: by the message's author, the channel's creator or an admin,
+who must be in the target. The messages keep their authors, times, edits,
+reactions and files, the replies follow in order, and who had read them
+still has; nothing is left behind in the source. Not in or out of a
+bridged channel.
+
+```sh
+bin/comms-chat-team-server message move --channel general --seq 12 --to support --title "Login fails"
+bin/comms-chat-team-server message move --channel general --seq 40 --new-channel incidents
+```
+
+A deleted message disappears from the UIs, unless it started a thread
+with replies left (a stub keeps the thread reachable); a topic, or a
+thread, whose messages are all deleted is removed.
+
 # direct messages
 A direct conversation is of two to nine people, private, and keeps its
 people: opened again by any of them it is the same one. Ctrl+O in every UI

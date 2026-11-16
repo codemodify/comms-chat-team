@@ -310,6 +310,16 @@ last resort and is named here.
 - **Audit**: every admin call to the server's log (who, which, on what;
   never a secret).
 
+### D18. Moving into topics; deleted messages (2026-11-16, the owner)
+- A message outside any topic, with its thread, moves into a new topic of
+  a topics-required channel (existing or new); the messages keep their IDs
+  and everything hanging on them; the source keeps nothing (no notice;
+  MessageMovedOut tells where it went); bridged channels refused both
+  ways; the author, the channel's creator or an admin, a member of the
+  target.
+- A deleted message is not shown, unless it started a thread with replies
+  left (a stub); a topic or thread left with tombstones only is removed.
+
 ### Settled by goframework.io and the sibling projects
 
 - Desktop GUI: goframework.io desktop-ui (native), as comms-mail.

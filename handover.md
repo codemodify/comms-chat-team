@@ -944,3 +944,60 @@ round's clientapi 0.4.0).
 - **Next:** adopt F1-F8 as they land; the owner tries it. Keys to propose
   (none added): Ctrl+Shift+N new direct message? (Ctrl+O kept), Ctrl+E
   emoji in the composer.
+
+## Moving a message into a topic; deletes and empty topics, 2026-11-16 (the owner)
+Commit 4669b31 (chatapi and clientapi 0.5.0; the TypeScript stub and the
+WUI's bundle regenerated, the page unchanged).
+
+### For the GUI
+- `MoveToTopic(chatapi.TopicMove{ChannelID, MessageID, TargetID |
+  NewChannel *chatapi.NewChannel, Title}) chatapi.Topic`. Offer it on a
+  message outside any topic (Message.TopicID empty) whose author is me, or
+  in a channel I made, or when I am an admin. The target picker lists
+  channels with `Topics == TopicsRequired`, not direct, not archived, not
+  bridged, that I am a member of, plus "New channel…" (NewChannel: its
+  topics are made required). Propose the title from the message's first
+  words (the server does the same when Title is empty); a title taken in
+  the target is ErrInvalid ("give the topic another title"). Other
+  refusals: ErrForbidden (not the author/creator/admin, or not in the
+  target), ErrInvalid (a reply or a message in a topic, an optional or
+  bridged channel, its own channel), ErrArchived.
+- Events: `MessageMovedOut` (to the source's members: Message holds only
+  ID, ChannelID, TopicID, Seq where it was, no text; Event.Move) — drop the
+  message, and say for a moment "Moved to #x › topic" if the target is
+  known (Move.ToChannelID, ToTopicID); `MessageMoved` (to the target's
+  members: the full message as it is now, Event.Move with From/To) — put it
+  in place; `TopicDeleted` (Event.Topic) for the source's thread;
+  TopicCreated/TopicUpdated/ChannelUpdated for the target. No notice is
+  left in the source (decided: a message nobody wrote would notify and
+  clutter; the event says where it went).
+- **Deleted messages**: on `MessageDeleted`, if `Event.Topic != nil` the
+  message started a thread that still has replies: keep a minimal stub
+  ("Message deleted · n replies", Topic.Replies counts all replies ever,
+  History of the topic gives those left) that opens the thread; if
+  `Event.Topic == nil`, remove the message entirely. In History, a
+  tombstone (`Deleted`) is a stub only when a topic has it as `RootID`
+  (the channel's Topics list); otherwise hide it.
+- **Empty topics go**: when a delete leaves a topic (or a thread) with no
+  message but tombstones, the server removes it: `TopicDeleted` follows the
+  `MessageDeleted`; drop the topic (and a thread's stub with it). The
+  tombstones stay in the channel outside any topic: hidden by the rule
+  above. A topic's title is free again after.
+
+### Decisions
+- Bridged channels: refused both ways (a bridged channel's topics are its
+  platform's posts and conversations; moving would break the mapping).
+- "Channel admins" are the channel's creator (as for RemoveMembers and
+  UpdateChannel): the model has no per-channel role.
+- Only a message outside a topic moves (with its thread); a message inside
+  a named topic, or a whole topic, does not (not asked).
+- Read state: per reader, the new topic's pointer is set through the last
+  moved message they had read (their channel or thread pointer).
+- Server command: `message move --channel general --seq 12 (--to support
+  | --new-channel incidents) [--title "…"]` (seq as `comms-chat-teamd
+  history` prints it).
+
+### Tests
+core TestMoveToTopic, TestDeletesAndTopics; clientd
+TestMoveToTopicThroughTheDaemon; server's token-less list; TestSmoke's
+"message move" step. `go test -race ./...`, vet on four systems: pass.
