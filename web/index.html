@@ -188,6 +188,37 @@ dialog fieldset.levels { border: 1px solid var(--line); border-radius: 6px; marg
 dialog fieldset.levels label { margin: 4px 0; }
 dialog .members .member { margin-right: 8px; white-space: nowrap; }
 dialog input[type=password] { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; margin: 4px 0; }
+
+/* Admin: a page in place of the chat (admins and owners) */
+.admin { display: grid; grid-template-columns: 240px 1fr; height: 100vh; }
+.admin-nav { background: var(--side); color: var(--side-text); display: flex; flex-direction: column; padding: 10px 0; gap: 2px; }
+.admin-nav button { text-align: left; padding: 6px 16px; color: var(--side-muted); }
+.admin-nav button:hover { background: var(--side-hover); color: var(--side-text); }
+.admin-nav button.active { background: var(--side-active); color: #fff; }
+.admin-nav .back { color: var(--side-text); margin-bottom: 8px; border-bottom: 1px solid rgba(255,255,255,.08); padding-bottom: 10px; }
+.admin-page { overflow-y: auto; padding: 22px 32px; }
+.admin-page h1 { font-size: 20px; margin: 0 0 12px; }
+.admin-page .muted, dialog .muted { color: var(--muted); font-size: 14px; }
+.admin-page .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+.admin-page button.action, .admin-page button.primary { border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; font-size: 14px; }
+.admin-page button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.admin-rows { display: flex; flex-direction: column; border-top: 1px solid var(--line); margin-top: 10px; }
+.admin-row { display: flex; gap: 8px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.admin-row .grow { flex: 1; min-width: 0; }
+.admin-row .title { font-weight: 600; }
+.admin-form { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin: 10px 0; }
+.admin-form label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); gap: 4px; }
+.admin-form input, .admin-form select, dialog select, dialog.settings input[type=number] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+.bridge-card { border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; margin: 8px 0; }
+.bridge-card .title { font-weight: 600; display: flex; justify-content: space-between; gap: 10px; }
+.bridge-card .state { font-weight: 400; color: #2bac76; }
+.bridge-card.state-retrying .state { color: #e8912d; } .bridge-card.state-failing .state { color: var(--danger); } .bridge-card.state-paused .state { color: var(--muted); }
+dialog input.secret { width: 100%; font-family: "GoFramework Code", ui-monospace, monospace; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--hover); color: inherit; }
+dialog pre.codes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+dialog p.danger { color: var(--danger); }
+dialog.bridge-editor label.advanced { font-size: 13px; color: var(--muted); }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; font-size: 14px; }
+.facts dt { color: var(--muted); } .facts dd { margin: 0; }
 </style>
 </head>
 <body>

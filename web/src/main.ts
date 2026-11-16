@@ -6,7 +6,8 @@
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	clientEvents, clientStates, newClient, Notify, type Client, type ClientapiChannel, type File, type Message, type OutboxItem, type Outgoing, type Presence, type Reauth, type Receipt,
+	clientEvents, clientStates, newClient, Notify, type BotAdded, type Bridge, type BridgeTest, type Client, type ClientapiChannel, type Connector, type ConnectorField, type Device,
+	type File, type ImportPreview, type Imported, type InviteCreated, type Message, type OutboxItem, type Outgoing, type Person, type Presence, type Reauth, type ReauthGrant, type Receipt,
 	type SignInMethods, type State, type Topic, type Typing, type Update,
 } from "./clientapi.ts";
 
@@ -32,10 +33,11 @@ interface Model {
 	blobs: Map<string, string>; // files read, as object URLs
 	presence: Map<string, string>; // who is there, by user: online, away, busy (offline when missing)
 	typing: Typing[]; // who is typing
+	admin: string; // Admin's section open in place of the chat; "" for the chat
 }
 
 const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map(),
-	presence: new Map(), typing: [] };
+	presence: new Map(), typing: [], admin: "" };
 let client: Client;
 
 // --- small helpers
@@ -132,6 +134,10 @@ async function reload(): Promise<void> {
 			again = false;
 			const state = await client.State();
 			model.state = state;
+			if (model.channel && !(state.channels ?? []).some((c) => c.id === model.channel)) {
+				// Gone (deleted, or left while private): the first one instead.
+				model.channel = ""; model.topic = ""; model.threadOf = ""; model.newTopic = "";
+			}
 			if (!model.channel) model.channel = firstChannel(state);
 			const channel = model.channel, topic = model.topic;
 			let topics: Topic[] = [], messages: Message[] = [], receipts: Receipt[] = [], more = false;
@@ -318,6 +324,10 @@ function draw(): void {
 		drawSignIn(state);
 		return;
 	}
+	if (model.admin) {
+		if (state.known && state.me.role !== "owner" && state.me.role !== "admin") closeAdmin();
+		else { drawAdmin(false); return; }
+	}
 	if (!state.known && model.channel) {
 		// Signed out, or another user signed in: nothing of the one before stays.
 		model.channel = ""; model.topic = ""; model.threadOf = ""; model.newTopic = ""; model.messages = []; model.topics = []; model.receipts = [];
@@ -383,7 +393,9 @@ function drawSidebar(): void {
 			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
 				"+ passkey") : null,
 			state.known ? h("button", { class: "receipts", id: "account", title: "Your profile, how you sign in, your devices, do not disturb", onclick: () => void account() },
-				"Account") : null));
+				"Account") : null,
+			state.known && (state.me.role === "owner" || state.me.role === "admin") ? h("button", { class: "receipts", id: "admin", title: "People, invites, channels, bridges, the org", onclick: () => openAdmin("people") },
+				"Admin") : null));
 	const list: Child[] = [h("div", { class: "section" }, "Channels")];
 	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
 	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
@@ -935,6 +947,7 @@ async function join(): Promise<void> {
 
 document.addEventListener("keydown", (event) => {
 	if (ended || document.querySelector("dialog[open]")) return;
+	if (model.admin) { if (event.key === "Escape") { event.preventDefault(); closeAdmin(); } return; }
 	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
 	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") { event.preventDefault(); newDirect(); }
@@ -1259,10 +1272,11 @@ function drawSignIn(state: State): void {
 		const codeLabel = h("label", { id: "signin-code-row", hidden: true }, "Code", code);
 		form = h("form", { class: "signin", onsubmit: (e: Event) => { e.preventDefault(); void signInWithPassword(); } },
 			h("h1", {}, "Sign in to comms-chat-team"),
-			h("p", {}, "The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, with a passkey, or with a token your server's admin gave you."),
+			h("p", {}, "The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, with a passkey, with an invite's code (your account made), or with a token your server's admin gave you."),
 			h("label", {}, "Server", server), h("label", {}, "Handle", handle), h("label", {}, "Password", password), codeLabel,
 			h("div", { class: "row" }, h("button", { type: "submit", class: "primary" }, "Sign in"),
-				h("button", { type: "button", onclick: () => void signInWithToken() }, "Use a token…")),
+				h("button", { type: "button", onclick: () => void signInWithToken() }, "Use a token…"),
+				h("button", { type: "button", id: "signin-invite", onclick: () => void signInWithInvite() }, "I have an invite…")),
 			h("div", { class: "row", id: "signin-other" }),
 			h("p", { class: "message", id: "signin-message", role: "status" }));
 		server.addEventListener("change", () => void askSignInOptions());
@@ -1347,6 +1361,502 @@ async function signInWithToken(): Promise<void> {
 	const token = await ask("Sign in with a token", "cct_… (from the server's admin)");
 	if (!token) return;
 	await signingIn(() => client.SignIn({ server, token }));
+}
+
+// signInWithInvite makes the person's account from an invite's code (the
+// handle and name they pick, a password twice) and signs it in.
+async function signInWithInvite(): Promise<void> {
+	const server = signInServer();
+	if (!server) { say("Give the server first."); return; }
+	const code = h("input", { type: "text", id: "invite-code", placeholder: "cct-inv-… (from an admin)", autocomplete: "off" });
+	const handle = h("input", { type: "text", id: "invite-handle", placeholder: "your handle (unless the invite gives one)", autocomplete: "username" });
+	const name = h("input", { type: "text", id: "invite-name", placeholder: "your name", autocomplete: "name" });
+	const password = h("input", { type: "password", id: "invite-password", placeholder: "a password, 8 characters at least", autocomplete: "new-password" });
+	const again = h("input", { type: "password", id: "invite-again", placeholder: "the password again", autocomplete: "new-password" });
+	const make = () => {
+		if (password.value !== again.value) { toast("The two passwords were not the same."); return; }
+		const input = { server, invite: code.value.trim(), handle: handle.value.trim().replace(/^@/, "") || undefined, name: name.value.trim() || undefined, password: password.value };
+		box.close();
+		void signingIn(() => client.SignIn(input));
+	};
+	const fields = [code, handle, name, password, again];
+	fields.forEach((input, i) => input.addEventListener("keydown", (e) => {
+		if (e.key !== "Enter") return;
+		e.preventDefault();
+		if (i + 1 < fields.length) fields[i + 1].focus(); else make();
+	}));
+	const box = dialog("I have an invite", [h("label", {}, "Invite code", code), h("label", {}, "Handle", handle), h("label", {}, "Name", name),
+		h("label", {}, "Password", password), h("label", {}, "Password again", again)],
+		[{ label: "Cancel", run: () => box.close() }, { label: "Make my account", primary: true, run: make }]);
+	box.classList.add("settings", "invite");
+	code.focus();
+}
+
+// --- Admin
+//
+// Admin (the owner, 2026-11-16: the web UI and the TUI get the GUI's admin
+// features): a page in place of the chat, from the sidebar's Admin (admins
+// and owners only), its sections on the left as the GUI's Admin page has
+// them, Back to chat (Escape) at their top. Each section is the client
+// daemon's admin calls; the sensitive changes ask the password again, the
+// grant kept for its five minutes.
+
+const adminSections: [string, string][] = [["people", "People"], ["invites", "Invites"], ["roles", "Roles"], ["groups", "Groups"], ["channels", "Channels"],
+	["bridges", "Bridges"], ["imports", "Imports"], ["agents", "Agents"], ["server", "Server"]];
+let grant: ReauthGrant | null = null;
+let adminDrawn = "";
+
+const isAdmin = () => model.state?.me.role === "owner" || model.state?.me.role === "admin";
+const roleName = (role: string) => role ? role[0].toUpperCase() + role.slice(1) : "Member";
+const minute = 60e9; // a Duration's nanoseconds
+
+function openAdmin(section: string): void {
+	if (!isAdmin()) return;
+	model.admin = section;
+	adminDrawn = "";
+	drawAdmin(true);
+}
+
+function closeAdmin(): void {
+	if (!model.admin) return;
+	model.admin = "";
+	adminDrawn = "";
+	$("root").replaceChildren();
+	draw();
+	focusComposer();
+}
+
+// drawAdmin draws Admin's page: again (fresh) when the section changed or
+// asked, else only its list of sections' marks.
+function drawAdmin(fresh: boolean): void {
+	const root = $("root");
+	document.title = "Admin · " + (model.state?.org.name ?? "comms-chat-team");
+	if (!fresh && adminDrawn === model.admin && root.querySelector(".admin")) return;
+	adminDrawn = model.admin;
+	const content = h("section", { class: "admin-page", id: "admin-page", "aria-live": "polite" });
+	root.replaceChildren(h("div", { class: "admin" },
+		h("nav", { class: "admin-nav", "aria-label": "Admin" },
+			h("button", { class: "back", id: "admin-back", onclick: closeAdmin, title: "Escape" }, "← Back to chat"),
+			...adminSections.filter(([key]) => key !== "imports" || model.state?.me.role === "owner").map(([key, title]) =>
+				h("button", { class: "admin-section" + (key === model.admin ? " active" : ""), "data-section": key, onclick: () => openAdmin(key) }, title))),
+		content));
+	const title = adminSections.find(([key]) => key === model.admin)?.[1] ?? "";
+	content.append(h("h1", {}, title));
+	const fill: Record<string, (into: HTMLElement) => Promise<void> | void> = { people: adminPeople, invites: adminInvites, roles: adminRoles, groups: adminGroups,
+		channels: adminChannels, bridges: adminBridges, imports: adminImports, agents: adminAgents, server: adminServer };
+	void Promise.resolve(fill[model.admin]?.(content)).catch((error) => content.append(h("p", { class: "muted" }, "Not read: " + reason(error))));
+}
+
+// redrawAdmin draws the section open again, once its change is in.
+function redrawAdmin(): void { if (model.admin) drawAdmin(true); }
+
+const isReauth = (error: unknown) => {
+	const remote = error as { is?: (code: string) => boolean };
+	return (typeof remote?.is === "function" && remote.is("chat.reauth")) || reason(error).includes("prove it is you again");
+};
+
+// sensitive runs a change that asks the password again: the grant kept
+// while it holds, else asked first; again when the server wants it.
+async function sensitive(change: (reauth: string) => Promise<unknown>, failed: string, done = ""): Promise<boolean> {
+	if (!grant || new Date(grant.expires).getTime() - Date.now() < 15000) {
+		const password = await askSecret("Confirm it's you: your password (it holds for five minutes)", "Your password");
+		if (!password) return false;
+		try { grant = await client.Reauthenticate({ password }); } catch (error) { toast("Not confirmed: " + reason(error)); return false; }
+	}
+	try {
+		await change(grant.token);
+		if (done) toast(done);
+		return true;
+	} catch (error) {
+		if (isReauth(error)) { grant = null; return sensitive(change, failed, done); }
+		toast(failed + ": " + reason(error));
+		return false;
+	}
+}
+
+// plain runs a change needing no confirmation (asked when the server wants
+// one after all).
+async function plain(change: () => Promise<unknown>, failed: string, done = ""): Promise<boolean> {
+	try {
+		await change();
+		if (done) toast(done);
+		return true;
+	} catch (error) {
+		if (isReauth(error)) return sensitive(() => change(), failed, done);
+		toast(failed + ": " + reason(error));
+		return false;
+	}
+}
+
+// shownOnce shows a secret (an invite's code, a token) shown only now, and
+// a line (the agent's claude mcp add).
+function shownOnce(title: string, what: string, secret: string, extra = ""): void {
+	const value = h("input", { type: "text", class: "secret", id: "shown-once", value: secret, readonly: true });
+	const body: Node[] = [h("p", {}, what), value];
+	if (extra) body.push(h("pre", { class: "codes", id: "shown-extra" }, extra));
+	const box = dialog(title, body, [
+		{ label: "Copy", run: () => { void navigator.clipboard?.writeText(secret).then(() => toast("Copied."), () => value.select()); } },
+		{ label: "Done", primary: true, run: () => box.close() }]);
+	box.classList.add("settings");
+	value.select();
+}
+
+function rowsOf(into: HTMLElement, rows: Node[], empty: string): void {
+	into.append(rows.length ? h("div", { class: "admin-rows" }, ...rows) : h("p", { class: "muted" }, empty));
+}
+
+function adminRow(title: string, line: string, ...buttons: Child[]): HTMLElement {
+	return h("div", { class: "admin-row" }, h("div", { class: "grow" }, h("div", { class: "title" }, title), h("div", { class: "muted" }, line)), ...buttons);
+}
+
+const small = (label: string, run: () => unknown, attributes: Record<string, unknown> = {}) => h("button", { class: "action", onclick: () => void run(), ...attributes }, label);
+
+function personStatus(p: Person): string {
+	if (p.deactivated) return "deactivated";
+	if (!p.lastSeen) return "never seen";
+	return "seen " + new Date(p.lastSeen).toLocaleString();
+}
+
+// --- People
+
+async function adminPeople(into: HTMLElement): Promise<void> {
+	into.append(h("div", { class: "row" }, small("Invite people…", () => openAdmin("invites"))));
+	const people = (await client.People()) ?? [];
+	rowsOf(into, people.map((p) => adminRow(`${p.name} · @${p.handle}`, `${roleName(p.role)} · ${personStatus(p)} · ${p.devices} ${p.devices === 1 ? "device" : "devices"}`,
+		small("Manage…", () => managePerson(p), { "data-handle": p.handle }))), "No one yet.");
+}
+
+async function managePerson(p: Person): Promise<void> {
+	let devices: Device[] = [];
+	try { devices = (await client.UserDevices(p.id)) ?? []; } catch (error) { toast("Devices: " + reason(error)); }
+	const roles = ["owner", "admin", "member", "guest", "bot"];
+	const role = h("select", { id: "person-role", "aria-label": "Role" }, ...roles.map((r) => h("option", { value: r, selected: r === p.role }, roleName(r))));
+	const body: Node[] = [
+		h("p", {}, `@${p.handle} · ${personStatus(p)} · password ${p.password ? "set" : "none"} · two-step ${p.twoStep ? "on" : "off"}`),
+		h("label", {}, "Role ", role),
+		h("h4", {}, "Devices"),
+		...(devices.length ? devices.map((d) => h("div", { class: "row" }, h("span", { class: "grow" }, `${d.name} · signed in ${new Date(d.created).toLocaleDateString()}`),
+			small("Sign out", async () => { box.close(); await plain(() => client.RevokeUserDevice({ userId: p.id, deviceId: d.id }), "Not signed out", "That device is signed out."); }))) : [h("p", { class: "muted" }, "No device signed in.")]),
+	];
+	const actions: Node[] = [];
+	if (p.role === "bot") actions.push(small("Issue a token…", () => { box.close(); void issueToken(p); }));
+	else actions.push(small("Set a password…", async () => {
+		box.close();
+		const secrets = await askSecrets("A password for @" + p.handle, ["New password", "Again"], ["new-password", "new-password"]);
+		if (!secrets) return;
+		if (secrets[0] !== secrets[1]) { toast("The two were not the same."); return; }
+		await sensitive((reauth) => client.SetUserPassword({ userId: p.id, new: secrets[0], reauth }), "Password not set", `@${p.handle}'s password is set.`);
+	}));
+	if (p.id !== model.state?.me.id) actions.push(small(p.deactivated ? "Reactivate" : "Deactivate…", async () => {
+		box.close();
+		const off = !p.deactivated;
+		if (off && !confirm(`Deactivate @${p.handle}? Every device of theirs is signed out at once, and they cannot sign in until reactivated.`)) return;
+		const change = (reauth?: string) => client.UpdateUser({ id: p.id, deactivated: off, reauth });
+		if (off && (p.role === "admin" || p.role === "owner") ? await sensitive(change, "Not changed") : await plain(() => change(), "Not changed")) redrawAdmin();
+	}));
+	body.push(h("div", { class: "row" }, ...actions));
+	const saveRole = async () => {
+		const chosen = role.value;
+		box.close();
+		if (chosen === p.role) return;
+		const change = (reauth?: string) => client.UpdateUser({ id: p.id, role: chosen, reauth });
+		const sensitiveRole = ["admin", "owner"].includes(chosen) || ["admin", "owner"].includes(p.role);
+		if (sensitiveRole ? await sensitive(change, "Role not changed", `@${p.handle} is ${roleName(chosen)} now.`) : await plain(() => change(), "Role not changed", `@${p.handle} is ${roleName(chosen)} now.`)) redrawAdmin();
+	};
+	const box = dialog(p.name || "@" + p.handle, body, [{ label: "Close", run: () => box.close() }, { label: "Save role", primary: true, run: () => void saveRole() }]);
+	box.classList.add("settings", "person");
+	role.focus();
+}
+
+// --- Invites
+
+async function adminInvites(into: HTMLElement): Promise<void> {
+	const role = h("select", { id: "invite-role", "aria-label": "Role" }, h("option", { value: "member" }, "Member"), h("option", { value: "guest" }, "Guest"), h("option", { value: "admin" }, "Admin"));
+	const length = h("select", { id: "invite-length", "aria-label": "Good for" }, h("option", { value: "1" }, "1 day"), h("option", { value: "7", selected: true }, "7 days"), h("option", { value: "30" }, "30 days"));
+	const uses = h("input", { type: "number", id: "invite-uses", min: 1, value: 1, "aria-label": "Uses" });
+	const handle = h("input", { type: "text", id: "invite-for", placeholder: "their handle (optional, one use)", "aria-label": "Handle" });
+	const create = async () => {
+		const input = { role: role.value, expires: Number(length.value) * 24 * 60 * minute, uses: Number(uses.value) || 1, handle: handle.value.trim().replace(/^@/, "") || undefined };
+		let made: InviteCreated | undefined;
+		const change = async (reauth?: string) => { made = await client.CreateInvite({ ...input, reauth }); };
+		if (input.role === "admin" ? await sensitive(change, "No invite made") : await plain(() => change(), "No invite made")) {
+			shownOnce("Invite code", `Give this code to the person (${roleName(made!.invite.role)}, ${made!.invite.uses} use(s), until ${new Date(made!.invite.expires).toLocaleString()}). It is shown only now; they redeem it on the sign-in screen with I have an invite….`, made!.code);
+			redrawAdmin();
+		}
+	};
+	into.append(h("p", { class: "muted" }, "People come in by invite: a code, shown once, that makes their account on the sign-in screen. Tokens stay for bots (Agents)."),
+		h("div", { class: "admin-form" }, h("label", {}, "Role ", role), h("label", {}, "Good for ", length), h("label", {}, "Uses ", uses), h("label", {}, "Handle ", handle),
+			h("button", { class: "primary", id: "invite-create", onclick: () => void create() }, "Create invite")));
+	const invites = (await client.Invites()) ?? [];
+	const now = Date.now();
+	rowsOf(into, invites.map((i) => {
+		const until = new Date(i.expires).getTime();
+		const state = i.revoked ? "revoked" : i.used >= i.uses ? "spent" : until <= now ? "expired" : `${i.used}/${i.uses} used, until ${new Date(i.expires).toLocaleString()}`;
+		const open = !i.revoked && i.used < i.uses && until > now;
+		return adminRow(roleName(i.role) + (i.handle ? " · @" + i.handle : ""), state,
+			open ? small("Revoke", async () => { if (await plain(() => client.RevokeInvite(i.id), "Not revoked", "The invite is revoked.")) redrawAdmin(); }) : null);
+	}), "No invites yet.");
+}
+
+// --- Roles
+
+function adminRoles(into: HTMLElement): void {
+	const count = new Map<string, number>();
+	for (const u of model.state?.users ?? []) count.set(u.role, (count.get(u.role) ?? 0) + 1);
+	const roles: [string, string][] = [["owner", "Everything an admin does; makes or unmakes owners; imports."], ["admin", "Manages people, invites, channels, groups, bridges and the org; deletes any message."],
+		["member", "Joins public channels, makes channels and direct messages."], ["guest", "Sees only the channels they are added to, and their people."],
+		["bot", "An agent: signs in with a token, over MCP or the API."], ["contact", "A bridged platform's person: never signs in."]];
+	into.append(h("p", { class: "muted" }, "The roles are fixed; People changes who holds which."));
+	rowsOf(into, roles.map(([r, does]) => adminRow(`${roleName(r)} (${count.get(r) ?? 0})`, does)), "");
+}
+
+// --- Groups
+
+function adminGroups(into: HTMLElement): void {
+	into.append(h("div", { class: "row" }, small("New group…", async () => {
+		const name = await ask("New group", "name");
+		if (name && await plain(() => client.CreateGroup({ name }), "No group made", name + " is made.")) setTimeout(redrawAdmin, 300);
+	})));
+	const groups = model.state?.groups ?? [];
+	rowsOf(into, groups.map((g) => {
+		const n = channels().filter((c) => c.groupId === g.id).length;
+		return adminRow(g.name, `${n} ${n === 1 ? "channel" : "channels"}${g.description ? " · " + g.description : ""}`,
+			small("Rename", async () => { const name = await ask("Rename " + g.name, "name", g.name); if (name && await plain(() => client.UpdateGroup({ id: g.id, name }), "Not renamed", "Renamed.")) setTimeout(redrawAdmin, 300); }),
+			small("Delete", async () => { if (confirm(`Delete ${g.name}? Its channels move to the top level.`) && await plain(() => client.DeleteGroup(g.id), "Not deleted", g.name + " is deleted.")) setTimeout(redrawAdmin, 300); }));
+	}), "No groups yet. A group gathers channels under its name in everyone's sidebar.");
+}
+
+// --- Channels
+
+async function adminChannels(into: HTMLElement): Promise<void> {
+	into.append(h("p", { class: "muted" }, "Every channel, private and archived ones too. A channel's own settings are in its Settings."));
+	const entries = (await client.Directory({ all: true, archived: true, limit: 1000 })) ?? [];
+	rowsOf(into, entries.map((e) => {
+		const bits = [`${e.members} ${e.members === 1 ? "member" : "members"}`, e.channel.private && "private", e.channel.archived && "archived", e.channel.bridge && "bridged"].filter(Boolean);
+		const deletable = e.channel.name.toLowerCase() !== "general" && !e.channel.bridge;
+		return adminRow("#" + e.channel.name, bits.join(" · "), deletable ? small("Delete…", () => deleteChannel(e.channel.id, e.channel.name), { "data-channel": e.channel.name }) : null);
+	}), "No channels yet.");
+}
+
+// deleteChannel deletes a channel for everyone, once its name is typed back
+// and the password asked again.
+function deleteChannel(id: string, name: string): void {
+	const typed = h("input", { type: "text", id: "delete-name", placeholder: name, "aria-label": "Type the channel's name to confirm" });
+	const remove = async () => {
+		if (typed.value.trim().replace(/^#/, "") !== name) { toast(`Type the channel's name, ${name}, to delete it.`); return; }
+		box.close();
+		if (await sensitive((reauth) => client.DeleteChannel({ id, reauth }), "Not deleted", `#${name} is deleted.`)) redrawAdmin();
+	};
+	typed.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void remove(); } });
+	const box = dialog(`Delete #${name}?`, [h("p", { class: "danger" }, `Every message, topic, thread, reaction and file of #${name} goes from the server for everyone. It can't be undone; archiving keeps it read-only instead.`),
+		h("label", {}, "Type its name to confirm", typed)], [{ label: "Cancel", run: () => box.close() }, { label: `Delete #${name}`, primary: true, run: () => void remove() }]);
+	box.classList.add("settings", "danger");
+	typed.focus();
+}
+
+// --- Bridges
+
+function bridgeState(b: Bridge): string {
+	if (b.state === "paused") return "⏸ Paused";
+	if (b.state === "failing") return "● Failing: " + (b.lastError ?? "");
+	if (b.state === "retrying") return "● Retrying: " + (b.lastError ?? "");
+	return "● Working" + (b.lastRead ? " · read " + new Date(b.lastRead).toLocaleTimeString() : "");
+}
+
+async function adminBridges(into: HTMLElement): Promise<void> {
+	const [bridges, connectors, entries] = await Promise.all([client.Bridges(), client.Connectors(), client.Directory({ all: true, archived: true, limit: 1000 })]);
+	const names = new Map((entries ?? []).map((e) => [e.channel.id, e.channel.name]));
+	into.append(h("p", { class: "muted" }, "A bridged channel follows an account on another platform: its posts are topics here, a public reply goes back there."),
+		h("div", { class: "row" }, small("New bridge…", () => bridgeEditor(connectors ?? [], null, names), { id: "bridge-new" })));
+	rowsOf(into, (bridges ?? []).map((b) => {
+		const card = h("div", { class: "bridge-card state-" + b.state, "data-bridge": names.get(b.channelId) ?? b.channelId },
+			h("div", { class: "title" }, `#${names.get(b.channelId) ?? b.channelId} ⇄ ${b.connector.replace(/^bridge-/, "")}`, h("span", { class: "state" }, bridgeState(b))),
+			h("div", { class: "muted" }, `${b.publicDefault ? "replies public by default" : "internal notes by default"} · ${b.queued ?? 0} waiting · ${b.failed ?? 0} failed`),
+			h("div", { class: "row" },
+				small("Edit…", () => bridgeEditor(connectors ?? [], b, names)),
+				small(b.state === "paused" ? "Resume" : "Pause", async () => { if (await plain(() => client.PauseBridge({ id: b.id, paused: b.state !== "paused" }), "Not changed")) redrawAdmin(); }),
+				small("Retry", async () => { if (await plain(() => client.RetryBridge(b.id), "Not retried", "Started again.")) redrawAdmin(); }),
+				small("Test", () => testBridge({ id: b.id }))));
+		return card;
+	}), "No bridges yet. Bridge a channel to Mastodon, Bluesky or a web feed.");
+}
+
+async function testBridge(test: BridgeTest): Promise<void> {
+	toast("Testing…");
+	try {
+		const tested = await client.TestBridge(test);
+		toast(`Working: ${tested.platform}, ${tested.events} ${tested.events === 1 ? "event" : "events"} read.`);
+	} catch (error) { toast("Not working: " + reason(error)); }
+}
+
+// bridgeEditor adds a bridge (editing null) or edits one: the platform
+// (fixed once saved), its form (credentials write-only: blank keeps
+// them), the channel, replies public or internal by default.
+function bridgeEditor(connectors: Connector[], editing: Bridge | null, names: Map<string, string>): void {
+	if (!editing && !connectors.length) { toast("This server found no connectors (bridge-* programs beside it)."); return; }
+	const platform = h("select", { id: "bridge-platform", "aria-label": "Platform", disabled: !!editing },
+		...(editing ? [{ name: editing.connector, platform: editing.connector } as Connector] : connectors).map((c) => h("option", { value: c.name }, c.platform || c.name)));
+	const form = h("div", { class: "bridge-form" });
+	const channelSelect = h("select", { id: "bridge-channel", "aria-label": "Channel" }, h("option", { value: "" }, "A new channel…"),
+		...channels().filter((c) => !c.direct && (!c.bridge || c.id === editing?.channelId)).map((c) => h("option", { value: c.id, selected: c.id === editing?.channelId }, "#" + c.name)));
+	if (editing && !channels().some((c) => c.id === editing.channelId)) channelSelect.append(h("option", { value: editing.channelId, selected: true }, "#" + (names.get(editing.channelId) ?? editing.channelId)));
+	const newName = h("input", { type: "text", id: "bridge-new-channel", placeholder: "the new channel's name", "aria-label": "New channel's name" });
+	const publicDefault = h("select", { id: "bridge-default", "aria-label": "Replies by default" }, h("option", { value: "" }, "Internal notes (support)"), h("option", { value: "1", selected: !!editing?.publicDefault }, "Public (marketing)"));
+	let ref = "";
+	const connector = () => connectors.find((c) => c.name === platform.value) ?? { name: platform.value, fields: [] } as Connector;
+	let inputs: { field: ConnectorField; input: HTMLInputElement }[] = [];
+	const drawForm = () => {
+		const c = connector();
+		const fields = c.fields?.length ? c.fields : [{ key: "", label: "Settings (k=v,k=v)", kind: "text" } as ConnectorField];
+		inputs = fields.map((field) => {
+			const kept = field.credential && editing?.credentials?.includes(field.key);
+			const input = h("input", { type: field.kind === "secret" ? "password" : field.kind === "number" ? "number" : "text", "data-key": field.key || "settings",
+				placeholder: kept ? "set · type to replace" : field.help ?? "", autocomplete: "off",
+				value: field.credential ? "" : field.key ? (editing?.settings?.[field.key] ?? (editing ? "" : field.default ?? "")) : Object.entries(editing?.settings ?? {}).map(([k, v]) => `${k}=${v}`).join(",") });
+			return { field, input };
+		});
+		form.replaceChildren(...(c.help ? [h("p", { class: "muted" }, c.help)] : []),
+			...inputs.map(({ field, input }) => h("label", { class: field.advanced ? "advanced" : "" }, field.label + (field.required ? " *" : "") + (field.credential ? " (secret)" : ""), input)));
+		authorize.hidden = !c.oauth;
+	};
+	const collect = () => {
+		const settings: Record<string, string> = {}, credentials: Record<string, string> = {};
+		let missing = "";
+		for (const { field, input } of inputs) {
+			const value = input.value.trim();
+			if (!field.key) { for (const pair of value.split(",")) { const at = pair.indexOf("="); if (at > 0) settings[pair.slice(0, at).trim()] = pair.slice(at + 1); } continue; }
+			if (field.credential) { if (value) credentials[field.key] = value; else if (field.required && !editing?.credentials?.includes(field.key)) missing = field.label; continue; }
+			if (value) settings[field.key] = value; else if (field.required) missing = field.label;
+		}
+		return { settings, credentials: Object.keys(credentials).length ? credentials : undefined, missing };
+	};
+	const authorize = h("button", { class: "action", id: "bridge-authorize", hidden: true, onclick: () => void (async () => {
+		const { settings } = collect();
+		await sensitive(async (reauth) => {
+			const start = await client.StartBridgeAuthorize({ connector: platform.value, settings, reauth });
+			window.open(start.url, "_blank", "noopener");
+			toast("Allow the app in the page that opened; then Save.");
+			ref = (await client.FinishBridgeAuthorize()).ref;
+		}, "Not authorized", "Authorized: Save keeps it.");
+	})() }, "Authorize in the browser…");
+	platform.addEventListener("change", drawForm);
+	const save = async () => {
+		const { settings, credentials, missing } = collect();
+		if (missing && !ref) { toast(missing + " is needed."); return; }
+		const pick = channelSelect.value, name = newName.value.trim().replace(/^#/, "");
+		if (!pick && !name) { toast("Pick a channel, or name the new one."); return; }
+		box.close();
+		let channelId = pick;
+		const change = async (reauth?: string) => {
+			if (!channelId) channelId = (await client.CreateChannel({ name })).id;
+			if (!editing) return client.AddBridge({ channelId, connector: platform.value, settings, credentials, credentialsRef: ref || undefined, publicDefault: publicDefault.value === "1", reauth });
+			return client.UpdateBridge({ id: editing.id, settings, credentials, credentialsRef: ref || undefined, publicDefault: publicDefault.value === "1", reauth,
+				channelId: channelId !== editing.channelId ? channelId : undefined });
+		};
+		const needs = !!credentials || !!ref || (!!editing && (editing.credentials ?? []).length > 0);
+		if (needs ? await sensitive(change, "Not saved", "The bridge is saved.") : await plain(() => change(), "Not saved", "The bridge is saved.")) redrawAdmin();
+	};
+	const test = () => {
+		const { settings, credentials } = collect();
+		void testBridge(editing ? { id: editing.id, settings, credentials, credentialsRef: ref || undefined, reauth: grant?.token } : { connector: platform.value, settings, credentials, credentialsRef: ref || undefined });
+	};
+	const buttons: { label: string; primary?: boolean; run: () => void }[] = [{ label: "Cancel", run: () => box.close() }, { label: "Test", run: test }];
+	if (editing) buttons.push({ label: "Remove…", run: () => {
+		if (!confirm("Remove the bridge? The channel stays with its history; nothing more comes from or goes to the platform; the messages waiting to go are dropped.")) return;
+		box.close();
+		void plain(() => client.RemoveBridge(editing.id), "Not removed", "The bridge is removed.").then((ok) => { if (ok) redrawAdmin(); });
+	} });
+	buttons.push({ label: "Save", primary: true, run: () => void save() });
+	const box = dialog(editing ? `Bridge of #${names.get(editing.channelId) ?? ""}` : "New bridge", [h("label", {}, "Platform", platform), form, authorize,
+		h("label", {}, "Channel", channelSelect), h("label", {}, "New channel", newName), h("label", {}, "Replies by default", publicDefault)], buttons);
+	box.classList.add("settings", "bridge-editor");
+	drawForm();
+	(inputs[0]?.input ?? platform).focus();
+}
+
+// --- Imports
+
+function adminImports(into: HTMLElement): void {
+	if (model.state?.me.role !== "owner") { into.append(h("p", { class: "muted" }, "Imports are the owners': they bring people, channels and messages in at once.")); return; }
+	const kind = h("select", { id: "import-kind", "aria-label": "From" }, h("option", { value: "slack" }, "Slack (its export's zip)"), h("option", { value: "mattermost" }, "Mattermost (mmctl's zip, or its .jsonl)"),
+		h("option", { value: "zulip" }, "Zulip (its export's .tar.gz)"));
+	const file = h("input", { type: "file", id: "import-file", "aria-label": "The export" });
+	const upload = async () => {
+		const chosen = file.files?.[0];
+		if (!chosen) { toast("Choose the export's file."); return; }
+		let preview: ImportPreview | undefined;
+		if (!await sensitive(async (reauth) => { preview = await client.Import({ kind: kind.value, name: chosen.name, reauth }, chosen.stream() as ReadableStream<Uint8Array>); }, "Not uploaded")) return;
+		const p = preview!;
+		if (!confirm(`Import ${p.name}? It holds ${p.users} people (${p.newUsers} new), ${p.channels} channels (${p.newChannels} new) and ${p.messages} messages. Running it again imports nothing twice.`)) return;
+		let imported: Imported | undefined;
+		if (await sensitive(async (reauth) => { imported = await client.RunImport({ id: p.id, reauth }); }, "Not imported")) {
+			toast(`Imported: ${imported!.users} people, ${imported!.channels} channels, ${imported!.messages} messages.`);
+		}
+	};
+	into.append(h("p", { class: "muted" }, "Bring an export in: its people (matched by handle; invite the new ones after), channels and messages. The file is uploaded to the server; a preview comes first."),
+		h("div", { class: "admin-form" }, h("label", {}, "From ", kind), h("label", {}, "The export ", file), h("button", { class: "primary", onclick: () => void upload() }, "Upload")));
+}
+
+// --- Agents
+
+async function adminAgents(into: HTMLElement): Promise<void> {
+	into.append(h("p", { class: "muted" }, "Agents are bots: they sign in with a token over MCP or the API, and post as themselves."),
+		h("div", { class: "row" }, small("New agent…", newAgent, { id: "agent-new" })));
+	const bots = ((await client.People()) ?? []).filter((p) => p.role === "bot");
+	rowsOf(into, bots.map((p) => adminRow(`${p.name} · @${p.handle}`, `${p.devices} ${p.devices === 1 ? "token" : "tokens"} · ${personStatus(p)}`,
+		small("Issue a token…", () => issueToken(p)), small("Tokens…", () => managePerson(p)))), "No agents yet.");
+}
+
+function newAgent(): void {
+	const handle = h("input", { type: "text", id: "agent-handle", placeholder: "handle", "aria-label": "Handle" });
+	const name = h("input", { type: "text", id: "agent-name", placeholder: "name", "aria-label": "Name" });
+	const create = async () => {
+		const input = { handle: handle.value.trim().replace(/^@/, ""), name: name.value.trim() || undefined, device: "agent" };
+		if (!input.handle) { toast("An agent needs a handle."); return; }
+		box.close();
+		let added: BotAdded | undefined;
+		if (await sensitive(async (reauth) => { added = await client.AddBot({ ...input, reauth }); }, "No agent made")) { await showToken(added!.user.handle, added!.token); redrawAdmin(); }
+	};
+	name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } });
+	const box = dialog("New agent", [h("label", {}, "Handle", handle), h("label", {}, "Name", name)], [{ label: "Cancel", run: () => box.close() }, { label: "Create", primary: true, run: () => void create() }]);
+	box.classList.add("settings");
+	handle.focus();
+}
+
+async function issueToken(p: Person): Promise<void> {
+	let token = "";
+	if (await sensitive(async (reauth) => { token = await client.IssueToken({ userId: p.id, device: "agent", reauth }); }, "No token issued")) await showToken(p.handle, token);
+}
+
+// showToken shows an agent's token once, with the line that adds it to
+// Claude Code when the server serves MCP.
+async function showToken(handle: string, token: string): Promise<void> {
+	let line = "";
+	try {
+		const info = await client.ServerInfo();
+		if (info.mcp && info.mcp !== "off") line = `claude mcp add --transport http chat ${info.mcp} --header "Authorization: Bearer ${token}"`;
+	} catch { /* no line then */ }
+	shownOnce("Token for @" + handle, "The agent signs in with this token. It is shown only now.", token, line);
+}
+
+// --- Server
+
+async function adminServer(into: HTMLElement): Promise<void> {
+	const info = await client.ServerInfo();
+	const org = model.state!.org;
+	const name = h("input", { type: "text", id: "org-name", value: org.name, "aria-label": "Org name" });
+	const edit = h("input", { type: "number", id: "org-edit", min: 0, value: Math.round((org.editLimit ?? 0) / minute), "aria-label": "Edits allowed for, minutes" });
+	const remove = h("input", { type: "number", id: "org-delete", min: 0, value: Math.round((org.deleteLimit ?? 0) / minute), "aria-label": "Deletes allowed for, minutes" });
+	const save = async () => {
+		const update = { name: name.value.trim(), editLimit: Number(edit.value) * minute, deleteLimit: Number(remove.value) * minute };
+		await plain(() => client.UpdateOrg(update), "Not saved", "Saved.");
+	};
+	const facts: [string, string][] = [["Version", info.version], ["Largest file", `${info.maxFileMiB} MiB`], ["Events kept for", `${Math.round(info.keepEvents / 3600e9)} hours`],
+		["Sign-in providers", (info.providers ?? []).join(", ") || "none"], ["Passkeys", info.passkeys ? "on " + (info.passkeysId ?? "") : "off"],
+		["MCP (agents)", info.mcp || "off"], ["Connectors", (info.connectors ?? []).join(", ") || "none"]];
+	into.append(h("div", { class: "admin-form" }, h("label", {}, "Org name ", name), h("label", {}, "Edits allowed for, minutes (0: always) ", edit),
+		h("label", {}, "Deletes allowed for, minutes (0: always) ", remove), h("button", { class: "primary", id: "org-save", onclick: () => void save() }, "Save")),
+		h("h4", {}, "Set in the server's settings file"), h("dl", { class: "facts" }, ...facts.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])));
 }
 
 // --- the session
