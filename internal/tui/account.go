@@ -79,10 +79,14 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	summary := widgets.NewLabel(strings.Join(lines, "\n"))
 	summary.SetWrap(true)
 	first := widgets.NewButton("Name…", then(thisRef.changeName))
-	rows := []ui.Widget{summary,
-		ui.Row(first, widgets.NewButton("Password…", then(func() { thisRef.changePassword(methods) })),
-			widgets.NewButton("Two-step…", then(func() { thisRef.twoStep(methods) }))),
+	top := []ui.Widget{first}
+	if me.Role.Admin() {
+		// Admin, next to Name… (Tab, Enter: no key of its own until the owner picks one).
+		top = append(top, widgets.NewButton("Admin…", then(thisRef.showAdmin)))
 	}
+	top = append(top, widgets.NewButton("Password…", then(func() { thisRef.changePassword(methods) })),
+		widgets.NewButton("Two-step…", then(func() { thisRef.twoStep(methods) })))
+	rows := []ui.Widget{summary, ui.Row(top...)}
 	more := []ui.Widget{widgets.NewButton("Devices…", then(thisRef.showDevices))}
 	if len(methods.Providers) > 0 {
 		more = append(more, widgets.NewButton("Providers…", then(func() { thisRef.showProviders(methods) })))

@@ -48,6 +48,7 @@ type TUI struct {
 	public   map[string]bool            // bridged channels' composer: public replies (else internal notes), switched with Ctrl+P
 	pending  []chatapi.File             // files uploaded for the next message
 	seen     map[string]chatapi.Message // messages read so far: a thread's root, shown above its replies
+	grant    chatapi.ReauthGrant        // Admin's re-authentication, kept while it holds
 
 	entries      []entry
 	topicEntries []topicEntry

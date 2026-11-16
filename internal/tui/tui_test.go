@@ -11,11 +11,15 @@ import (
 	"github.com/codemodify/comms-chat-team/bridgeapi"
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/bridges"
+	"github.com/codemodify/comms-chat-team/internal/bridges/fake"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/server"
 	client "goframework.io/app-plugin/client"
+	spec "goframework.io/app-spec"
 	"goframework.io/app-spec/kit/clienthost"
+	"goframework.io/app-spec/kit/pluginhost"
 	"goframework.io/app-spec/protocol"
 	password "goframework.io/auth-password"
 	"goframework.io/terminal-ui/uitest"
@@ -70,7 +74,15 @@ func newStackWith(t *testing.T, signedOut bool) *stack {
 	}
 
 	address := "unix://" + filepath.ToSlash(filepath.Join(t.TempDir(), "s.sock"))
-	served := server.New(c)
+	// The bridges: the fake connector, compiled in (Admin › Bridges).
+	plugins := pluginhost.NewPlugins(spec.PluginsConfig{Plugins: []spec.Plugin{{Name: fake.Name, InProcess: fake.Definition(), Required: true}}})
+	if err := plugins.Start(ctx, protocol.Info{Name: "server", Version: "test"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { plugins.Stop(context.Background()) })
+	host := bridges.New(c, bridges.PluginOpener{Named: func(name string) protocol.Opener { return plugins.Named(name) }, List: plugins.Names,
+		Caller: func(name string) protocol.Caller { return plugins.Named(name) }}, nil)
+	served := server.NewWith(c, server.Options{Bridges: host, Info: chatapi.ServerInfo{Version: "test", MCP: "http://127.0.0.1:7483/mcp"}})
 	live := served.Live()
 	clients := clienthost.NewClients(clienthost.ClientsConfig{Listen: []string{address}, Admit: server.Admit(c), Kept: server.Kept(c),
 		Connected: live.Connected, Disconnected: live.Disconnected},

@@ -68,11 +68,14 @@ func newSignInScreen(tui *TUI) *signInScreen {
 	thisRef.codeRow.SetHidden(true)
 	heading := widgets.NewLabel("Sign in to comms-chat-team")
 	heading.SetTone(widgets.ToneAccent)
-	help := widgets.NewLabel("The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, or with a token your server's admin gave you.")
+	help := widgets.NewLabel("The client daemon is not signed in to a team server. Sign in with your handle and password, through a provider your server offers, with an invite's code (your account made), or with a token your server's admin gave you.")
 	help.SetWrap(true)
 	token := widgets.NewButton("Use a token…", thisRef.askToken)
+	invite := widgets.NewButton("I have an invite…", thisRef.askInvite)
+	buttons := ui.Row(thisRef.signIn, token, invite)
+	buttons.SetGap(1)
 	thisRef.root = ui.Column(heading, help, field("Server", thisRef.server), field("Handle", thisRef.handle), field("Password", thisRef.secret),
-		thisRef.codeRow, ui.Row(thisRef.signIn, token), thisRef.providers, thisRef.passkeys, thisRef.message)
+		thisRef.codeRow, buttons, thisRef.providers, thisRef.passkeys, thisRef.message)
 	thisRef.root.SetGap(1)
 	return thisRef
 }
@@ -264,4 +267,57 @@ func (thisRef *signInScreen) askToken() {
 			return err
 		})
 	})
+}
+
+// askInvite makes the person's account from an invite's code: the code, the
+// handle and name they pick (the invite may give the handle), a password
+// twice; then signs it in.
+func (thisRef *signInScreen) askInvite() {
+	server := strings.TrimSpace(thisRef.server.Text())
+	if server == "" {
+		thisRef.say("Give the server first.", widgets.ToneWarning)
+		thisRef.server.Focus()
+		return
+	}
+	code := widgets.NewInput("cct-inv-… (from an admin)")
+	handle := widgets.NewInput("your handle (unless the invite gives one)")
+	name := widgets.NewInput("your name")
+	password := widgets.NewSecretInput("a password, 8 characters at least")
+	again := widgets.NewSecretInput("the password again")
+	inputs := []ui.Widget{code, handle, name, password, again}
+	for _, input := range inputs {
+		input.(interface{ SetWidth(ui.Dimension) }).SetWidth(ui.Cells(52))
+	}
+	var dialog *widgets.Dialog
+	submit := func() {
+		first, second := password.Bytes(), again.Bytes()
+		same := string(first) == string(second)
+		secret := string(first)
+		clear(first)
+		clear(second)
+		password.Wipe()
+		again.Wipe()
+		if !same {
+			widgets.Notify(thisRef.tui.app, "The two passwords were not the same.", widgets.Failure)
+			return
+		}
+		in := clientapi.SignIn{Server: server, Invite: strings.TrimSpace(code.Text()), Handle: strings.TrimPrefix(strings.TrimSpace(handle.Text()), "@"),
+			Name: strings.TrimSpace(name.Text()), Password: secret}
+		dialog.Close()
+		thisRef.run("Making your account…", func(ctx context.Context) error {
+			_, err := thisRef.tui.client.SignIn(ctx, in)
+			return err
+		})
+	}
+	code.OnSubmit(func(string) { handle.Focus() })
+	handle.OnSubmit(func(string) { name.Focus() })
+	name.OnSubmit(func(string) { password.Focus() })
+	password.OnSubmit(func() { again.Focus() })
+	again.OnSubmit(submit)
+	ok := widgets.NewButton("Make my account", submit)
+	ok.SetPrimary(true)
+	content := ui.Column(inputs...)
+	content.SetGap(1)
+	dialog = widgets.ShowDialog(thisRef.tui.app, "I have an invite", content, widgets.NewButton("Cancel", func() { dialog.Close() }), ok)
+	code.Focus()
 }
