@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"strings"
-
 	"github.com/codemodify/comms-chat-team/chatapi"
 	widgets "goframework.io/desktop-ui-widgets"
 	"goframework.io/desktop-ui/platform"
@@ -58,16 +56,18 @@ func presenceColor(p style.Palette, state chatapi.PresenceState) (paint2d.Color,
 	return p.TextMuted, false
 }
 
-// drawAvatar paints a round avatar of initials on the user's colour in box,
+// drawAvatar paints a round avatar of initials on the colour of key (the
+// user's ID; desktop-ui-widgets' AvatarColor and Initials, R273) in box, for
+// a row a list paints,
 // with a presence dot at its lower right when state is known ("" draws
 // none); ground is what the dot's ring is cut from.
-func drawAvatar(ctx *paint2d.Context, lk style.LookAndFeel, box paint2d.Rect, name, colour string, state chatapi.PresenceState, ground paint2d.Color) {
+func drawAvatar(ctx *paint2d.Context, lk style.LookAndFeel, box paint2d.Rect, name, key string, state chatapi.PresenceState, ground paint2d.Color) {
 	palette := lk.Palette()
 	r := box.Dx() / 2
 	centre := paint2d.Pt(box.Min.X+r, box.Min.Y+r)
-	ctx.DrawCircle(centre, r, paint2d.Fill(parseColor(colour, palette.Accent)))
+	ctx.DrawCircle(centre, r, paint2d.Fill(widgets.AvatarColor(key)))
 	f := face(lk, style.WeightBold, max(0.62, box.Dx()/style.Dip(lk, 46)))
-	mark := initials(name)
+	mark := widgets.Initials(name)
 	f.Draw(ctx, mark, paint2d.Pt(centre.X-f.Advance(mark)/2, centre.Y-f.Height()/2), paint2d.RGB(1, 1, 1))
 	if state == "" {
 		return
@@ -99,53 +99,6 @@ func drawPill(ctx *paint2d.Context, lk style.LookAndFeel, right, mid float32, te
 	ctx.DrawRoundRect(box, h/2, h/2, paint2d.Fill(fill))
 	f.Draw(ctx, text, paint2d.Pt(box.Min.X+(w-f.Advance(text))/2, mid-f.Height()/2), ink)
 	return w
-}
-
-// initials is the one or two letters drawn in an avatar.
-func initials(name string) string {
-	fields := strings.Fields(strings.TrimPrefix(name, "@"))
-	if len(fields) == 0 {
-		return "?"
-	}
-	out := strings.ToUpper(string([]rune(fields[0])[:1]))
-	if len(fields) > 1 {
-		out += strings.ToUpper(string([]rune(fields[1])[:1]))
-	}
-	return out
-}
-
-func parseColor(hex string, fallback paint2d.Color) paint2d.Color {
-	if len(hex) != 7 || hex[0] != '#' {
-		return fallback
-	}
-	var rgb [3]float32
-	for i := range rgb {
-		var v int
-		for _, c := range hex[1+2*i : 3+2*i] {
-			v *= 16
-			switch {
-			case c >= '0' && c <= '9':
-				v += int(c - '0')
-			case c >= 'a' && c <= 'f':
-				v += int(c-'a') + 10
-			default:
-				return fallback
-			}
-		}
-		rgb[i] = float32(v) / 255
-	}
-	return paint2d.RGB(rgb[0], rgb[1], rgb[2])
-}
-
-var avatarColors = []string{"#e01e5a", "#2eb67d", "#c48a1a", "#1e88c7", "#4a154b", "#1264a3", "#d4691e", "#5b9a68"}
-
-// avatarColor is a user's colour: the same on every machine, from the ID.
-func avatarColor(id string) string {
-	var sum uint32
-	for _, c := range id {
-		sum = sum*31 + uint32(c)
-	}
-	return avatarColors[sum%uint32(len(avatarColors))]
 }
 
 // inset is r with dx taken off each side and dy off the top and bottom.

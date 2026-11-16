@@ -154,7 +154,22 @@ func (thisRef *GUI) bridgeForm(connectors []chatapi.Connector, editing *chatapi.
 		}
 		names = append(names, name)
 	}
-	platformChoice := widgets.NewSegmented(names, at, nil)
+	var cards []widgets.Choice
+	for i, c := range connectors {
+		icon, line := style.IconGlobe, c.Help
+		if c.ReadOnly {
+			icon = style.IconFeed
+		}
+		if line == "" {
+			line = c.Name
+		}
+		if len([]rune(line)) > 60 {
+			line = string([]rune(line)[:59]) + "…"
+		}
+		cards = append(cards, widgets.Choice{Icon: icon, Title: names[i], Line: line})
+	}
+	platformChoice := widgets.NewChoiceCards(cards, at, nil)
+	platformChoice.Columns = min(3, len(cards))
 	platformChoice.SetAccessibleName("Platform")
 	if editing != nil {
 		platformChoice.SetEnabled(false)

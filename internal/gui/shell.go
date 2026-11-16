@@ -66,7 +66,6 @@ type shell struct {
 
 	channelList *widgets.ListView
 	rows        []sideRow
-	side        *sideList
 	me          *meCard
 
 	split   *widgets.Splitter
@@ -100,7 +99,7 @@ func (thisRef *GUI) buildShell() {
 	thisRef.search = widgets.NewTextField("", "Search", nil)
 	thisRef.search.SetAccessibleName("Search")
 	thisRef.search.OnSubmit = func(text string) { thisRef.runSearch(text) }
-	thisRef.adminButton = widgets.NewIconButton(style.IconKey, "Admin: people, invites, groups, channels, bridges, imports, agents, the server", thisRef.openAdmin)
+	thisRef.adminButton = widgets.NewIconButton(style.IconShield, "Admin: people, invites, groups, channels, bridges, imports, agents, the server", thisRef.openAdmin)
 	thisRef.adminButton.SetVisible(false)
 	thisRef.me = newMeCard(thisRef)
 	thisRef.gear = widgets.NewIconButton(style.IconSettings, "Settings (Ctrl+,)", func() { thisRef.openSettings("") })
@@ -202,7 +201,7 @@ func (thisRef *GUI) togglePanel(p panel) {
 // search results or Browse, a topic.
 func (thisRef *GUI) back() bool {
 	switch {
-	case thisRef.pop != nil && !thisRef.pop.closed:
+	case thisRef.pop != nil && thisRef.pop.IsOpen():
 		thisRef.pop.close()
 	case thisRef.adminOpen:
 		thisRef.closeAdmin()
@@ -286,7 +285,7 @@ func (thisRef *GUI) switcher() {
 			continue
 		}
 		id := c.ID
-		item := widgets.PaletteItem{Title: "# " + c.Name, Detail: c.Purpose, Icon: style.IconComment, Run: func() { thisRef.openChannel(id); thisRef.composer.RequestFocus() }}
+		item := widgets.PaletteItem{Title: "# " + c.Name, Detail: c.Purpose, Icon: style.IconHash, Run: func() { thisRef.openChannel(id); thisRef.composer.RequestFocus() }}
 		if c.Private {
 			item.Icon = style.IconLock
 		}

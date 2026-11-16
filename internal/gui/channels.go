@@ -93,9 +93,9 @@ func (thisRef *GUI) newChannel(groupID string) {
 	who.OnChange = func(i int) {
 		whoLine.SetText([...]string{"Public: anyone in the org can browse and join it.", "Private: only the people added see it."}[i])
 	}
-	mode := widgets.NewRadioGroup([]string{
-		"Threads · messages flow; any message can start a thread",
-		"Topics · every message belongs to a named topic, like a ticket",
+	mode := widgets.NewChoiceCards([]widgets.Choice{
+		{Icon: style.IconThreads, Title: "Threads", Line: "Messages flow; any message can start a thread."},
+		{Icon: style.IconHash, Title: "Topics", Line: "Every message belongs to a named topic, like a ticket."},
 	}, 0, nil)
 	mode.SetAccessibleName("How conversations work")
 	groups := []string{"No group"}
@@ -110,9 +110,10 @@ func (thisRef *GUI) newChannel(groupID string) {
 	group.SetAccessibleName("Group")
 	people := widgets.NewTokenField("@handle, @handle", nil)
 	people.SetAccessibleName("Add people")
+	people.Suggest = func(typed string) []widgets.Suggestion { return thisRef.suggestPeople(typed, nil) }
 	create := func() {
 		channel := chatapi.NewChannel{Name: channelSlug(name.Text), Purpose: strings.TrimSpace(purpose.Text), Private: who.Selected == 1, Topics: chatapi.TopicsOptional}
-		if mode.Selected() == 1 {
+		if mode.Selected == 1 {
 			channel.Topics = chatapi.TopicsRequired
 		}
 		if i := group.Selected; i > 0 && i <= len(thisRef.state.Groups) {
@@ -477,6 +478,7 @@ func (thisRef *GUI) newDirect() {
 func (thisRef *GUI) pickPeople(title, action string, keep func(chatapi.User) bool, then func([]string)) {
 	field := widgets.NewTokenField("@handle, @handle", nil)
 	field.SetAccessibleName("People")
+	field.Suggest = func(typed string) []widgets.Suggestion { return thisRef.suggestPeople(typed, keep) }
 	var shown []chatapi.User
 	list := newClickList(func(i int) string {
 		if i < len(shown) {
@@ -553,3 +555,24 @@ func (thisRef *GUI) openDirect(ids []string) {
 }
 
 var _ = context.Background
+
+// suggestPeople are the people whose name or handle has what is typed, for
+// a people field's drop-down (goframework R272): their handle, name and
+// presence.
+func (thisRef *GUI) suggestPeople(typed string, keep func(chatapi.User) bool) []widgets.Suggestion {
+	typed = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(typed), "@"))
+	if typed == "" {
+		return nil
+	}
+	var out []widgets.Suggestion
+	for _, u := range thisRef.people() {
+		if keep != nil && !keep(u) || !strings.Contains(strings.ToLower(nameOf(u)+" "+u.Handle), typed) {
+			continue
+		}
+		out = append(out, widgets.Suggestion{Text: "@" + u.Handle, Label: nameOf(u), Detail: "@" + u.Handle + " · " + live.Words(thisRef.presence[u.ID]), Icon: style.IconUser})
+		if len(out) == 8 {
+			break
+		}
+	}
+	return out
+}

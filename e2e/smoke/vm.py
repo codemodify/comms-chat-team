@@ -384,6 +384,7 @@ def smoke(s):
     with s.step("GUI: Move to topic… turns ana's message and bob's thread into a topic of a new channel, open on the right"):
         gui.press("general", "list item", exact=False)
         s.wait("#general", lambda: gui.find("# general", "heading"), timeout=8)
+        s.wait("ana's message read", lambda: gui.find("hello from ana", "list item", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
         click_node(gui, "hello from ana", exact=False, role="list item")
         s.wait("the hover bar", lambda: gui.find("Move to topic", exact=False), timeout=8, seen=lambda: gui.texts()[:40])
         gui.press("Move to topic", exact=False)

@@ -740,22 +740,27 @@ No menu bar and no status bar (the owner's redesign, 2026-11-15): every
 action sits where the thing it acts on is.
 
 - **The title bar** (the window's caption): the org, the search field
-  (Ctrl+F), **Admin** (admins and owners) and **Settings** (the gear,
-  Ctrl+,) before the caption buttons.
+  (Ctrl+F), your **avatar** (your presence; do not disturb for 30 min, 1
+  hour, 8 hours or until you turn it off; Account and security; Sign
+  out), **Admin** (admins and owners) and **Settings** (the gear, Ctrl+,)
+  before the caption buttons.
 - **The sidebar**: Channels with **+** (new channel, Ctrl+N) and
   **explore** (browse and join, Ctrl+Shift+J) on its header, each group
   with its **+**, Direct messages with its **+** (Ctrl+O); bold while
   unread, a pill for mentions, dimmed when muted, a bell on the row under
-  the pointer mutes it. At its foot your card: your presence and do not
-  disturb (30 min, 1 hour, 8 hours, until you turn it off), Account and
-  security, Sign out.
-- **The conversation**: its header names it (a topic as `# support ›
-  Billing`, with Resolve and rename) and opens the details panel on the
-  right: threads (or topics), members, files, About (name and purpose
-  edited in place, notifications, members, More: group, conversations,
-  read receipts; Leave and Archive). A message's thread opens there too,
-  with its own composer. A channel that keeps every message in a topic
-  opens on its topic list (Open, Resolved, All; New topic, Ctrl+T).
+  the pointer mutes it.
+- **The conversation**: its header opens the details panel on the right:
+  threads (or topics), members, files, About (name and purpose edited in
+  place, notifications, members, More: group, conversations, read
+  receipts; Leave and Archive). **Threads and topics open there**, with
+  their own composer (a topic's title, rename and Resolve at its top),
+  never in place of the messages. A channel that keeps every message in a
+  topic shows its topic list in the middle (Open, Resolved, All; New
+  topic, Ctrl+T). A deleted message leaves nothing (a deleted thread's
+  first message leaves a quiet line, so its replies stay reachable).
+  **Move to topic…** on a message's hover bar moves it and its thread into
+  a topic of a topics channel (or a new one), its title proposed from the
+  message.
 - **The composer**: Enter is a new line, **Shift+Enter sends**; attach
   (Ctrl+U, or drop files), emoji, files as chips; in a bridged channel
   Internal note or Public on the platform (Ctrl+P). A message not sent

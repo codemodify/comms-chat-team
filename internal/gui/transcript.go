@@ -205,9 +205,9 @@ func (thisRef *transcript) paintEntry(ctx *paint2d.Context, shown wtranscript.En
 	if len(shown.Header) > 0 {
 		av := d(avatarSize)
 		square := paint2d.XYWH(box.Min.X+d(markWidth+markGap), box.Min.Y+d(1), av, av)
-		ctx.DrawRoundRect(square, d(8), d(8), paint2d.Fill(parseColor(avatarColor(e.userID), palette.Accent)))
+		ctx.DrawRoundRect(square, d(8), d(8), paint2d.Fill(widgets.AvatarColor(e.userID)))
 		f := face(lk, style.WeightBold, 1.05)
-		mark := initials(e.author)
+		mark := widgets.Initials(e.author)
 		f.Draw(ctx, mark, paint2d.Pt(square.Min.X+(av-f.Advance(mark))/2, square.Min.Y+(av-f.Height())/2), paint2d.RGB(1, 1, 1))
 	}
 	if e.root {

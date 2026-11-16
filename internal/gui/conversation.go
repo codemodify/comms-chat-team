@@ -113,8 +113,8 @@ func (thisRef *GUI) buildConversation() {
 	thisRef.newTopicBtn = widgets.NewButton("New topic", thisRef.newTopicDialog)
 	thisRef.newTopicBtn.Icon = style.IconPlus
 	thisRef.newTopicBtn.Tip = "Start a topic (Ctrl+T)"
-	thisRef.members = widgets.NewFlatIconButton(style.IconUser, "Members", func() { thisRef.togglePanel(panelMembers) })
-	thisRef.threads = widgets.NewFlatIconButton(style.IconComment, "Threads", func() { thisRef.togglePanel(panelThreads) })
+	thisRef.members = widgets.NewFlatIconButton(style.IconUsers, "Members", func() { thisRef.togglePanel(panelMembers) })
+	thisRef.threads = widgets.NewFlatIconButton(style.IconThreads, "Threads", func() { thisRef.togglePanel(panelThreads) })
 	thisRef.files = widgets.NewFlatIconButton(style.IconAttach, "Files", func() { thisRef.togglePanel(panelFiles) })
 	thisRef.about = widgets.NewFlatIconButton(style.IconInfo, "About this channel (Ctrl+I)", func() { thisRef.togglePanel(panelAbout) })
 	for _, b := range []*widgets.IconButton{thisRef.backButton, thisRef.renameButton, thisRef.resolve, thisRef.members, thisRef.threads, thisRef.files, thisRef.about} {
@@ -173,8 +173,9 @@ func (thisRef *GUI) buildConversation() {
 	thisRef.publicLine = widgets.NewLabel("")
 	thisRef.publicLine.Scale = 0.9
 	attachButton := widgets.NewFlatIconButton(style.IconAttach, "Attach a file (Ctrl+U)", thisRef.attachFile)
-	emoji := newEmojiButton("😊", "Insert an emoji", nil)
-	emoji.on = func() { thisRef.emojiPicker(anchorOf(emoji), thisRef.insertEmoji) }
+	var emoji *widgets.IconButton
+	emoji = widgets.NewFlatIconButton(style.IconEmoji, "Insert an emoji", func() { thisRef.emojiPicker(anchorOf(emoji), thisRef.insertEmoji) })
+	emoji.SetFocusOnClick(false)
 	send := widgets.NewIconButton(style.IconSend, "Send (Shift+Enter)", func() { thisRef.send() })
 	send.Primary = true
 	for _, b := range []*widgets.IconButton{attachButton, send} {
@@ -416,7 +417,7 @@ func (thisRef *GUI) outboxEntries(c *clientapi.Channel, in func(clientapi.Outgoi
 			continue
 		}
 		e := entry{key: "outbox:" + item.ClientMsgID, userID: me.ID, author: nameOf(me), meta: "@" + me.Handle, text: item.Message.Text, markdown: true, muted: true}
-		line := wtranscript.Line{Spans: []wtranscript.Span{{Text: "◷ sending…", Tone: widgets.ToneMuted}}}
+		line := wtranscript.Line{Spans: []wtranscript.Span{{Text: "sending…", Tone: widgets.ToneMuted}}}
 		if item.State == clientapi.Failed {
 			line = wtranscript.Line{Spans: []wtranscript.Span{
 				{Text: "Not sent: " + item.Error + " · ", Tone: widgets.ToneDanger},

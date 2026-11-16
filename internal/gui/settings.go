@@ -171,7 +171,9 @@ func (thisRef *GUI) profilePage(page *widgets.FlexBox) {
 	nameRow := widgets.NewRow().WithGap(8)
 	nameRow.AddFlex(name, 1)
 	nameRow.Add(saveButton)
-	page.Add(newAvatarView(thisRef, me, 64))
+	avatar := widgets.NewAvatar(nameOf(me), me.ID)
+	avatar.Size = 64
+	page.Add(widgets.NewRow(avatar))
 	page.Add(labelled("Name, as others see it", nameRow))
 	role := string(me.Role)
 	if role != "" {
@@ -366,30 +368,6 @@ func (thisRef *GUI) aboutAppPage(page *widgets.FlexBox) {
 	page.Add(settingRow("comms-chat-team "+Version, "The desktop UI: it talks to comms-chat-teamd, the client daemon on this machine, which talks to the team server."))
 	page.Add(settingRow("Server", c.Server+" · "+state))
 	page.Add(settingRow(thisRef.state.Org.Name, "The org on this server."))
-}
-
-// avatarView is a person's avatar, large: Profile's.
-type avatarView struct {
-	widget.Base
-	gui  *GUI
-	user chatapi.User
-	size float32
-}
-
-func newAvatarView(g *GUI, u chatapi.User, size float32) *avatarView {
-	a := &avatarView{gui: g, user: u, size: size}
-	a.Init(a)
-	return a
-}
-
-func (thisRef *avatarView) Measure(layout.Constraints) paint2d.Point {
-	return paint2d.Pt(dip(thisRef, thisRef.size), dip(thisRef, thisRef.size))
-}
-
-func (thisRef *avatarView) Arrange(r paint2d.Rect) { thisRef.SetBounds(r) }
-
-func (thisRef *avatarView) Paint(ctx *paint2d.Context) {
-	drawAvatar(ctx, thisRef.Look(), thisRef.LocalBounds(), nameOf(thisRef.user), avatarColor(thisRef.user.ID), "", thisRef.Look().Palette().Background)
 }
 
 // --- how the user signs in

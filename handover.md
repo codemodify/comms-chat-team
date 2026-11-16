@@ -1001,3 +1001,44 @@ WUI's bundle regenerated, the page unchanged).
 core TestMoveToTopic, TestDeletesAndTopics; clientd
 TestMoveToTopicThroughTheDaemon; server's token-less list; TestSmoke's
 "message move" step. `go test -race ./...`, vet on four systems: pass.
+
+## The owner's try, round 1, 2026-11-16 (the GUI)
+- Deleted messages leave nothing; a deleted thread root with replies stays
+  as "Deleted; its thread stays." (the server's 4669b31 rule: a tombstone
+  only where a topic has it as RootID).
+- Threads and topics open in the details panel (gui.go openTopic,
+  details.go drawThread/threadTitle; the main `topic` stays ""): a topics
+  channel keeps its topic list in the middle with the open topic marked.
+- The user's avatar (sidebar.go meCard, now a title-bar button before
+  Admin) opens the same popover; the sidebar's foot card is gone.
+- Move to topic… (messages.go moveToTopic, movetopic.go runMove over
+  MoveToTopic): outside topics channels, not in a thread panel.
+- Commits 0d90fca (gate PASS: items 1-3 and the dialog), 2aa… the
+  MoveToTopic wiring (see git log), and the widgets' adoption below.
+
+## goframework's widgets adopted, 2026-11-16 (R268, R270-R275)
+- R268: the sidebar is a plain ListView with `Header` (the sections) and
+  `RowActions` (a header's +, explore; a channel's bell); sideList and its
+  floated strips are gone.
+- R270: popover.go wraps `widgets.NewPopover` (`ShowAt` on the root, from
+  window coordinates); the app's own popover type is gone.
+- R271: the emoji picker is `emoji/picker` in a Popover, its Recently used
+  seeded with the quick reactions until the user picks their own; the
+  app's emoji grid is gone.
+- R272: the people fields (New message, Add people, New channel's people)
+  suggest people as typed (`TokenField.Suggest`).
+- R273: avatars painted in lists, the transcript's gutter and the title
+  bar take `widgets.AvatarColor` and `widgets.Initials`; Settings › Profile
+  shows a `widgets.Avatar`.
+- R274: IconCompass (explore), IconShield (Admin), IconUsers, IconThreads,
+  IconHash, IconEmoji, IconBellOff, IconCheckCircle.
+- R275: New channel's Threads or Topics, and the bridge editor's platform,
+  are `ChoiceCards`.
+- **R269 not adopted:** `RowAction` is an icon, and the owner's quick
+  reactions on the hover bar are emoji (👍 👀 ✅ 🔥). Filed R280
+  (`RowAction.Text`); the app keeps its own bar (transcript.go
+  messageView, emojiButton) until it lands.
+- **Emoji in the VM:** desk has no emoji face and goframework bundles none,
+  so the gate's pictures show the reactions, the quick reactions and the
+  picker's emoji as boxes; a desktop with an emoji face (Noto Color Emoji)
+  draws them.

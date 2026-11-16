@@ -59,11 +59,12 @@ type GUI struct {
 	threadTopic    string
 	threadMessages []chatapi.Message
 
-	presence   map[string]chatapi.PresenceState // who is there (clientapi.LiveUI)
-	typing     []chatapi.Typing                 // who is typing
-	lastTyping time.Time                        // when the user's typing was last said
-	signIn     *signInScreen
-	signingIn  bool // the sign-in screen shows
+	presence    map[string]chatapi.PresenceState // who is there (clientapi.LiveUI)
+	recentEmoji []string                         // the emoji picked lately, for the picker
+	typing      []chatapi.Typing                 // who is typing
+	lastTyping  time.Time                        // when the user's typing was last said
+	signIn      *signInScreen
+	signingIn   bool // the sign-in screen shows
 
 	shell
 	conversation

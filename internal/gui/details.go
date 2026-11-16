@@ -65,7 +65,7 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	closeButton.SetFocusOnClick(false)
 	head := widgets.NewRow().WithGap(8).WithAlign(layout.AlignCenter)
 	thisRef.panelRename = widgets.NewFlatIconButton(style.IconPen, "Rename the topic", thisRef.renameTopic)
-	thisRef.panelResolve = widgets.NewFlatIconButton(style.IconCheck, "Resolve the topic", thisRef.toggleResolved)
+	thisRef.panelResolve = widgets.NewFlatIconButton(style.IconCheckCircle, "Resolve the topic", thisRef.toggleResolved)
 	for _, b := range []*widgets.IconButton{thisRef.panelRename, thisRef.panelResolve} {
 		b.SetFocusOnClick(false)
 		b.SetVisible(false)
@@ -386,7 +386,7 @@ func (thisRef *GUI) paintPerson(ctx *paint2d.Context, lk style.LookAndFeel, b pa
 	if state == "" {
 		state = chatapi.PresenceOffline
 	}
-	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+d(16), b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(u), avatarColor(u.ID), state, palette.Background)
+	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+d(16), b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(u), u.ID, state, palette.Background)
 	x := b.Min.X + d(16) + size + d(10)
 	right := b.Max.X - d(16)
 	if role := roleWords(u.Role); role != "" {

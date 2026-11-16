@@ -43,37 +43,59 @@ type sideRow struct {
 	hint    string // a quiet line in place of an empty section's rows
 }
 
-// sideList is the sidebar's list with its headers' buttons over it, and
-// the bell over the row under the pointer.
-type sideList struct {
-	widget.Base
-	gui     *GUI
-	list    *widgets.ListView
-	headers []*widgets.FlexBox // a strip per header row, in the rows' order
-	bell    *widgets.IconButton
-	bellRow int
-	offset  float32 // the list's scroll when the strips were placed
-}
-
 func (thisRef *GUI) buildSidebar() widget.Component {
 	thisRef.channelList = widgets.NewListView(0, thisRef.rowText, thisRef.openRow)
 	l := thisRef.channelList
 	l.Sidebar, l.Frameless, l.DisableTypeAhead = true, true, true
 	l.RowHeight = 30
 	l.Selectable = func(i int) bool { return i < len(thisRef.rows) && thisRef.rows[i].channel != nil }
+	// the sections' headers and their buttons, the bell on a row (R268)
+	l.Header = func(i int) bool {
+		return i < len(thisRef.rows) && thisRef.rows[i].channel == nil && thisRef.rows[i].hint == ""
+	}
+	l.RowActions = thisRef.rowActions
 	l.RowPaint = thisRef.paintRow
 	l.SetAccessibleName("Channels")
-	s := &sideList{gui: thisRef, list: l, bellRow: -1}
-	s.Init(s)
-	s.Add(l)
-	s.bell = widgets.NewFlatIconButton(style.IconBell, "Mute", func() { s.toggleMute() })
-	s.Add(s.bell)
-	l.OnHover = func(int) { s.place() }
-	thisRef.side = s
-
 	column := widgets.NewColumn().WithGap(0).WithPadding(6, 6, 6, 6)
-	column.AddFlex(s, 1)
+	column.AddFlex(l, 1)
 	return newGround(column)
+}
+
+// rowActions are a row's buttons: a header's + (and explore for the
+// channels), always shown; a channel's bell, on the row under the pointer
+// or the current one.
+func (thisRef *GUI) rowActions(i int) []widgets.RowAction {
+	if i < 0 || i >= len(thisRef.rows) {
+		return nil
+	}
+	row := thisRef.rows[i]
+	switch {
+	case row.section == sectionChannels:
+		return []widgets.RowAction{{Icon: style.IconPlus, Tip: "New channel (Ctrl+N)", Always: true, OnClick: func() { thisRef.newChannel("") }},
+			{Icon: style.IconCompass, Tip: "Browse channels (Ctrl+Shift+J)", Always: true, OnClick: thisRef.openExplore}}
+	case row.section == sectionGroup:
+		group := row.groupID
+		return []widgets.RowAction{{Icon: style.IconPlus, Tip: "New channel in " + row.title, Always: true, OnClick: func() { thisRef.newChannel(group) }}}
+	case row.section == sectionDirect:
+		return []widgets.RowAction{{Icon: style.IconPlus, Tip: "New direct message (Ctrl+O)", Always: true, OnClick: thisRef.newDirect}}
+	case row.channel == nil || !row.channel.Member:
+		return nil
+	}
+	c := row.channel
+	name := "#" + c.Name
+	if c.Direct {
+		name = thisRef.directName(c)
+	}
+	id := c.ID
+	level, icon, tip := chatapi.NotifyNone, style.IconBellOff, "Mute "+name+": no notifications, dimmed in the list"
+	if thisRef.state.Prefs.Level(c.ID) == chatapi.NotifyNone {
+		level, icon, tip = chatapi.NotifyDefault, style.IconBell, "Unmute "+name
+	}
+	return []widgets.RowAction{{Icon: icon, Tip: tip, OnClick: func() {
+		thisRef.background(func(ctx context.Context) error {
+			return thisRef.client.SetNotify(ctx, chatapi.ChannelNotify{ChannelID: id, Level: level})
+		}, "Not changed", "")
+	}}}
 }
 
 // drawSidebar lays the rows out: the channels at the top level, each group's,
@@ -131,7 +153,6 @@ func (thisRef *GUI) drawSidebar() {
 			l.Selected = i
 		}
 	}
-	thisRef.side.strips()
 	l.RequestLayout()
 	l.Invalidate()
 }
@@ -253,7 +274,7 @@ func (thisRef *GUI) paintRow(ctx *paint2d.Context, b paint2d.Rect, i int, st sty
 		if st.Checked() {
 			ground = palette.Surface.Lerp(palette.Accent, 0.16)
 		}
-		drawAvatar(ctx, lk, paint2d.XYWH(x-d(2), mid-size/2, size, size), name, avatarColor(key), state, ground)
+		drawAvatar(ctx, lk, paint2d.XYWH(x-d(2), mid-size/2, size, size), name, key, state, ground)
 		x += size + d(6)
 		f.Draw(ctx, f.Fit(thisRef.directName(c), right-x), paint2d.Pt(x, mid-f.Height()/2), ink)
 		return true
@@ -285,130 +306,6 @@ func platformName(connector string) string {
 		return "a web feed"
 	}
 	return name
-}
-
-// strips makes a header strip for each header row: its section's buttons.
-func (thisRef *sideList) strips() {
-	g := thisRef.gui
-	for _, strip := range thisRef.headers {
-		thisRef.Remove(strip)
-	}
-	thisRef.headers = thisRef.headers[:0]
-	for _, row := range g.rows {
-		if row.channel != nil || row.hint != "" {
-			continue
-		}
-		strip := widgets.NewRow().WithGap(0).WithAlign(layout.AlignCenter)
-		button := func(icon style.ToolIcon, tip string, on func()) {
-			b := widgets.NewFlatIconButton(icon, tip, on)
-			b.SetFocusOnClick(false)
-			strip.Add(b)
-		}
-		switch row.section {
-		case sectionChannels:
-			button(style.IconPlus, "New channel (Ctrl+N)", func() { g.newChannel("") })
-			button(style.IconSearch, "Browse channels (Ctrl+Shift+J)", g.openExplore)
-		case sectionGroup:
-			group, name := row.groupID, row.title
-			button(style.IconPlus, "New channel in "+name, func() { g.newChannel(group) })
-		case sectionDirect:
-			button(style.IconPlus, "New direct message (Ctrl+O)", g.newDirect)
-		}
-		thisRef.headers = append(thisRef.headers, strip)
-		thisRef.Add(strip)
-	}
-	thisRef.place()
-}
-
-// place puts the header strips on their rows and the bell on the row under
-// the pointer.
-func (thisRef *sideList) place() {
-	b := thisRef.Bounds()
-	if b.Empty() {
-		return
-	}
-	thisRef.Arrange(b)
-	thisRef.Invalidate()
-}
-
-// toggleMute mutes the bell's channel, or gives it its default level back.
-func (thisRef *sideList) toggleMute() {
-	g := thisRef.gui
-	if thisRef.bellRow < 0 || thisRef.bellRow >= len(g.rows) || g.rows[thisRef.bellRow].channel == nil {
-		return
-	}
-	c := g.rows[thisRef.bellRow].channel
-	level := chatapi.NotifyNone
-	if g.state.Prefs.Level(c.ID) == chatapi.NotifyNone {
-		level = chatapi.NotifyDefault
-	}
-	id := c.ID
-	g.background(func(ctx context.Context) error {
-		return g.client.SetNotify(ctx, chatapi.ChannelNotify{ChannelID: id, Level: level})
-	}, "Not changed", "")
-}
-
-func (thisRef *sideList) Measure(c layout.Constraints) paint2d.Point { return thisRef.list.Measure(c) }
-
-func (thisRef *sideList) Arrange(b paint2d.Rect) {
-	thisRef.SetBounds(b)
-	thisRef.list.Arrange(paint2d.XYWH(0, 0, b.Dx(), b.Dy()))
-	thisRef.offset = thisRef.list.OffsetY
-	g := thisRef.gui
-	at := 0
-	for i, row := range g.rows {
-		if row.channel != nil || row.hint != "" || at >= len(thisRef.headers) {
-			continue
-		}
-		strip := thisRef.headers[at]
-		at++
-		r := thisRef.list.RowRect(i)
-		if r.Empty() {
-			strip.SetVisible(false)
-			strip.Arrange(paint2d.Rect{})
-			continue
-		}
-		size := strip.Measure(layout.Loose(r.Dx(), r.Dy()))
-		h := min(size.Y, r.Dy())
-		strip.SetVisible(true)
-		strip.Arrange(paint2d.XYWH(r.Max.X-size.X-dip(thisRef, 4), r.Min.Y+(r.Dy()-h)/2+dip(thisRef, 2), size.X, h))
-	}
-	// The bell: on the channel under the pointer.
-	row := thisRef.list.HoverIndex()
-	if row < 0 && thisRef.bell.Hovered() {
-		row = thisRef.bellRow
-	}
-	thisRef.bellRow = -1
-	r := thisRef.list.RowRect(row)
-	if row < 0 || row >= len(g.rows) || g.rows[row].channel == nil || !g.rows[row].channel.Member || r.Empty() {
-		thisRef.bell.SetVisible(false)
-		thisRef.bell.Arrange(paint2d.Rect{})
-		return
-	}
-	thisRef.bellRow = row
-	c := g.rows[row].channel
-	name := "#" + c.Name
-	if c.Direct {
-		name = g.directName(c)
-	}
-	if g.state.Prefs.Level(c.ID) == chatapi.NotifyNone {
-		thisRef.bell.Icon = style.IconBell
-		thisRef.bell.SetAction("Unmute " + name)
-	} else {
-		thisRef.bell.Icon = style.IconMute
-		thisRef.bell.SetAction("Mute " + name + ": no notifications, dimmed in the list")
-	}
-	size := thisRef.bell.Measure(layout.Loose(r.Dy(), r.Dy()))
-	h := min(size.Y, r.Dy()-dip(thisRef, 2))
-	thisRef.bell.SetVisible(true)
-	thisRef.bell.Arrange(paint2d.XYWH(r.Max.X-h-dip(thisRef, 6), r.Min.Y+(r.Dy()-h)/2, h, h))
-}
-
-func (thisRef *sideList) Paint(*paint2d.Context) {
-	if thisRef.list.OffsetY != thisRef.offset {
-		// scrolled: the strips follow their rows on the next frame
-		thisRef.gui.post(thisRef.place)
-	}
 }
 
 // --- the user's own button
@@ -469,7 +366,7 @@ func (thisRef *meCard) Paint(ctx *paint2d.Context) {
 	}
 	size := min(b.Dx(), b.Dy()) - d(6)
 	ground := palette.Background
-	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+(b.Dx()-size)/2, b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(me), avatarColor(me.ID), state, ground)
+	drawAvatar(ctx, lk, paint2d.XYWH(b.Min.X+(b.Dx()-size)/2, b.Min.Y+(b.Dy()-size)/2, size, size), nameOf(me), me.ID, state, ground)
 }
 
 func (thisRef *meCard) MouseMove(widget.MouseEvent) bool {

@@ -10,6 +10,7 @@ import (
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/internal/attach"
 	widgets "goframework.io/desktop-ui-widgets"
+	"goframework.io/desktop-ui-widgets/emoji/picker"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
@@ -23,14 +24,6 @@ import (
 
 // quickReactions are the hover bar's reactions (the owner, 2026-11-15).
 var quickReactions = []string{"👍", "👀", "✅", "🔥"}
-
-// pickable are the emoji picker's, until goframework's emoji picker (the
-// redesign's F4) brings search and every emoji.
-var pickable = []string{
-	"👍", "👎", "👏", "🙌", "🙏", "💪", "👀", "✅", "❌", "🔥", "🎉", "🚀",
-	"😀", "😂", "🙂", "😉", "😍", "🤔", "😮", "😢", "😡", "😴", "🤝", "👋",
-	"❤️", "💯", "⭐", "⚡", "☕", "🍕", "🐛", "🔧", "📌", "📎", "💡", "⚠️",
-}
 
 // barActions are the buttons of a message's hover bar: only what applies to
 // it. thread says the message is in the thread panel (no reply there).
@@ -47,7 +40,7 @@ func (thisRef *GUI) barActions(id string, thread bool) []barAction {
 		for _, emoji := range quickReactions {
 			out = append(out, barAction{emoji: emoji, tip: "React with " + emoji, on: func(widget.Component) { thisRef.react(id, emoji) }})
 		}
-		out = append(out, barAction{emoji: "😊", tip: "More reactions… (Ctrl+Shift+R)", on: func(anchor widget.Component) {
+		out = append(out, barAction{icon: style.IconEmoji, tip: "More reactions… (Ctrl+Shift+R)", on: func(anchor widget.Component) {
 			thisRef.emojiPicker(anchorOf(anchor), func(emoji string) { thisRef.react(id, emoji) })
 		}})
 	}
@@ -214,33 +207,32 @@ func (thisRef *GUI) react(id, emoji string) {
 	}()
 }
 
-// emojiPicker shows a grid of emoji under anchor and a field for any other
-// (an emoji, or :name:); the one picked goes to then. The app-side stand-in
-// for goframework's emoji picker (the redesign's F4).
+// emojiPicker shows goframework's emoji picker (R271) at anchor: search,
+// recently used (the quick reactions first, until the user has their own),
+// the groups, a skin tone; the one picked goes to then.
 func (thisRef *GUI) emojiPicker(anchor paint2d.Rect, then func(string)) {
-	var p *popover
-	pick := func(emoji string) {
-		if p != nil {
-			p.close()
-		}
-		if emoji = strings.TrimSpace(emoji); emoji != "" {
-			then(emoji)
+	widget.DismissPopup(thisRef.root)
+	p := picker.New(func(emoji string) {
+		thisRef.noteRecent(emoji)
+		then(emoji)
+	})
+	recent := thisRef.recentEmoji
+	if len(recent) == 0 {
+		recent = quickReactions
+	}
+	p.SetRecent(recent)
+	p.ShowAt(thisRef.root, anchor)
+}
+
+// noteRecent keeps an emoji at the front of the recently used (this run).
+func (thisRef *GUI) noteRecent(emoji string) {
+	recent := []string{emoji}
+	for _, e := range thisRef.recentEmoji {
+		if e != emoji && len(recent) < 24 {
+			recent = append(recent, e)
 		}
 	}
-	grid := widgets.NewColumn().WithGap(0)
-	var row *widgets.FlexBox
-	for i, emoji := range pickable {
-		if i%12 == 0 {
-			row = widgets.NewRow().WithGap(0)
-			grid.Add(row)
-		}
-		row.Add(newEmojiButton(emoji, emoji, func() { pick(emoji) }))
-	}
-	field := widgets.NewTextField("", "Another: an emoji, or :name:", nil)
-	field.SetAccessibleName("Emoji")
-	field.OnSubmit = pick
-	body := widgets.NewColumn(grid, field).WithGap(8)
-	p = thisRef.showPopover(anchor, body, field)
+	thisRef.recentEmoji = recent
 }
 
 func (thisRef *GUI) insertEmoji(emoji string) {
