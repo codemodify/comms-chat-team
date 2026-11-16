@@ -1109,3 +1109,6 @@ the server's token-less list; TestSmoke's delete step. Nothing new to fuzz
   not a bridged one: remove the bridge first), its name typed back, the
   password asked again (DeleteChannel's grant); a topic's from the panel's
   header (DeleteTopic). The gate sets ana a password for it.
+- Commits 157fc96, then two gate fixes; **the gate: PASS** (tests and build
+  at the commit before the last, gate10 01:50; the VM part at the last,
+  gate11 01:53, every step).
