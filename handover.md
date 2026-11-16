@@ -1112,3 +1112,4 @@ the server's token-less list; TestSmoke's delete step. Nothing new to fuzz
 - Commits 157fc96, then two gate fixes; **the gate: PASS** (tests and build
   at the commit before the last, gate10 01:50; the VM part at the last,
   gate11 01:53, every step).
+- Follow-up c561ec4: no Delete channel on #general (DMs never had it); after the open channel is deleted the window goes to #general by name (generalOr), else the first channel. Gate PASS at c561ec4 (02:03, tests, build and every VM step).
