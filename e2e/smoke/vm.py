@@ -851,13 +851,79 @@ def smoke(s):
                seen=lambda: tui.screen_text()[-800:])
         tui.shot("deleted")
 
-    with s.step("TUI: Ctrl+C and Ctrl+L are no keys (the GUI's keys only; Alt+X is the GUI's Discard); closing the terminal ends bob's terminal UI"):
+    # Discard moved from Alt+X to Escape twice (the owner, 2026-11-18): a
+    # message over the server's 10000 characters is refused, and says so
+    def flat(text):
+        """text without spaces, line ends and box drawing: a terminal's note
+        read across the lines it wraps over."""
+        return "".join(c for c in text if not c.isspace() and not "\u2500" <= c <= "\u257f")
+
+    def refused_in_tui():
+        return flat("✗ not sent:") in flat(tui.screen_text())
+
+    with s.step("web and TUI: a message the server refuses (bob's, over 10000 characters) says Not sent; in bob's page Escape once says Press Escape again to discard and keeps it, Escape again discards it"):
+        tui.key("k", mods=["ctrl"])
+        s.wait("the switcher", lambda: "Switch to" in tui.screen_text(), timeout=8)
+        tui.type("general")
+        tui.key("Return")
+        s.wait("#general", lambda: "Message #general" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
+        page_open(bob_page, "general")
+        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "send", "--channel", "general", "--text", "x" * 10001])
+        bob_page.wait("Not sent in the page", "document.querySelector('#messages .message.pending .note.bad')?.textContent.includes('Not sent: ') === true", timeout=15)
+        s.wait("not sent in bob's terminal", refused_in_tui, timeout=15, seen=lambda: tui.screen_text()[-600:])
+        bob_page.eval("document.getElementById('composer').focus(); true")
+        bob_page.key("Escape")
+        bob_page.wait("the hint, the message kept", "document.querySelector('#messages .message.pending .discard-hint')?.textContent.includes('Press Escape again to discard') === true")
+        bob_page.shot("discard-hint")
+        bob_page.key("Escape")
+        bob_page.wait("discarded", "document.querySelector('#messages .message.pending') === null", timeout=10)
+        s.wait("gone from bob's terminal too", lambda: not refused_in_tui(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+    with s.step("TUI: another refused message; Escape once says Press Escape again to discard and keeps it, Escape again discards it"):
+        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "send", "--channel", "general", "--text", "y" * 10001])
+        s.wait("not sent", lambda: refused_in_tui() and flat("Escape twice discards") in flat(tui.screen_text()), timeout=15, seen=lambda: tui.screen_text()[-600:])
+        tui_click(tui, "Message #general")  # the composer
+        tui.key("Escape")
+        s.wait("the hint", lambda: flat("Press Escape again to discard") in flat(tui.screen_text()), timeout=5, seen=lambda: tui.screen_text()[-600:])
+        s.check(refused_in_tui(), "the first Escape discarded", "")
+        tui.shot("discard-hint")
+        tui.key("Escape")
+        time.sleep(0.5)
+        if flat("Press Escape again to discard") in flat(tui.screen_text()):  # the shot outlasted the three seconds: armed again
+            tui.key("Escape")
+        s.wait("discarded", lambda: not refused_in_tui(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        bob_page.wait("gone from the page too", "document.querySelector('#messages .message.pending') === null", timeout=10)
+        tui.shot("discarded")
+    with s.step("TUI: Ctrl+C and Ctrl+L are no keys (the GUI's keys only); Alt+X quits bob's terminal UI (the owner, 2026-11-18)"):
         tui.key("c", mods=["ctrl"])
         tui.key("l", mods=["ctrl"])
         time.sleep(1)
         s.check(tui.alive() and bool(tui.windows()), "Ctrl+C or Ctrl+L ended the terminal UI")
-        s.session.msg(f"[pid={tui.pid}] kill")
+        tui.key("x", mods=["alt"])
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
+    with s.step("GUI: a message the server refuses (ana's page, over 10000 characters) says Not sent in ana's window; Escape once says Press Escape again to discard and keeps it, Escape again discards it"):
+        for _ in range(3):  # nothing refused yet: Escape only steps back
+            gui.key("Escape")
+        gui.key("k", mods=["ctrl"])
+        s.wait("the palette", lambda: gui.find("Jump to a channel or a person", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
+        gui.type("general")
+        time.sleep(0.5)  # the text comes by the input method
+        gui.key("Return")
+        s.wait("#general", lambda: gui.find("# general", "heading"), timeout=10, seen=lambda: gui.texts()[:40])
+        page_open(ana_page, "general")
+        page_write(ana_page, "z" * 10001)
+        s.wait("Not sent in ana's window", lambda: has_text(gui, "Not sent: "), timeout=15, seen=lambda: gui.texts()[-40:])
+        composer(s, gui)
+        gui.key("Escape")
+        s.wait("the hint", lambda: has_text(gui, "Press Escape again to discard"), timeout=5, seen=lambda: gui.texts()[-40:])
+        s.check(has_text(gui, "Not sent: "), "the first Escape discarded", "")
+        shoot(s, gui, "discard-hint")
+        gui.key("Escape")
+        time.sleep(0.5)
+        if has_text(gui, "Press Escape again to discard"):  # the shot outlasted the three seconds: armed again
+            gui.key("Escape")
+        s.wait("discarded", lambda: not has_text(gui, "Not sent: "), timeout=10, seen=lambda: gui.texts()[-40:])
+        ana_page.wait("gone from ana's page too", "document.querySelector('#messages .message.pending') === null", timeout=10)
+        shoot(s, gui, "discarded")
     with s.step("GUI: closing the window ends it, the daemon serves on"):
         s.session.msg(f"[pid={gui.pid}] kill")
         s.wait("the GUI ended", lambda: not gui.alive(), timeout=10)

@@ -91,6 +91,7 @@ func (thisRef *GUI) buildDetails() widget.Component {
 	thisRef.threadComposer = newComposerArea("Reply…", thisRef.sendThread)
 	thisRef.threadComposer.SetAccessibleName("Reply")
 	thisRef.threadComposer.accel = thisRef.accelerator
+	thisRef.threadComposer.key = thisRef.keyPressed
 	send := widgets.NewIconButton(style.IconSend, "Send the reply (Shift+Enter)", thisRef.sendThread)
 	send.Primary = true
 	send.SetFocusOnClick(false)

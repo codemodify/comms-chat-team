@@ -64,6 +64,10 @@ interface Model {
 	daemonLost: boolean;
 }
 
+// discard is a first Escape on refused messages (escapeDiscard): the
+// channel it was in, "" for none, and its timer.
+const discard: { channel: string; timer?: number } = { channel: "" };
+
 const model: Model = {
 	state: null, channel: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map(),
 	presence: new Map(), typing: [], admin: "", view: "chat", panel: "", pane: "channels", ratio: 0.5, searches: [], threadOf: "", threadTopic: "", threadMessages: [], newTopic: "",
@@ -607,7 +611,7 @@ async function sendThread(): Promise<void> {
 }
 
 // outbox retries or discards messages the server refused: those named, or
-// every one of the channel open (Alt+R, Alt+X).
+// every one of the channel open (Alt+R; Escape twice, escapeDiscard).
 function outbox(retry: boolean, ...ids: string[]): void {
 	if (!ids.length) ids = (model.state?.outbox ?? []).filter((o) => o.state === "failed" && o.message.channelId === model.channel).map((o) => o.clientMsgId);
 	for (const id of ids) void (retry ? client.Retry(id) : client.Discard(id)).catch((error) => toast((retry ? "Not sent again: " : "Not dropped: ") + reason(error)));
@@ -1513,7 +1517,7 @@ function drawPending(): void {
 }
 
 // outboxRows are the user's messages on their way, or refused (Retry,
-// Discard; Alt+R, Alt+X for all of the channel's).
+// Discard; Alt+R, Escape twice for all of the channel's).
 function outboxRows(channel: ClientapiChannel, inView: (o: Outgoing) => boolean): HTMLElement[] {
 	const me = model.state!.me;
 	return (model.state?.outbox ?? []).filter((o) => o.message.channelId === channel.id && inView(o.message) && o.state !== "sent" && o.state !== "discarded").map((out: OutboxItem) => {
@@ -1525,7 +1529,8 @@ function outboxRows(channel: ClientapiChannel, inView: (o: Outgoing) => boolean)
 				failed
 					? h("div", { class: "note bad" }, "Not sent: " + (out.error ?? "") + " · ",
 						h("button", { "data-action": "retry", title: "Send it again (Alt+R)", onclick: () => outbox(true, out.clientMsgId) }, "Retry"), " · ",
-						h("button", { "data-action": "discard", title: "Drop it (Alt+X)", onclick: () => outbox(false, out.clientMsgId) }, "Discard"))
+						h("button", { "data-action": "discard", title: "Drop it (Escape twice)", onclick: () => outbox(false, out.clientMsgId) }, "Discard"),
+						discard.channel === channel.id ? h("span", { class: "discard-hint" }, " · Press Escape again to discard") : "")
 					: h("div", { class: "note muted" }, "sending…")));
 	});
 }
@@ -2462,14 +2467,55 @@ document.addEventListener("keydown", (event) => {
 	else if (ctrl && !event.shiftKey && !event.altKey && key === "r") act("reply");
 	else if (ctrl && event.shiftKey && !event.altKey && key in messageKeys) act(messageKeys[key]);
 	else if (event.altKey && !ctrl && key === "r") outbox(true);
-	else if (event.altKey && !ctrl && key === "x") outbox(false);
 	else if (event.altKey && event.key === "ArrowDown") step(1, false);
 	else if (event.altKey && event.key === "ArrowUp") step(-1, false);
 	else if (event.altKey && !ctrl && key === "a") step(1, true);
-	else if (event.key === "Escape" && !event.shiftKey && !ctrl && !event.altKey) done = back();
+	else if (event.key === "Escape" && !event.shiftKey && !ctrl && !event.altKey) done = back() ? (disarmDiscard(), true) : escapeDiscard();
 	else done = false;
 	if (done) event.preventDefault();
 });
+
+// Escape twice discards (the owner, 2026-11-18: the desktop UI's Discard
+// moved from Alt+X to Escape twice): with nothing to step back from and
+// messages the server refused in the channel open, the first Escape only
+// says "Press Escape again to discard" on them; a second Escape as the
+// very next key, within three seconds and in the same channel, discards
+// them. Any other key, or a press, takes the first back (discard, beside
+// model, holds the first).
+
+function escapeDiscard(): boolean {
+	const refused = (model.state?.outbox ?? []).some((o) => o.state === "failed" && o.message.channelId === model.channel);
+	if (!refused) { disarmDiscard(); return false; }
+	if (discard.channel && discard.channel === model.channel) { disarmDiscard(); outbox(false); return true; }
+	disarmDiscard();
+	discard.channel = model.channel;
+	discard.timer = window.setTimeout(disarmDiscard, 3000);
+	drawDiscardHint();
+	return true;
+}
+
+function disarmDiscard(): void {
+	if (!discard.channel) return;
+	discard.channel = "";
+	window.clearTimeout(discard.timer);
+	drawDiscardHint();
+}
+
+// drawDiscardHint shows or takes away the hint on the refused messages shown.
+function drawDiscardHint(): void {
+	for (const note of document.querySelectorAll(".message.pending .note.bad")) {
+		const hint = note.querySelector(".discard-hint");
+		if (discard.channel && !hint) {
+			note.append(h("span", { class: "discard-hint" }, " · Press Escape again to discard"));
+			note.scrollIntoView({ block: "nearest" }); // seen before the second Escape
+		}
+		else if (!discard.channel && hint) hint.remove();
+	}
+}
+
+const modifierKeys = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+document.addEventListener("keydown", (event) => { if (discard.channel && event.key !== "Escape" && !modifierKeys.has(event.key)) disarmDiscard(); }, true);
+document.addEventListener("pointerdown", () => disarmDiscard(), true);
 document.addEventListener("visibilitychange", () => { if (!ended) markRead(); });
 
 // presenceChanged draws again what shows who is there.

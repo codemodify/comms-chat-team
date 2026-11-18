@@ -187,7 +187,7 @@ func (thisRef *GUI) linkTip(link string) string {
 	case "retry":
 		return "Send it again (Alt+R)"
 	case "discard":
-		return "Drop it (Alt+X)"
+		return "Drop it (Escape twice)"
 	case "approve":
 		return "Send the agent's message publicly"
 	}

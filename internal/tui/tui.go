@@ -53,6 +53,14 @@ type TUI struct {
 	seen     map[string]chatapi.Message // messages read so far: a thread's root, shown above its replies
 	grant    chatapi.ReauthGrant        // Admin's re-authentication, kept while it holds
 
+	// A first Escape on messages the server refused (escapeDiscard): the
+	// second, the very next input, discards them.
+	inputs         int // inputs given so far (App.OnInput)
+	discardArmed   bool
+	discardChannel string
+	discardAt      int // inputs when it was armed
+	discardTimer   *ui.Timer
+
 	entries      []entry
 	topicEntries []topicEntry
 
@@ -285,7 +293,6 @@ func (thisRef *TUI) bindKeys() {
 		{Name: "chat.settings", Title: "Settings", Keys: k("ctrl+,"), Run: thisRef.showAccount},
 		{Name: "chat.back", Title: "Back", Keys: k("escape"), Handle: thisRef.back},
 		{Name: "outbox.retry", Title: "Retry", Keys: k("alt+r"), Run: func() { thisRef.outbox(true) }},
-		{Name: "outbox.discard", Title: "Discard", Keys: k("alt+x"), Run: func() { thisRef.outbox(false) }},
 	}
 	// The message selected (Up and Down in the messages, or a click): the
 	// GUI's Ctrl+R and Ctrl+Shift+Y/R/E/D/A/S.
@@ -298,6 +305,18 @@ func (thisRef *TUI) bindKeys() {
 	for _, command := range commands {
 		thisRef.app.AddCommand(command)
 	}
+	// Escape twice discards (escapeDiscard): any other input between takes
+	// the first back.
+	thisRef.app.OnInput(func() {
+		thisRef.inputs++
+		if thisRef.discardArmed {
+			thisRef.app.Do(func() {
+				if thisRef.discardArmed && thisRef.inputs != thisRef.discardAt {
+					thisRef.disarmDiscard()
+				}
+			})
+		}
+	})
 }
 
 // panes is the row of the sidebar, the conversation and the topics: the
@@ -832,11 +851,64 @@ func (thisRef *TUI) back() bool {
 		return true
 	}
 	if thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == "" {
-		return false
+		return thisRef.escapeDiscard()
 	}
+	thisRef.disarmDiscard()
 	thisRef.openTopic("")
 	thisRef.composer.Focus()
 	return true
+}
+
+// discardWindow is how long the first Escape waits for the second.
+const discardWindow = 3 * time.Second
+
+// escapeDiscard is Escape with nothing to step back from (the owner,
+// 2026-11-18: the GUI's Discard moved from Alt+X to Escape twice): while
+// the channel open has messages the server refused, the first Escape only
+// says "Press Escape again to discard" on them; a second Escape as the
+// very next input, within discardWindow and in the same channel, discards
+// them. Nothing refused: Escape goes on as before.
+func (thisRef *TUI) escapeDiscard() bool {
+	if !thisRef.refusedHere() {
+		thisRef.disarmDiscard()
+		return false
+	}
+	if thisRef.discardArmed && thisRef.discardChannel == thisRef.channel && thisRef.inputs == thisRef.discardAt+1 {
+		thisRef.disarmDiscard()
+		thisRef.outbox(false)
+		return true
+	}
+	if thisRef.discardTimer != nil {
+		thisRef.discardTimer.Stop()
+	}
+	thisRef.discardArmed, thisRef.discardChannel, thisRef.discardAt = true, thisRef.channel, thisRef.inputs
+	thisRef.discardTimer = thisRef.app.After(discardWindow, thisRef.disarmDiscard)
+	thisRef.showMessages()
+	return true
+}
+
+// disarmDiscard takes back a first Escape: the hint goes.
+func (thisRef *TUI) disarmDiscard() {
+	if !thisRef.discardArmed {
+		return
+	}
+	thisRef.discardArmed = false
+	if thisRef.discardTimer != nil {
+		thisRef.discardTimer.Stop()
+		thisRef.discardTimer = nil
+	}
+	thisRef.showMessages()
+}
+
+// refusedHere reports whether the channel open has messages the server
+// refused (what Discard drops).
+func (thisRef *TUI) refusedHere() bool {
+	for _, out := range thisRef.state.Outbox {
+		if out.State == clientapi.Failed && out.Message.ChannelID == thisRef.channel {
+			return true
+		}
+	}
+	return false
 }
 
 // --- the messages
@@ -1009,7 +1081,10 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 		it := item{time: "     ", author: "@" + thisRef.state.Me.Handle, text: out.Message.Text, markdown: true,
 			tone: widgets.ToneMuted, note: "… sending"}
 		if out.State == clientapi.Failed {
-			it.note, it.noteBad = "✗ not sent: "+out.Error+" (Alt+R retries, Alt+X discards)", true
+			it.note, it.noteBad = "✗ not sent: "+out.Error+" (Alt+R retries, Escape twice discards)", true
+			if thisRef.discardArmed && thisRef.discardChannel == channel.ID {
+				it.note = "✗ not sent: " + out.Error + " · Press Escape again to discard"
+			}
 		}
 		items = append(items, it)
 	}

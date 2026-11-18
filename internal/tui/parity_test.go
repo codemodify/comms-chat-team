@@ -7,9 +7,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/core"
 	ui "goframework.io/terminal-ui"
 	"goframework.io/terminal-ui/uitest"
 	"goframework.io/terminal/cells"
@@ -437,31 +439,75 @@ func TestTheGUIsKeys(t *testing.T) {
 
 // TestNoTerminalOnlyKeys (the owner, 2026-11-18): the TUI has the GUI's
 // keys only: Ctrl+C no longer quits, Ctrl+L and Ctrl+Z are not
-// terminal-ui's redraw and suspend. Alt+X stays the GUI's Discard (the
-// suite's Alt+X quit clashes with it: the owner's question), so it does
-// not quit either.
+// terminal-ui's redraw and suspend. The GUI's Discard moved from Alt+X to
+// Escape twice: a message the server refused (over core.MaxText) says so;
+// with nothing to step back from the first Escape only says "Press Escape
+// again to discard" and keeps it, any other key takes that back, a second
+// Escape straight after discards it. Then Alt+X quits, as in every suite
+// TUI. (Wide, so that the note is one line.)
 func TestNoTerminalOnlyKeys(t *testing.T) {
 	s := newStack(t)
-	driver := uitest.NewDriver(t, uitest.Size(120, 34))
+	driver := uitest.NewDriver(t, uitest.Size(220, 34))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the screen:\n%s", driver.Screen())
+		}
+	})
 	c, following := s.connect(t)
 	view := New(driver.App, c)
 	following.Set(view)
 	driver.Start(view.Root())
 	view.Start()
 	driver.Wait(shows(driver, "#general", "hello from bob"))
-	driver.Press("ctrl+c", "ctrl+l", "alt+x")
+	driver.Press("ctrl+c", "ctrl+l")
 	driver.Settle()
 	select {
 	case <-driver.App.Done():
-		t.Fatal("a terminal-only key, or Alt+X, quit")
+		t.Fatal("a terminal-only key quit")
 	default:
 	}
-	for _, name := range []string{"app.quit", "app.redraw", "app.suspend"} {
+	for _, name := range []string{"app.redraw", "app.suspend"} {
 		if command, ok := driver.App.Command(name); ok && len(command.Keys) > 0 {
 			t.Errorf("%s still on %v", name, command.Keys)
 		}
 	}
-	if command, ok := driver.App.Command("outbox.discard"); !ok || !slices.Contains(command.Keys, "alt+x") {
-		t.Errorf("Alt+X is no longer the GUI's Discard: %+v", command)
+	if command, ok := driver.App.Command("app.quit"); !ok || !slices.Equal(command.Keys, []string{"alt+x"}) {
+		t.Errorf("app.quit: %+v, not Alt+X alone", command)
+	}
+	if _, ok := driver.App.Command("outbox.discard"); ok {
+		t.Error("Discard still has a command of its own (Alt+X)")
+	}
+
+	ctx := context.Background()
+	if _, err := c.Send(ctx, clientapi.Outgoing{ChannelID: s.general.ID, Text: strings.Repeat("x", core.MaxText+1)}); err != nil {
+		t.Fatal(err)
+	}
+	driver.Wait(shows(driver, "✗ not sent: ", "Escape twice discards"))
+	outboxLeft := func() int {
+		state, _ := c.State(ctx)
+		return len(state.Outbox)
+	}
+	view.composer.Focus()
+	driver.Type("a draft")
+	driver.Press("escape")
+	driver.Wait(shows(driver, "Press Escape again to discard"))
+	if outboxLeft() != 1 || !strings.Contains(driver.Screen(), "a draft") {
+		t.Fatalf("the first Escape: outbox %d", outboxLeft())
+	}
+	driver.Press("left")
+	driver.Wait(shows(driver, "Escape twice discards"))
+	driver.Press("escape")
+	driver.Wait(shows(driver, "Press Escape again to discard"))
+	driver.Press("escape")
+	driver.Wait(func() bool { return outboxLeft() == 0 && !strings.Contains(driver.Screen(), "not sent") })
+	if !strings.Contains(driver.Screen(), "a draft") {
+		t.Fatal("the draft went with it")
+	}
+
+	driver.Press("alt+x")
+	select {
+	case <-driver.App.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("Alt+X did not quit")
 	}
 }

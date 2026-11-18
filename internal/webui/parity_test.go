@@ -55,6 +55,7 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 		"Deleted; its thread stays.", "React with ", "👍", "👀", "✅", "🔥", "More reactions…", "Reply in thread", "Edit", "Move to topic…: the message and its thread",
 		"Delete", "Save its files", "Approve: send it publicly", "Delete for everyone?", "Send publicly to ", "Shift+Enter saves · Escape cancels",
 		"Edited: click for the earlier texts", "Earlier texts", "No earlier text kept.", " · last ", " · new", "Not sent: ", "Retry", "Discard", "Send it again (Alt+R)",
+		"Drop it (Escape twice)", " · Press Escape again to discard", "discard-hint",
 		"Find an emoji", "Recently used",
 		// Move to topic
 		"Move to a topic", "move-target", "move-new-channel", "move-title", "A new channel…", "To the channel", "As the topic", "Moved to #",
@@ -102,6 +103,11 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 			t.Errorf("app.js still has %q", gone)
 		}
 	}
+	// Discard moved from Alt+X to Escape twice (the owner, 2026-11-18): the
+	// page binds no Alt+X.
+	if altX.MatchString(script) || strings.Contains(script, "(Alt+X)") {
+		t.Error("app.js still takes Alt+X")
+	}
 	if strings.Contains(index, "prefers-color-scheme") {
 		t.Error("index.html follows the browser's light or dark")
 	}
@@ -122,6 +128,9 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 // shiftEnterSends is a composer's key handler in the minified app.js:
 // Enter with Shift (and neither Ctrl nor Alt) sends.
 var shiftEnterSends = regexp.MustCompile(`([\w$]+)\.key==="Enter"&&([\w$]+)\.shiftKey&&!([\w$]+)\.ctrlKey&&!([\w$]+)\.altKey`)
+
+// altX is the bundled test for Alt+X: altKey, and the key "x".
+var altX = regexp.MustCompile(`altKey&&[^?:;]{0,20}==="x"`)
 
 // bundled is text as esbuild writes it in app.js: ASCII, anything else
 // escaped (\xHH, \uHHHH, \u{HHHHH} for an astral character).

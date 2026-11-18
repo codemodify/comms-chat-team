@@ -657,14 +657,14 @@ The GUI's keys, and only those (the owner, 2026-11-18):
 | Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J, Ctrl+Shift+J | a direct message, a new channel, a new topic, join the channel open, Browse |
 | Ctrl+P | the channel open public or internal |
 | Ctrl+U, Ctrl+I, Ctrl+, | attach a file; the channel's About; Settings |
-| Alt+R, Alt+X | retry, discard the messages the server refused |
+| Alt+R; Escape twice | retry; discard the messages the server refused (the first Escape says "Press Escape again to discard") |
+| Alt+X | quit |
 
 A terminal without the kitty keyboard protocol cannot send Shift+Enter,
 Ctrl+Shift+letter, Ctrl+, or Ctrl+I: there the same is on Alt+ that key,
 and a line at the bottom says so. The TUI has none of a terminal's own
-keys (no Ctrl+C quit, Ctrl+L redraw or Ctrl+Z suspend) and, as the GUI,
-no quit key: close the terminal (the suite's Alt+X quit is the GUI's
-Discard here, a question for the owner).
+keys (no Ctrl+C quit, Ctrl+L redraw or Ctrl+Z suspend); Alt+X quits, as
+in every suite TUI.
 
 A channel whose every message is in a topic asks for one when a message
 has none. What is typed is kept as a draft per conversation, in the client
@@ -810,7 +810,8 @@ action sits where the thing it acts on is.
 - **The composer**: Enter is a new line, **Shift+Enter sends**; attach
   (Ctrl+U, or drop files), emoji, files as chips; in a bridged channel
   Internal note or Public on the platform (Ctrl+P). A message not sent
-  says so on itself with Retry and Discard (Alt+R, Alt+X).
+  says so on itself with Retry and Discard (Alt+R; Escape twice: the first
+  says "Press Escape again to discard", the second discards).
 - **Search** shows its results in the conversation's place; **Browse
   channels** previews a channel before you join (Ctrl+J).
 - **Settings**: profile, sign-in and security (password, two-step,

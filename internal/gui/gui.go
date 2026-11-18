@@ -53,6 +53,12 @@ type GUI struct {
 	seen     map[string]chatapi.Message
 	shown    bool // a conversation was read and shown
 
+	// A first Escape on messages the server refused (escapeDiscard): the
+	// second discards them; discardTurn ends the wait of an older one.
+	discardArmed   bool
+	discardChannel string
+	discardTurn    int
+
 	// The thread in the details panel: its first message, its topic once
 	// it has one, its messages.
 	threadOf       string

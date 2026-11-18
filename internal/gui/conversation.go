@@ -69,6 +69,7 @@ type composerArea struct {
 	up     func() bool
 	accel  func(widget.KeyEvent) bool
 	escape func() bool
+	key    func(widget.KeyEvent) // sees every key first (a first Escape taken back)
 }
 
 func newComposerArea(placeholder string, send func()) *composerArea {
@@ -79,6 +80,9 @@ func newComposerArea(placeholder string, send func()) *composerArea {
 }
 
 func (thisRef *composerArea) KeyPress(e widget.KeyEvent) bool {
+	if thisRef.key != nil {
+		thisRef.key(e)
+	}
 	switch {
 	case e.Key == platform.KeyReturn && e.Mods.Shift() && !e.Mods.Ctrl() && !e.Mods.Alt():
 		if thisRef.send != nil {
@@ -160,6 +164,7 @@ func (thisRef *GUI) buildConversation() {
 	thisRef.composer.OnInput = thisRef.typed
 	thisRef.composer.up = thisRef.editLast
 	thisRef.composer.accel = thisRef.accelerator
+	thisRef.composer.key = thisRef.keyPressed
 	thisRef.topicField = widgets.NewTextField("", "Topic: what is it about?", nil)
 	thisRef.topicField.SetAccessibleName("Topic")
 	thisRef.topicField.OnSubmit = func(string) { thisRef.composer.RequestFocus() }
@@ -432,6 +437,9 @@ func (thisRef *GUI) outboxEntries(c *clientapi.Channel, in func(clientapi.Outgoi
 				{Text: " · ", Tone: widgets.ToneDanger},
 				{Text: "Discard", Tone: widgets.ToneDanger, Bold: true, Link: "discard:" + item.ClientMsgID},
 			}}
+			if thisRef.discardArmed && thisRef.discardChannel == c.ID {
+				line.Spans = append(line.Spans, wtranscript.Span{Text: " · Press Escape again to discard", Tone: widgets.ToneDanger})
+			}
 		}
 		e.notes = append(e.notes, line)
 		out = append(out, e)

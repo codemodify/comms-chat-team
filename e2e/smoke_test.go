@@ -20,16 +20,16 @@ package e2e
 // python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team.
 
 import (
-	"regexp"
-	"fmt"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,10 +56,12 @@ const smokeWait = 15 * time.Second
 // the kitty keyboard protocol, so the terminal UI takes exactly the GUI's
 // keys (the owner, 2026-11-18), sent as that protocol writes them.
 const (
-	keyShiftEnter = "\x1b[13;2u"  // Send (the GUI's Shift+Enter; Enter starts a line)
-	keyCtrlShiftD = "\x1b[100;6u" // Delete the message selected
-	keyCtrlShiftY = "\x1b[121;6u" // 👍 on the message selected
-	keyCtrlComma  = "\x1b[44;5u"  // Settings
+	keyShiftEnter  = "\x1b[13;2u"  // Send (the GUI's Shift+Enter; Enter starts a line)
+	keyCtrlShiftD  = "\x1b[100;6u" // Delete the message selected
+	keyCtrlShiftY  = "\x1b[121;6u" // 👍 on the message selected
+	keyCtrlComma   = "\x1b[44;5u"  // Settings
+	keyKittyEscape = "\x1b[27u"    // Escape, as the kitty protocol sends it (a lone ESC waits to see whether a sequence follows)
+	keyAltX        = "\x1b[120;3u" // quits (the suite's TUI quit)
 )
 
 // run runs a command-line command of a program and returns its output.
@@ -617,7 +619,35 @@ func TestSmoke(t *testing.T) {
 			os.WriteFile(filepath.Join(out, "gui-ana-headless.png"), data, 0o644)
 		}
 	})
-	step(t, "both terminal UIs: Ctrl+C and Ctrl+L are no keys (the GUI's keys only; the GUI has no quit key, and its Alt+X discards)", func(t *testing.T) {
+	step(t, "bob's terminal UI: a message the server refuses says so; Escape once says Press Escape again to discard and keeps it, Escape again discards it (the GUI's Discard, moved from Alt+X)", func(t *testing.T) {
+		bobTUI.send(t, ctrl('k'))
+		bobTUI.waitFor(t, "the switcher", smokeWait, "Switch to")
+		bobTUI.typeText(t, "general")
+		bobTUI.send(t, keyEnter)
+		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		teamdCLI(t, bob, "", "send", "--channel", "general", "--text", strings.Repeat("x", 10001))
+		// the note wraps in 120 columns: read it without the spaces and the borders
+		says := func(words string) func(string) bool {
+			flat := func(text string) string {
+				return strings.Map(func(r rune) rune {
+					if r == ' ' || r == '\n' || r >= 0x2500 && r <= 0x257f {
+						return -1
+					}
+					return r
+				}, text)
+			}
+			return func(screen string) bool { return strings.Contains(flat(screen), flat(words)) }
+		}
+		bobTUI.waitUntil(t, "not sent", smokeWait, says("✗ not sent: chatapi: invalid request"))
+		bobTUI.waitUntil(t, "Escape twice discards", smokeWait, says("Escape twice discards"))
+		bobTUI.send(t, keyKittyEscape)
+		bobTUI.waitUntil(t, "the hint", smokeWait, says("Press Escape again to discard"))
+		bobTUI.save("discard-hint")
+		bobTUI.send(t, keyKittyEscape)
+		bobTUI.waitUntil(t, "discarded", smokeWait, func(screen string) bool { return !says("not sent")(screen) })
+		bobTUI.save("discarded")
+	})
+	step(t, "both terminal UIs: Ctrl+C and Ctrl+L are no keys (the GUI's keys only); Alt+X quits (the owner, 2026-11-18)", func(t *testing.T) {
 		for _, tty := range []*tty{bobTUI, anaTUI} {
 			tty.send(t, ctrl('c')+ctrl('l'))
 		}
@@ -628,7 +658,7 @@ func TestSmoke(t *testing.T) {
 				t.Fatalf("%s: Ctrl+C or Ctrl+L ended the terminal UI", tty.name)
 			default:
 			}
-			tty.stop() // the terminal closed
+			tty.quit(t, keyAltX)
 		}
 	})
 }

@@ -9,13 +9,12 @@ import (
 
 // TerminalKeys takes terminal-ui's own keys away (the owner, 2026-11-18:
 // a TUI has the GUI's keys only): Ctrl+C quit, Ctrl+L redraw and Ctrl+Z
-// suspend have no meaning in the GUI. The suite's Alt+X quit is not bound
-// here: the GUI's Alt+X discards a message that was not sent (Discard on
-// the outbox line), and the GUI's meaning wins until the owner settles
-// the clash. The program calls it at once, so the starting screens have
-// it too; Start calls it again.
+// suspend have no meaning in the GUI. Alt+X quits, as in every suite TUI
+// (the owner, 2026-11-18: the GUI's Discard moved to Escape twice, so the
+// GUI binds no Alt+X). The program calls it at once, so the starting
+// screens have it too; Start calls it again.
 func TerminalKeys(app *ui.App) {
-	app.Bind("app.quit")
+	app.Bind("app.quit", "alt+x")
 	app.Bind("app.redraw")
 	app.Bind("app.suspend")
 }

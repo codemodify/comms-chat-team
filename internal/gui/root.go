@@ -1,6 +1,9 @@
 package gui
 
 import (
+	"time"
+
+	"github.com/codemodify/comms-chat-team/clientapi"
 	"goframework.io/desktop-ui/layout"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/widget"
@@ -39,10 +42,12 @@ func (thisRef *root) Paint(ctx *paint2d.Context) {
 }
 
 func (thisRef *root) HandleAcceleratorKey(e widget.KeyEvent) bool {
+	thisRef.gui.keyPressed(e)
 	return thisRef.gui.accelerator(e)
 }
 
 func (thisRef *root) KeyPress(e widget.KeyEvent) bool {
+	thisRef.gui.keyPressed(e)
 	return thisRef.gui.handleKey(e)
 }
 
@@ -92,8 +97,6 @@ func (thisRef *GUI) accelerator(e widget.KeyEvent) bool {
 		thisRef.togglePanel(panelAbout)
 	case e.Matches("alt+r"):
 		thisRef.outbox(true)
-	case e.Matches("alt+x"):
-		thisRef.outbox(false)
 	case e.Matches("alt+up"):
 		thisRef.step(-1, false)
 	case e.Matches("alt+down"):
@@ -106,10 +109,78 @@ func (thisRef *GUI) accelerator(e widget.KeyEvent) bool {
 	return true
 }
 
-// handleKey is the window's keys past the shortcuts: Escape steps back.
+// handleKey is the window's keys past the shortcuts: Escape steps back;
+// with nothing to step back from, Escape twice discards the messages the
+// server refused (escapeDiscard).
 func (thisRef *GUI) handleKey(e widget.KeyEvent) bool {
 	if e.Key == platform.KeyEscape && e.Mods == 0 && !thisRef.signingIn {
-		return thisRef.back()
+		if thisRef.back() {
+			thisRef.disarmDiscard()
+			return true
+		}
+		return thisRef.escapeDiscard()
+	}
+	return false
+}
+
+// discardWindow is how long the first Escape waits for the second.
+const discardWindow = 3 * time.Second
+
+// escapeDiscard is Escape with nothing to step back from (the owner,
+// 2026-11-18: Discard moved from Alt+X to Escape twice): while the channel
+// open has messages the server refused, the first Escape only says "Press
+// Escape again to discard" on them; a second Escape within discardWindow,
+// with no other key between and in the same channel, discards them.
+// Nothing refused: Escape goes on as before.
+func (thisRef *GUI) escapeDiscard() bool {
+	if !thisRef.refusedHere() {
+		thisRef.disarmDiscard()
+		return false
+	}
+	if thisRef.discardArmed && thisRef.discardChannel == thisRef.channel {
+		thisRef.disarmDiscard()
+		thisRef.outbox(false)
+		return true
+	}
+	thisRef.discardArmed, thisRef.discardChannel = true, thisRef.channel
+	thisRef.discardTurn++
+	turn := thisRef.discardTurn
+	go func() {
+		sleep(thisRef.ctx, discardWindow)
+		thisRef.post(func() {
+			if thisRef.discardTurn == turn {
+				thisRef.disarmDiscard()
+			}
+		})
+	}()
+	thisRef.draw()
+	return true
+}
+
+// disarmDiscard takes back a first Escape: the hint goes.
+func (thisRef *GUI) disarmDiscard() {
+	if thisRef.discardArmed {
+		thisRef.discardArmed = false
+		thisRef.discardTurn++
+		thisRef.draw()
+	}
+}
+
+// keyPressed sees every key the window's widgets give: any but Escape
+// (and a modifier alone) takes back a first Escape.
+func (thisRef *GUI) keyPressed(e widget.KeyEvent) {
+	if thisRef.discardArmed && e.Key != platform.KeyEscape && e.Key != platform.KeyAlt && (e.Key != platform.KeyUnknown || e.Rune != 0) {
+		thisRef.disarmDiscard()
+	}
+}
+
+// refusedHere reports whether the channel open has messages the server
+// refused (what Discard drops).
+func (thisRef *GUI) refusedHere() bool {
+	for _, item := range thisRef.state.Outbox {
+		if item.State == clientapi.Failed && item.Message.ChannelID == thisRef.channel {
+			return true
+		}
 	}
 	return false
 }
