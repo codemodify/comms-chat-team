@@ -18,7 +18,7 @@ var _ interface {
 func (thisRef *TUI) Presence(list []chatapi.Presence) {
 	thisRef.app.Do(func() {
 		thisRef.presence = live.PresenceOf(list)
-		thisRef.sidebar.Invalidate()
+		thisRef.directs.Invalidate()
 		thisRef.showStatus()
 	})
 }

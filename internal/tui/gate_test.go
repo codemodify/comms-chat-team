@@ -32,7 +32,7 @@ func TestSwitchFromTheComposerAndThePanes(t *testing.T) {
 	}
 	driver.Resize(200, 30)
 	driver.Settle()
-	if side, topics := ui.NodeOf(view.sidebar).Bounds().Width, ui.NodeOf(view.topicList).Bounds().Width; side != 28 || topics != 30 {
+	if side, topics := ui.NodeOf(view.side).Bounds().Width, ui.NodeOf(view.topicList).Bounds().Width; side != 28 || topics != 30 {
 		t.Errorf("at 200 columns the side panes are %d and %d, want their old 28 and 30", side, topics)
 	}
 	for _, c := range []struct{ width, side, topics int }{{80, 16, 14}, {100, 20, 16}, {120, 24, 20}, {140, 28, 23}, {200, 28, 30}} {

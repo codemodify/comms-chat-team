@@ -106,6 +106,37 @@ def shoot(s, gui, name, **options):
         s.note(f"{name}: {error}")
 
 
+def tui_click(tui, text=None, row=None, column=None, until=None, s=None):
+    """A click on the terminal UI: on the middle of the first text on its
+    screen, or on the cell at row and column. The rows are the view's
+    text's (counted while the status bar is the last of them), the columns
+    its widest row's (the topics' pane's border reaches the last column), a
+    cell whole pixels of the view's box; an emoji takes two."""
+    import unicodedata
+    views = [n for n in tui.tree() if n.get("text") and "\n" in n["text"]]
+    view = max(views, key=lambda n: len(n["text"]))
+    lines = view["text"].split("\n")
+    width = lambda t: sum(2 if unicodedata.east_asian_width(c) in "WF" else 0 if unicodedata.combining(c) or c == "\ufe0f" else 1 for c in t)
+    if text is not None:
+        row = next(i for i, line in enumerate(lines) if text in line)
+        column = width(lines[row][:lines[row].index(text)]) + width(text) // 2
+    x, y, w, h = view["box"]
+    columns = max(width(line) for line in lines)
+    # the view's text leaves out blank rows at its foot: the rows are
+    # counted while the status bar ("● online") is the last of them
+    if "● online" in lines[-1]:
+        tui.rows = len(lines)
+    rows = max(getattr(tui, "rows", 0), len(lines))
+    # the terminal draws whole pixels a cell and leaves what is over at the
+    # right and the foot (seen: 1336x645 for 133 columns and 30 rows of
+    # 10x21 pixels)
+    cw, ch = w // columns, h // rows
+    tui.click(int(x + column * cw + cw // 2), int(y + row * ch + ch // 2))
+    if until is not None:
+        s.wait(f"the click on {text or (row, column)!r} taken", until, timeout=5,
+               seen=lambda: f"view {x},{y} {w}x{h}, {columns} columns, {rows} rows, cell {row},{column} of {cw}x{ch} pixels")
+
+
 def page_message(page, text):
     return f"[...document.querySelectorAll('.message')].find(m => m.innerText.includes({json.dumps(text)}))"
 
@@ -200,16 +231,19 @@ def smoke(s):
         s.wait("the org online", lambda: "● online" in tui.screen_text() and "#general" in tui.screen_text(), timeout=15,
                seen=lambda: tui.screen_text()[-600:])
         tui.shot("main")
-    with s.step("TUI: the keys reach it (Ctrl+K, Ctrl+F, Alt+M open their dialogs)"):
+        views = [n for n in tui.tree() if n.get("text") and "\n" in n["text"]]
+        tui.rows = len(max(views, key=lambda n: len(n["text"]))["text"].split("\n"))  # the status bar the last row (tui_click)
+    with s.step("TUI: the GUI's keys reach it (Ctrl+K, Ctrl+, Ctrl+I, Ctrl+Shift+J open what they open in the GUI)"):
         missing = []
-        for keys, mods, shows in ((["k"], ["ctrl"], "Switch to"), (["f"], ["ctrl"], "from:@handle"), (["m"], ["alt"], "Do not disturb")):
+        for keys, mods, shows in ((["k"], ["ctrl"], "Switch to"), (["comma"], ["ctrl"], "Do not disturb"), (["i"], ["ctrl"], "Files…"),
+                                  (["j"], ["ctrl", "shift"], "Browse channels")):
             tui.key(*keys, mods=mods)
             try:
                 s.wait(f"{'+'.join(mods + keys)}'s dialog", lambda: shows in tui.screen_text(), timeout=4)
             except AssertionError:
                 missing.append("+".join(mods + keys))
             tui.key("Escape")
-            s.wait("closed", lambda: not any(w in tui.screen_text() for w in ("Switch to", "from:@handle", "Do not disturb")), timeout=4)
+            s.wait("closed", lambda: not any(w in tui.screen_text() for w in ("Switch to", "Do not disturb", "Files…", "Browse channels")), timeout=4)
         s.check(not missing, "keys that opened nothing", missing)
     with s.step("TUI: bob joins #general (Ctrl+J)"):
         s.wait("not joined", lambda: "You are not in #general" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
@@ -230,7 +264,7 @@ def smoke(s):
         s.wait("in bob's terminal", lambda: "hello from ana" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
     with s.step("TUI: bob answers, ana's window shows it (a screen reader reads it)"):
         tui.type("hi ana, bob here")
-        tui.key("Return")
+        tui.key("Return", mods=["shift"])  # the GUI's Shift+Enter sends
         s.wait("in ana's window", lambda: has_text(gui, "hi ana, bob here"), timeout=10)
         shoot(s, gui, "answered")
         tui.shot("general")
@@ -350,7 +384,7 @@ def smoke(s):
         composer(s, gui)
         typed(s, gui, "are you around?")
         send(gui)
-        s.wait("bob told", lambda: "are you around?" in tui.screen_text() and "Direct messages" in tui.screen_text(), timeout=10,
+        s.wait("bob told", lambda: "are you around?" in tui.screen_text() and "@1" in tui.screen_text(), timeout=10,  # the rail's count
                seen=lambda: tui.screen_text()[-600:])
         shoot(s, gui, "direct")
         tui.shot("direct")
@@ -375,7 +409,7 @@ def smoke(s):
         s.wait("ana in the direct conversation", lambda: gui.find("Bob", "heading", exact=False), timeout=8, seen=lambda: gui.texts()[:20])
         page_open(ana_page, "Bob")
         tui.type("@ana the build is green")
-        tui.key("Return")
+        tui.key("Return", mods=["shift"])
         s.wait("the mention in ana's list", lambda: has_text(gui, "# general, @1"), timeout=10,
                seen=lambda: [n["name"] for n in gui.tree() if n["role"] == "list item"][:8])
         ana_page.wait("the page's title counts it", "document.title.startsWith('(1)')", timeout=10)
@@ -390,8 +424,11 @@ def smoke(s):
         gui.press("Until I turn it off")
         s.wait("ana's card", lambda: gui.find("Do not disturb", exact=False) and any("Do not disturb" in n["name"] for n in gui.find("Your status and account", exact=False)),
                timeout=10, seen=lambda: [n["name"] for n in gui.find("Your status and account", exact=False)])
-        s.wait("ana busy in bob's terminal", lambda: "⊘" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        tui_click(tui, row=0, column=2)  # the rail's direct messages, where ana's presence shows
+        s.wait("ana busy in bob's terminal", lambda: "DIRECT MESSAGES" in tui.screen_text() and "⊘" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
         tui.shot("ana-busy")
+        tui_click(tui, row=1, column=2)  # the channels again
+        s.wait("the channels", lambda: "CHANNELS" in tui.screen_text(), timeout=8)
     with s.step("GUI: the details panel: Ctrl+I opens About, the header's members button its members; Escape closes it"):
         gui.press("general", "list item", exact=False)
         s.wait("#general", lambda: gui.find("# general", "heading"), timeout=8)
@@ -529,6 +566,36 @@ def smoke(s):
         bob_page.shot("me")
         bob_page.key("Escape")
         bob_page.wait("closed", "document.getElementById('me-popover') === null")
+    with s.step("web: bob's page selects a message with Up/Down (its hover bar shown), Ctrl+Shift+Y reacts 👍 to it and takes it back; Browse has one Join/Open; Settings › Appearance Dark, then Light; no browser notifications row"):
+        page_open(bob_page, "general")
+        bob_page.eval("document.getElementById('messages').focus(); true")
+        bob_page.key("ArrowUp")
+        bob_page.wait("the newest selected, its bar shown", "(() => { const m = document.querySelector('#messages .message.selected'); return !!m && getComputedStyle(m.querySelector('.tools')).display !== 'none'; })()")
+        selected = "document.querySelector('#messages .message.selected')"
+        bob_page.key("Y", modifiers=10, code="KeyY")
+        bob_page.wait("👍 on it", f"[...{selected}.querySelectorAll('.chip')].some(c => c.textContent.startsWith('👍'))", timeout=10)
+        bob_page.key("Y", modifiers=10, code="KeyY")
+        bob_page.wait("taken back", f"![...{selected}.querySelectorAll('.chip')].some(c => c.textContent.startsWith('👍'))", timeout=10)
+        bob_page.key("J", modifiers=10, code="KeyJ")
+        bob_page.wait("Browse, one row selected, one Join/Open shown", "document.querySelector('#explore-list .explore-row.selected') !== null && "
+                      "[...document.querySelectorAll('#explore-list .explore-join')].filter(b => getComputedStyle(b).display !== 'none').length === 1")
+        bob_page.key("Escape")
+        bob_page.key(",", modifiers=2, code="Comma")
+        bob_page.wait("Settings", "document.querySelector('#settings-dialog[open]') !== null")
+        bob_page.eval("document.querySelector('[data-settings=notifications]').click(); true")
+        bob_page.wait("Notifications, no browser row", "document.querySelector('#settings-dnd') !== null && !document.body.innerText.includes(\"This browser's notifications\")")
+        bob_page.eval("document.querySelector('[data-settings=appearance]').click(); true")
+        bob_page.wait("Light, the default", "document.querySelector('#settings-dialog[open] #theme-light')?.checked === true && !document.documentElement.dataset.theme")
+        bob_page.eval("document.querySelector('#settings-dialog[open] #theme-dark').click(); true")
+        bob_page.wait("Dark", "document.documentElement.dataset.theme === 'dark'")
+        bob_page.eval("document.querySelector('#settings-dialog').close(); true")
+        bob_page.key(",", modifiers=2, code="Comma")
+        bob_page.wait("Settings", "document.querySelector('#settings-dialog[open]') !== null")
+        bob_page.eval("document.querySelector('[data-settings=appearance]').click(); true")
+        # (a closed dialog stays in the page: the open one's radios)
+        bob_page.wait("Dark kept", "document.querySelector('#settings-dialog[open] #theme-dark')?.checked === true")
+        bob_page.eval("document.querySelector('#settings-dialog[open] #theme-light').click(); document.querySelector('#settings-dialog[open]').close(); true")
+        bob_page.wait("Light again", "!document.documentElement.dataset.theme")
     with s.step("web: ana's page moves her message into a topic of a new channel (Move to topic…), deletes the topic from the panel, then the channel from About (its name typed back, the password asked)"):
         page_open(ana_page, "general")
         page_write(ana_page, "moving this from the page")
@@ -650,10 +717,10 @@ def smoke(s):
         ana_page.wait("back to chat", "document.querySelector('.app') !== null && ![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('feeds-web'))", timeout=10)
     feeds.terminate()
     def tui_page(tabs, shows):
-        """One of Admin's pages in the TUI's Settings (Alt+M), by keys: Tab
+        """One of Admin's pages in the TUI's Settings (Ctrl+,), by keys: Tab
         from Name… (Password…, Two-step…, Devices…, Do not disturb…, Sign
         out…, then People… Invites… Roles… Groups… Channels…), Enter."""
-        tui.key("m", mods=["alt"])
+        tui.key("comma", mods=["ctrl"])
         s.wait("Settings, Admin's pages in it", lambda: "People…" in tui.screen_text() and "Server…" in tui.screen_text(), timeout=8,
                seen=lambda: tui.screen_text()[-400:])
         for _ in range(tabs):
@@ -661,11 +728,11 @@ def smoke(s):
         tui.key("Return")
         s.wait(f"the page ({shows})", lambda: shows in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-600:])
 
-    with s.step("TUI: bob, made an admin: Settings (Alt+M) shows Admin's pages; Invites… makes a code (Enter, Enter)"):
+    with s.step("TUI: bob, made an admin: Settings (Ctrl+,) shows Admin's pages; Invites… makes a code (Enter, Enter)"):
         command(s, server_home, "comms-chat-team-server", server + ["user", "role", "--handle", "bob", "--role", "admin"])
         command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "archive-me"])  # deleted below
         time.sleep(2)  # the role reaches bob's daemon and terminal (UserUpdated)
-        tui.key("m", mods=["alt"])
+        tui.key("comma", mods=["ctrl"])
         s.wait("Settings with Admin", lambda: "People…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
         tui.shot("settings-admin")
         tui.key("Escape")
@@ -692,22 +759,23 @@ def smoke(s):
         tui.shot("admin-channels")
         tui.key("Escape")
 
-    # The terminal UI as the desktop UI the owner signed off (2026-11-16):
-    # the channel dialog (Alt+C) holds About's pieces, the files, Move to
-    # topic for the message selected, deleting a topic and a channel. The
-    # Tab counts are TestChannelDialogByKeys's (internal/tui).
+    # The terminal UI as the desktop UI the owner signed off (2026-11-16),
+    # with the GUI's keys (2026-11-18): About (Ctrl+I) holds About's pieces,
+    # the files, deleting a topic and a channel; the message selected is
+    # moved from its hover bar. The Tab counts are TestChannelDialogByKeys's
+    # (internal/tui).
     def tui_tabs(n):
         for _ in range(n):
             tui.key("Tab")
         tui.key("Return")
 
-    with s.step("TUI: Alt+C holds the desktop UI's About (Group, Conversations, Members…, Files…); Files… lists the notes ana attached"):
+    with s.step("TUI: Ctrl+I holds the desktop UI's About (Group, Conversations, Members…, Files…); Files… lists the notes ana attached"):
         tui.key("k", mods=["ctrl"])
         s.wait("the switcher", lambda: "Switch to" in tui.screen_text(), timeout=8)
         tui.type("general")
         tui.key("Return")
         s.wait("#general", lambda: "Message #general" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
-        tui.key("c", mods=["alt"])
+        tui.key("i", mods=["ctrl"])
         s.wait("the channel dialog", lambda: all(w in tui.screen_text() for w in ("Members…", "Files…", "Conversations", "Group")), timeout=8,
                seen=lambda: tui.screen_text()[-800:])
         tui.shot("channel")
@@ -716,17 +784,41 @@ def smoke(s):
         tui.shot("files")
         tui.key("Escape")
         s.wait("closed", lambda: "Newest first." not in tui.screen_text(), timeout=8)
-    with s.step("TUI: Move to topic… (Alt+C, the message selected) moves bob's message into #tui-topics; Delete topic…, then Delete channel… (its name typed back) from Alt+C"):
-        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "tui-topics", "--topics", "required"])
-        tui.type("moving this from the terminal")
+    with s.step("TUI: the rail as the GUI's: Ctrl+F's search pane (results in the conversation's place, RECENT kept), the direct messages, the channels; Settings › Appearance Light or Dark"):
+        tui.key("f", mods=["ctrl"])
+        s.wait("the search pane", lambda: "RECENT" in tui.screen_text() and "from:@handle" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[:800])
+        tui.type("release")
         tui.key("Return")
+        s.wait("the results", lambda: "Results for “release”" in tui.screen_text() and "found" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:800])
+        tui.shot("search")
+        tui.key("Escape")
+        s.wait("the conversation back", lambda: "Results for" not in tui.screen_text() and "Message #general" in tui.screen_text(), timeout=8)
+        tui_click(tui, row=0, column=2)  # the rail's @
+        s.wait("the direct messages", lambda: "DIRECT MESSAGES" in tui.screen_text() and "@ana" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[:800])
+        tui.shot("rail-direct")
+        tui_click(tui, row=1, column=2)  # the rail's #
+        s.wait("the channels", lambda: "CHANNELS" in tui.screen_text() and "#general" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[:800])
+        tui.key("comma", mods=["ctrl"])
+        s.wait("Settings › Appearance", lambda: all(w in tui.screen_text() for w in ("Appearance", "Light", "Dark")), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        kept = lambda: "".join(open(os.path.join(d, "comms-chat-team-tui-state.json")).read()
+                               for d, _, files in os.walk(bob.folder) if "comms-chat-team-tui-state.json" in files)  # under .config (glob skips dot folders)
+        tui_click(tui, "Dark", until=lambda: '"theme": "dark"' in kept(), s=s)
+        tui.shot("dark")
+        tui_click(tui, "Light", until=lambda: '"theme": "light"' in kept(), s=s)
+        tui.key("Escape")
+        s.wait("closed", lambda: "Appearance" not in tui.screen_text(), timeout=8)
+    with s.step("TUI: Move to topic… (the hover bar of the message selected) moves bob's message into #tui-topics; Delete topic…, then Delete channel… (its name typed back) from About (Ctrl+I)"):
+        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "tui-topics", "--topics", "required"])
+        tui_click(tui, "Message #general")  # the composer
+        tui.type("moving this from the terminal")
+        tui.key("Return", mods=["shift"])
         s.wait("sent", lambda: "moving this from the terminal" in tui.screen_text(), timeout=8)
         s.wait("#tui-topics known", lambda: "#tui-topics" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:600])
         tui.key("Tab", mods=["shift"])
         tui.key("Up")
-        tui.key("c", mods=["alt"])
-        s.wait("Move to topic… for the message selected", lambda: "Move to topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
-        tui_tabs(11)
+        s.wait("the hover bar under the message selected", lambda: "Move to topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui.shot("hover-bar")
+        tui_click(tui, "Move to topic…", until=lambda: "Move to a topic" in tui.screen_text(), s=s)
         s.wait("the move's dialog, #tui-topics chosen", lambda: "Move to a topic" in tui.screen_text() and "(•) #tui-topics" in tui.screen_text(), timeout=8,
                seen=lambda: tui.screen_text()[-800:])
         tui.shot("move")
@@ -735,14 +827,14 @@ def smoke(s):
         tui.key("Return")
         s.wait("moved, the topic open", lambda: "Reply in the topic moving this from the terminal" in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-800:])
-        tui.key("c", mods=["alt"])
+        tui.key("i", mods=["ctrl"])
         s.wait("Delete topic…", lambda: "Delete topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
         tui_tabs(14)
         s.wait("asked", lambda: "Delete “moving this from the terminal”?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
         tui.key("Return")
         s.wait("the topic gone", lambda: "Message #tui-topics" in tui.screen_text() and "moving this from the terminal" not in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-800:])
-        tui.key("c", mods=["alt"])
+        tui.key("i", mods=["ctrl"])
         s.wait("Delete channel…", lambda: "Delete channel…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
         tui_tabs(11)
         s.wait("the name asked", lambda: "Delete #tui-topics?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
@@ -757,8 +849,8 @@ def smoke(s):
                seen=lambda: tui.screen_text()[-800:])
         tui.shot("deleted")
 
-    with s.step("TUI: Ctrl+Q quits bob's terminal UI"):
-        tui.key("q", mods=["ctrl"])
+    with s.step("TUI: Ctrl+C (terminal-ui's own quit; the GUI has no quit key) ends bob's terminal UI"):
+        tui.key("c", mods=["ctrl"])
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
     with s.step("GUI: closing the window ends it, the daemon serves on"):
         s.session.msg(f"[pid={gui.pid}] kill")

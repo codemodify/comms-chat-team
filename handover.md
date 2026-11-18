@@ -1273,3 +1273,52 @@ coordinator's scratchpad, parity/comms-chat-team.md.
   plus a "This browser's notifications" row; Browse shows Join/Open on
   every row; recently used emoji last the session. (8) TUI keys that
   differ from the GUI's: Alt+U attach (GUI Ctrl+U), Alt+E read receipts.
+
+## Parity round 2, 2026-11-18 (the owner's answers to round 1's questions)
+The owner's rules: TUIs and WUIs use the GUI's keys only (no key of their
+own); a page takes every GUI key a tab lets it have (Ctrl+N and Ctrl+T it
+never gets: the buttons); a TUI has exactly the GUI's keys under the kitty
+keyboard protocol and, in an older terminal, the same action on Alt+ that
+key for what it cannot send (Shift+Enter, Ctrl+Shift+letter, Ctrl+,,
+Ctrl+I), said only there; Light (default) and Dark only; nothing the GUI
+has not got. Table: the coordinator's scratchpad, parity/comms-chat-team.md
+("Round 2").
+
+- **TUI** (internal/tui): `keys.go` (keyMap: `App.Terminal().Capabilities
+  .KittyKeyboard`, read at Start; bindKeys there, since tests build the view
+  before the app starts), `rail.go` (the rail @ # ⌕ at the far left, the
+  three panes, search's results and Browse in the conversation's place),
+  `bar.go` (the GUI's hover bar under the message selected: links, and
+  "(edited)", "↳ n replies" links; other links open through system-open).
+  Keys now: Shift+Enter sends / Enter a line, Ctrl+U attach, Ctrl+I About
+  (the channel dialog), Ctrl+, Settings, Ctrl+Shift+J Browse, Ctrl+R reply,
+  Ctrl+Shift+Y/R/E/D/A/S on the message selected; Alt+E, Alt+C, Alt+M,
+  Alt+U, Ctrl+Q and the pane's + r e Del s a gone; the text area gives up
+  Ctrl+K, Ctrl+U, Ctrl+Shift+A and Alt+A (the GUI's meanings). The key hints
+  line shows only in an older terminal (the Alt+ keys). Settings ›
+  Appearance: Light (default) / Dark, kept with the pane and the recent
+  searches in comms-chat-team-tui-state.json (`tui.StartTheme` for the
+  main). Quit: terminal-ui's own Ctrl+C (the GUI has no quit key; asked).
+- **WUI** (web/src/main.ts, web/index.html): Up/Down select a message in
+  the conversation or the thread panel (click selects too), its bar shown;
+  Ctrl+R and Ctrl+Shift+Y/R/E/D/A/S act on it. Members: a click selects and
+  opens the DM (the GUI's list). Browse: one Join/Open, on the row under the
+  pointer else the one selected. Settings › Notifications without the
+  browser's row; Appearance: Light (default) / Dark (data-theme, kept under
+  comms-chat-team-wui.theme); no prefers-color-scheme. Recently used emoji
+  were already the GUI's (this run, 24, the quick four first). The
+  composer's key hints line under it is gone (the window has none).
+- **Tests**: tui TestTheGUIsKeys (kitty and Legacy), TestParityWithTheGUI
+  (rail, Browse, the bar's Move to topic…, Appearance), the others on the
+  new keys; webui TestThePageFollowsTheDesktopUI; e2e TestSmoke on the kitty
+  sequences (the terminal in memory speaks the protocol), Ctrl+C quits.
+- **The gate** (vm.py): TUI Ctrl+K/Ctrl+,/Ctrl+I/Ctrl+Shift+J, Shift+Enter
+  sends, the rail (search, @, #; `tui_click` clicks a terminal cell),
+  Appearance Dark then Light, Move to topic… from the bar; WUI selection +
+  Ctrl+Shift+Y, Browse's one button, no notifications row, Dark then Light.
+  `tui_click` finds a cell from the terminal view's a11y box: whole pixels
+  a cell (box // columns, box // rows; the view keeps the rest at its
+  right and foot), the rows counted while the status bar is the last line
+  (the view's text drops blank rows at its foot). desk's Chromium did not
+  answer Page.captureScreenshot while the messages list held the focus
+  (twice): the step shoots nothing; not chased further.

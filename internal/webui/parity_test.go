@@ -23,7 +23,7 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{".topbar", ".problem", ".rail-button", ".side-row .bell", ".divider", ".work.with-panel", ".panel-head", ".message .tools",
-		".popover", ".emoji-grid", ".topic-list", ".explore-row", ".settings-nav", ".setting {", "prefers-color-scheme: dark"} {
+		".popover", ".emoji-grid", ".topic-list", ".explore-row", ".settings-nav", ".setting {", `:root[data-theme="dark"]`, ".message.selected", ".explore-row.selected"} {
 		if !strings.Contains(index, want) {
 			t.Errorf("index.html has no %s", want)
 		}
@@ -60,13 +60,13 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 		"Move to a topic", "move-target", "move-new-channel", "move-title", "A new channel…", "To the channel", "As the topic", "Moved to #",
 		" into a topic of the channel chosen, which keeps every message in a topic.",
 		// the composer, making and finding
-		"Shift+Enter sends · Enter starts a line", "Send (Shift+Enter)", "Insert an emoji", "Attach a file (Ctrl+U)", "Topic: what is it about?", "The topic's first message",
+		"Send (Shift+Enter)", "Insert an emoji", "Attach a file (Ctrl+U)", "Topic: what is it about?", "The topic's first message",
 		"Internal note", "Public on ", "New channel", " exists: Browse channels opens it.", "Public: anyone in the org can browse and join it.",
 		"Private: only the people added see it.", "Every message belongs to a named topic, like a ticket.", "Add people (optional)", "New message",
 		"Type a name or handle; Return opens.", "Jump to a channel or a person", " · new direct message",
 		// Settings
 		"Profile", "Sign-in and security", "Devices", "Notifications", "Privacy", "Appearance", "About", "Sign out…", "Your handle: people mention you with it.",
-		"Two-step sign-in", "Add a passkey…", "Send and see read receipts", "The page follows the browser's light or dark.", "comms-chat-team-wui",
+		"Two-step sign-in", "Add a passkey…", "Send and see read receipts", "How this page looks, in this browser.", "theme-", `"Light"`, `"Dark"`, "comms-chat-team-wui",
 		"The org on this server.", "Sign this device out?",
 		// the calls behind them
 		".MoveToTopic(", ".DeleteChannel(", ".DeleteTopic(", ".EditHistory(", ".ChannelFiles(", ".Directory(", ".RemoveMembers(", ".UpdateTopic(", ".SendReceipts(",
@@ -80,7 +80,27 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 	if n := len(shiftEnterSends.FindAllString(script, -1)); n < 2 {
 		t.Errorf("app.js sends on Shift+Enter in %d composers, want the conversation's and the thread's", n)
 	}
-	// The keys a browser keeps are not taken: Ctrl+N, Ctrl+T, Ctrl+R.
+	// The message selected (Up and Down in the messages) and the GUI's keys
+	// on it: Ctrl+R, Ctrl+Shift+Y/R/E/D/A/S (the owner, 2026-11-18).
+	for _, want := range []string{"Select a message first: click it, or Up and Down in the messages.", `y:"thumbsup"`, `r:"react"`, `e:"edit"`, `d:"delete"`,
+		`a:"approve"`, `s:"save"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("app.js has no %q", want)
+		}
+	}
+	// The page's own choices gone, done as the GUI does (the owner,
+	// 2026-11-18): no browser notifications row, no double click on a
+	// member, no prefers-color-scheme (Light, the default, or Dark).
+	for _, gone := range []string{"This browser's notifications", "allow-notifications", "ondblclick", "Double-click: a direct message",
+		"Ctrl+K switches"} { // the composer's key hints line: the window has none
+		if strings.Contains(script, gone) {
+			t.Errorf("app.js still has %q", gone)
+		}
+	}
+	if strings.Contains(index, "prefers-color-scheme") {
+		t.Error("index.html follows the browser's light or dark")
+	}
+	// The keys a browser keeps are not taken: Ctrl+N, Ctrl+T.
 	for _, kept := range []string{`==="n")`, `==="t")`} {
 		if strings.Contains(script, kept) {
 			t.Errorf("app.js takes a key the browser keeps (%s)", kept)

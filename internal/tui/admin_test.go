@@ -15,10 +15,10 @@ import (
 
 var inviteCode = regexp.MustCompile(`cct-inv-[a-z2-7]{26}`)
 
-// adminSection opens one of Admin's pages from Settings (Alt+M).
+// adminSection opens one of Admin's pages from Settings (Ctrl+,).
 func adminSection(t *testing.T, driver *uitest.Driver, section string) {
 	t.Helper()
-	driver.Press("alt+m")
+	driver.Press("ctrl+,")
 	driver.Wait(shows(driver, "Settings", "Account", "Admin", "Bridges…", "Server…"))
 	clickOn(t, driver, section+"…")
 }
@@ -236,7 +236,7 @@ func TestAdminByKeys(t *testing.T) {
 	driver.Wait(shows(driver, "#general", "#archive-me", "● online"))
 	page := func(tabs int, shown string) {
 		t.Helper()
-		driver.Press("alt+m")
+		driver.Press("ctrl+,")
 		driver.Wait(shows(driver, "Settings", "Admin", "People…"))
 		for i := 0; i < tabs; i++ {
 			driver.Press("tab")
@@ -285,7 +285,7 @@ func TestSettingsWithoutAdmin(t *testing.T) {
 	view.Start()
 	driver.Wait(shows(driver, "#general", "● online"))
 	driver.Wait(func() bool { return view.state.Me.Role == chatapi.RoleMember })
-	driver.Press("alt+m")
+	driver.Press("ctrl+,")
 	driver.Wait(shows(driver, "Settings", "Account", "Devices…"))
 	if strings.Contains(driver.Screen(), "People…") || strings.Contains(driver.Screen(), "Bridges…") {
 		t.Fatalf("a member's Settings shows Admin:\n%s", driver.Screen())

@@ -14,7 +14,7 @@ import (
 	widgets "goframework.io/terminal-ui-widgets"
 )
 
-// The settings dialog (Alt+M): the user's account (profile, how they sign
+// The settings dialog (the GUI's Ctrl+,): the user's account (profile, how they sign
 // in: password, two-step, providers, passkeys; their devices,
 // do-not-disturb, signing out) and, for admins and owners, Admin's pages
 // (the owner, 2026-11-16: the TUI's admin lives in its Settings). Each change to how they sign in asks the password first
@@ -116,7 +116,23 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	receiptsLine := widgets.NewLabel("Send and see read receipts: people see how far you read, you see how far they read. Off, you send none and see none.")
 	receiptsLine.SetWrap(true)
 	receiptsLine.SetTone(widgets.ToneMuted)
-	rows = append(rows, privacy, receiptsLine, ui.Row(widgets.NewButton(receipts+" (Alt+E switches)", then(thisRef.toggleReceipts))))
+	rows = append(rows, privacy, receiptsLine, ui.Row(widgets.NewButton(receipts, then(thisRef.toggleReceipts))))
+	// Appearance: Light (the default) or Dark (the owner, 2026-11-18: a
+	// terminal UI offers those two), applied at once and kept.
+	appearance := widgets.NewLabel("Appearance")
+	appearance.SetTone(widgets.ToneAccent)
+	var looks []*widgets.Button
+	drawLooks := func() {
+		looks[0].SetOn(thisRef.theme != "dark")
+		looks[1].SetOn(thisRef.theme == "dark")
+	}
+	for _, name := range []string{"light", "dark"} {
+		looks = append(looks, widgets.NewButton(strings.ToUpper(name[:1])+name[1:], func() { thisRef.setTheme(name); drawLooks() }))
+	}
+	drawLooks()
+	lookRow := ui.Row(looks[0], looks[1])
+	lookRow.SetGap(1)
+	rows = append(rows, appearance, lookRow)
 	c := thisRef.state.Connection
 	state := map[clientapi.ConnectionState]string{clientapi.Online: "online", clientapi.Syncing: "catching up", clientapi.Connecting: "connecting",
 		clientapi.Offline: "no server set up", clientapi.SignedOut: "signed out"}[c.State]

@@ -71,6 +71,11 @@ const model: Model = {
 };
 let client: Client;
 
+// selected is the message selected in the conversation and in the thread
+// panel (a click, or Up and Down with the keyboard in the messages): the
+// GUI's Ctrl+R and Ctrl+Shift+Y/R/E/D/A/S act on it, its hover bar shows.
+const selected = { main: "", thread: "" };
+
 // --- what the page remembers of itself (the GUI's gui-state.json): the
 // rail's pane, the panel's width, the recent searches. In this browser
 // only, and the page works without it.
@@ -83,6 +88,15 @@ const kept = {
 		try { window.localStorage.setItem("comms-chat-team-wui." + key, value); } catch { /* not kept */ }
 	},
 };
+
+// applyTheme sets the page's look: Light (the default) or Dark, picked in
+// Settings › Appearance and kept in this browser (the owner, 2026-11-18:
+// a page offers those two).
+function applyTheme(theme: string | null): void {
+	if (theme === "dark") document.documentElement.dataset.theme = "dark";
+	else delete document.documentElement.dataset.theme;
+}
+applyTheme(kept.get("theme"));
 
 function loadKept(): void {
 	const pane = kept.get("pane");
@@ -417,6 +431,7 @@ function openChannel(id: string): void {
 		const target = channelIn(id);
 		model.firstUnread = target && target.unread > 0 ? target.lastSeq - target.unread + 1 : 0;
 		model.topics = []; model.messages = []; model.pending = [];
+		selected.main = "";
 		closeThread();
 		if (model.panel === "thread") model.panel = "";
 		model.memberSelected = "";
@@ -437,6 +452,7 @@ function openTopic(id: string): void {
 	if (!t) return;
 	model.view = "chat";
 	model.threadOf = t.rootId ?? ""; model.threadTopic = id; model.threadMessages = []; model.newTopic = "";
+	selected.thread = "";
 	showPanel("thread");
 	focusThreadComposer();
 	void reload();
@@ -454,6 +470,7 @@ function openThread(messageId: string): void {
 
 function openThreadPanel(rootId: string): void {
 	model.threadOf = rootId; model.threadTopic = model.topics.find((t) => t.rootId === rootId)?.id ?? ""; model.threadMessages = []; model.newTopic = "";
+	selected.thread = "";
 	showPanel("thread");
 	focusThreadComposer();
 	void reload();
@@ -892,7 +909,7 @@ function buildChat(): HTMLElement {
 	const emoji: HTMLElement = h("button", { class: "tool", id: "composer-emoji", title: "Insert an emoji", "aria-label": "Insert an emoji", onclick: () => emojiPicker(emoji, insertEmoji) }, "☺");
 	return h("section", { class: "chat", id: "chat" },
 		h("div", { class: "header", id: "header" }),
-		h("div", { class: "messages", id: "messages", onscroll: onScroll, onclick: onMessagesClick }),
+		h("div", { class: "messages", id: "messages", tabindex: "0", "aria-label": "Messages", onscroll: onScroll, onclick: onMessagesClick, onkeydown: onMessagesKey }),
 		h("div", { class: "topic-list", id: "topic-list", hidden: true }),
 		h("div", { class: "typing", id: "typing", "aria-live": "polite" }),
 		h("div", { class: "composer", id: "composing", ondragover: (e: DragEvent) => e.preventDefault(), ondrop: onDrop },
@@ -905,8 +922,7 @@ function buildChat(): HTMLElement {
 				h("textarea", { id: "composer", rows: 1, "aria-label": "Message", onkeydown: onComposerKey, oninput: (e: Event) => { fitComposer(e.target as HTMLTextAreaElement); typed((e.target as HTMLTextAreaElement).value); } }),
 				emoji,
 				h("button", { class: "tool send", id: "send", title: "Send (Shift+Enter)", "aria-label": "Send (Shift+Enter)", onclick: () => void send() }, "➤")),
-			h("div", { class: "public-line", id: "public-line", hidden: true }),
-			h("div", { class: "hint" }, "Shift+Enter sends · Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Ctrl+U attaches · Esc steps back")),
+			h("div", { class: "public-line", id: "public-line", hidden: true })), // no key hints under it: the window has none (the owner, 2026-11-18)
 		h("div", { class: "bar", id: "preview", hidden: true }, h("span", { class: "grow", id: "preview-text" }),
 			h("button", { class: "action primary", id: "join", title: "Join (Ctrl+J)", onclick: () => void join() }, "Join channel")),
 		h("div", { class: "bar", id: "archived", hidden: true }, h("span", { class: "grow muted" }, "Archived · read-only"),
@@ -1223,7 +1239,9 @@ function messageRow(message: Message, options: RowOptions): HTMLElement {
 	else if (editing?.id === message.id) body = editing.box;
 	else body = messageText(message);
 	const thread = options.thread;
-	return h("div", { class: "message" + (deleted ? " deleted" : "") + (options.root ? " root" : "") + (mentionsMe ? " mention" : ""), "data-id": message.id },
+	const chosen = (options.inThread ? selected.thread : selected.main) === message.id;
+	return h("div", { class: "message" + (deleted ? " deleted" : "") + (options.root ? " root" : "") + (mentionsMe ? " mention" : "") + (chosen ? " selected" : ""), "data-id": message.id,
+		"aria-selected": String(chosen) },
 		gutter,
 		h("div", { class: "content" },
 			options.grouped ? null : h("div", { class: "byline" }, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
@@ -1289,8 +1307,64 @@ function onMessagesClick(event: MouseEvent): void {
 	const row = target.closest(".message[data-id]") as HTMLElement | null;
 	const id = row?.dataset.id;
 	if (!id) return;
+	const inThread = (event.currentTarget as HTMLElement).id === "thread-messages";
+	select(id, inThread);
+	if (inThread) return;
 	const m = model.seen.get(id);
 	if (m && (!m.deleted || hasThread(id))) openThread(id);
+}
+
+// select marks a message selected in its list, its hover bar shown.
+function select(id: string, inThread: boolean): void {
+	if (inThread) selected.thread = id; else selected.main = id;
+	const list = document.getElementById(inThread ? "thread-messages" : "messages");
+	if (!list) return;
+	for (const row of list.querySelectorAll(".message[data-id]")) {
+		const on = (row as HTMLElement).dataset.id === id;
+		row.classList.toggle("selected", on);
+		row.setAttribute("aria-selected", String(on));
+		if (on) (row as HTMLElement).scrollIntoView({ block: "nearest" });
+	}
+}
+
+// onMessagesKey: Up and Down select a message (from the newest), Enter
+// opens its thread, as the GUI's messages do with the keyboard.
+function onMessagesKey(event: KeyboardEvent): void {
+	if (event.target !== event.currentTarget || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+	const list = event.currentTarget as HTMLElement;
+	const inThread = list.id === "thread-messages";
+	const ids = [...list.querySelectorAll(".message[data-id]")].map((row) => (row as HTMLElement).dataset.id!);
+	if (!ids.length) return;
+	const at = ids.indexOf(inThread ? selected.thread : selected.main);
+	if (event.key === "ArrowUp") select(ids[at < 0 ? ids.length - 1 : Math.max(at - 1, 0)], inThread);
+	else if (event.key === "ArrowDown") select(ids[at < 0 ? ids.length - 1 : Math.min(at + 1, ids.length - 1)], inThread);
+	else if (event.key === "Enter" && at >= 0 && !inThread) {
+		const m = model.seen.get(ids[at]);
+		if (m && (!m.deleted || hasThread(ids[at]))) openThread(ids[at]);
+	} else return;
+	event.preventDefault();
+}
+
+// act is a key's action on the message selected: the thread panel's when
+// one is selected there, else the conversation's (the GUI's act).
+function act(action: string): void {
+	const inThread = model.panel === "thread" && selected.thread !== "";
+	const id = inThread ? selected.thread : selected.main;
+	const m = model.seen.get(id);
+	const row = document.querySelector(`#${inThread ? "thread-messages" : "messages"} .message[data-id="${CSS.escape(id)}"]`) as HTMLElement | null;
+	if (!id || !m || !row) { toast("Select a message first: click it, or Up and Down in the messages."); return; }
+	const c = current();
+	const member = !!c && c.member && !c.archived;
+	const me = model.state?.me;
+	switch (action) {
+		case "thumbsup": if (member) void react(m, "👍"); break;
+		case "react": if (member) emojiPicker(row, (emoji) => void react(m, emoji)); break;
+		case "edit": if (member && m.authorId === me?.id) editMessage(id); else toast("Only your own messages can be edited."); break;
+		case "delete": if (member && (m.authorId === me?.id || isAdmin())) void confirmDelete(m, row); else toast("Only your own messages can be deleted."); break;
+		case "approve": if (member && m.awaitingApproval) void approve(m, row); break;
+		case "save": for (const f of m.files ?? []) void saveFile(f); break;
+		case "reply": if (!inThread) openThread(id); break;
+	}
 }
 
 // react adds an emoji to a message, or takes the user's away.
@@ -1475,7 +1549,7 @@ function buildPanel(): HTMLElement {
 			h("button", { class: "flat", id: "panel-delete", title: "Delete the topic…", "aria-label": "Delete the topic…", hidden: true, onclick: () => void deleteTopic() }, "🗑"),
 			h("button", { class: "flat", id: "panel-close", title: "Close (Escape)", "aria-label": "Close (Escape)", onclick: () => { showPanel(""); focusComposer(); } }, "×")),
 		h("div", { class: "panel-page thread-page", id: "page-thread", "data-page": "thread" },
-			h("div", { class: "messages thread", id: "thread-messages" }),
+			h("div", { class: "messages thread", id: "thread-messages", tabindex: "0", "aria-label": "The thread's messages", onclick: onMessagesClick, onkeydown: onMessagesKey }),
 			h("div", { class: "composer thread-reply", id: "thread-reply" },
 				h("div", { class: "write" }, threadComposer,
 					h("button", { class: "tool send", title: "Send the reply (Shift+Enter)", "aria-label": "Send the reply (Shift+Enter)", onclick: () => void sendThread() }, "➤")))),
@@ -1590,9 +1664,9 @@ function drawMembers(): void {
 	$("member-add").hidden = !!c.direct || !c.member;
 	list.replaceChildren(...rows.map((u) => personRow(u, {
 		role: "option", "aria-selected": String(model.memberSelected === u.id), class: "person" + (model.memberSelected === u.id ? " selected" : ""),
-		title: u.id === me.id ? "" : "Double-click: a direct message",
-		onclick: () => { model.memberSelected = u.id; drawMembers(); },
-		ondblclick: () => { if (u.id !== me.id) void openDirect([u.id]); },
+		// as the GUI's list: a click selects the member (for Remove from
+		// channel) and opens the direct conversation with them
+		onclick: () => { model.memberSelected = u.id; drawMembers(); if (u.id !== me.id) void openDirect([u.id]); },
 	})));
 }
 
@@ -2171,7 +2245,16 @@ async function openDirect(ids: string[]): Promise<void> {
 function buildExplore(): HTMLElement {
 	const find = h("input", { type: "search", id: "explore-find", placeholder: "Find a channel by its name or purpose", "aria-label": "Find a channel", autocomplete: "off",
 		oninput: () => drawExplore(),
-		onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); (document.querySelector("#explore-list .explore-row") as HTMLElement | null)?.click(); } } });
+		onkeydown: (e: KeyboardEvent) => {
+			const rows = document.querySelectorAll<HTMLElement>("#explore-list .explore-row");
+			if (e.key === "Enter") { e.preventDefault(); rows[exploreSelected]?.click(); }
+			else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				e.preventDefault();
+				exploreSelected = Math.min(Math.max(exploreSelected + (e.key === "ArrowDown" ? 1 : -1), 0), rows.length - 1);
+				drawExplore();
+				document.querySelector("#explore-list .explore-row.selected")?.scrollIntoView({ block: "nearest" });
+			}
+		} });
 	return h("section", { class: "view explore", id: "explore", hidden: true },
 		h("div", { class: "view-head" }, h("h1", {}, "Browse channels"),
 			h("button", { class: "flat", title: "Back to the conversation (Escape)", "aria-label": "Back to the conversation (Escape)", onclick: () => back() }, "×")),
@@ -2189,6 +2272,7 @@ function openExplore(): void {
 	model.panel = "";
 	closeThread();
 	model.view = "explore";
+	exploreSelected = 0;
 	($("explore-find") as HTMLInputElement).value = "";
 	draw();
 	$("explore-find").focus();
@@ -2197,6 +2281,8 @@ function openExplore(): void {
 		if (model.view === "explore") drawExplore();
 	}, () => undefined);
 }
+
+let exploreSelected = 0; // Browse's row selected
 
 function drawExplore(): void {
 	const query = ($("explore-find") as HTMLInputElement).value.trim().replace(/^#/, "").toLowerCase();
@@ -2209,12 +2295,15 @@ function drawExplore(): void {
 	const none = $("explore-none");
 	none.hidden = rows.length > 0;
 	none.textContent = query ? `No channels match “${query}”. New channel (+ in the sidebar) makes #${channelSlug(query)}.` : "No channels here.";
-	$("explore-list").replaceChildren(...rows.map((c) => {
+	exploreSelected = Math.min(Math.max(exploreSelected, 0), rows.length - 1);
+	// as the GUI's: one Join (or Open) button, on the row under the pointer,
+	// else on the one selected (Up and Down in the find field; index.html)
+	$("explore-list").replaceChildren(...rows.map((c, i) => {
 		const entry = model.directory.get(c.id);
 		const n = entry?.members ?? (c.members ?? []).length;
 		const group = model.state?.groups?.find((g) => g.id === c.groupId)?.name;
 		const line = [c.purpose, n > 0 && `${n} ${plural(n, "member", "members")}`, entry?.lastActive && "active " + ago(entry.lastActive), group, c.topics === "required" && "topics", c.bridge && "⇄ " + platformName(c.bridge)].filter(Boolean).join(" · ");
-		return h("div", { class: "explore-row", "data-explore": c.name, onclick: (e: Event) => { if (!(e.target as HTMLElement).closest("button")) { openChannel(c.id); } } },
+		return h("div", { class: "explore-row" + (i === exploreSelected ? " selected" : ""), "data-explore": c.name, onclick: (e: Event) => { if (!(e.target as HTMLElement).closest("button")) { openChannel(c.id); } } },
 			h("span", { class: "words" }, h("span", { class: "title" }, channelTitle(c)), h("span", { class: "line" }, line)),
 			c.member ? h("span", { class: "joined" }, "Joined ✓") : null,
 			h("button", { class: "action" + (c.member ? "" : " primary") + " explore-join", title: (c.member ? "Open #" : "Join #") + c.name, onclick: () => c.member ? openChannel(c.id) : void joinFromExplore(c) }, c.member ? "Open" : "Join"));
@@ -2347,9 +2436,12 @@ function switcher(): void {
 	filter.focus();
 }
 
-// --- the page's keys: those of the desktop UI a browser lets a page have
-// (Ctrl+N, Ctrl+T and Ctrl+R stay the browser's; the page has no selected
-// message for Ctrl+Shift+Y/R/E/D/A/S). Escape steps back.
+// --- the page's keys: the desktop UI's, every one a browser lets a page
+// have (the owner, 2026-11-18); Ctrl+N and Ctrl+T a tab never gets: the
+// buttons (+ New channel, New topic) do those. Ctrl+R and
+// Ctrl+Shift+Y/R/E/D/A/S act on the message selected. Escape steps back.
+
+const messageKeys: Record<string, string> = { y: "thumbsup", r: "react", e: "edit", d: "delete", a: "approve", s: "save" };
 
 document.addEventListener("keydown", (event) => {
 	if (ended || document.querySelector("dialog[open]")) return;
@@ -2367,6 +2459,8 @@ document.addEventListener("keydown", (event) => {
 	else if (ctrl && event.shiftKey && key === "j") openExplore();
 	else if (ctrl && !event.shiftKey && key === "j") void join();
 	else if (ctrl && !event.shiftKey && key === "u") attachFile();
+	else if (ctrl && !event.shiftKey && !event.altKey && key === "r") act("reply");
+	else if (ctrl && event.shiftKey && !event.altKey && key in messageKeys) act(messageKeys[key]);
 	else if (event.altKey && !ctrl && key === "r") outbox(true);
 	else if (event.altKey && !ctrl && key === "x") outbox(false);
 	else if (event.altKey && event.key === "ArrowDown") step(1, false);
@@ -2509,11 +2603,6 @@ function notificationsPage(page: HTMLElement): void {
 		: "Off: you hear of mentions and direct messages, and every channel set to."),
 	h("div", { class: "row wrap", id: "settings-dnd" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", "data-dnd": String(minutes), onclick: () => void set(true, minutes, "Do not disturb: no notifications.") }, words)),
 		quiet ? h("button", { class: "action primary", id: "settings-dnd-off", onclick: () => void set(false, 0, "Notifications are back.") }, "Turn it off") : null));
-	if ("Notification" in window) {
-		const permission = Notification.permission;
-		page.append(settingRow("This browser's notifications", permission === "granted" ? "Allowed: this page tells you as messages come." : permission === "denied" ? "Blocked in the browser's settings for this page." : "Not allowed yet.",
-			permission === "default" ? h("button", { class: "action", id: "allow-notifications", onclick: () => void Notification.requestPermission().then(refreshSettings) }, "Allow…") : null));
-	}
 	const levels: [string, string][] = [["", "Default"], ["all", "All"], ["mentions", "Mentions"], ["none", "Mute"]];
 	const notify = model.state?.prefs?.notify ?? {};
 	const set2 = Object.keys(notify).filter((id) => notify[id] && channelIn(id)).sort((a, b) => (channelIn(a)!.name).localeCompare(channelIn(b)!.name));
@@ -2536,7 +2625,11 @@ function privacyPage(page: HTMLElement): void {
 }
 
 function appearancePage(page: HTMLElement): void {
-	page.append(h("p", { class: "muted" }, "The page follows the browser's light or dark. The desktop app (comms-chat-team) has the themes."));
+	const now = kept.get("theme") === "dark" ? "dark" : "light";
+	const choice = (value: string, words: string) => h("label", { class: "choice" },
+		h("input", { type: "radio", name: "theme", id: "theme-" + value, value, checked: now === value,
+			onchange: () => { kept.set("theme", value); applyTheme(value); } }), " " + words);
+	page.append(settingRow("Theme", "How this page looks, in this browser.", h("span", { class: "choices" }, choice("light", "Light"), choice("dark", "Dark"))));
 }
 
 function aboutAppPage(page: HTMLElement): void {

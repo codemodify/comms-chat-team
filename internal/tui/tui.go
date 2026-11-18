@@ -10,9 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -60,23 +60,26 @@ type TUI struct {
 	typing     []chatapi.Typing                 // who is typing
 	lastTyping time.Time                        // when the user's typing was last said
 
-	root       *ui.Flex   // the chat, or the sign-in screen
-	chat       *ui.Flex   // the conversation, the status bar, the key hints
+	root       *ui.Flex // the chat, or the sign-in screen
+	chat       *ui.Flex // the rail, its panes, the middle, the status bar (and the key hints in an older terminal)
 	signIn     *signInScreen
 	signingIn  bool // the sign-in screen shows
 	typingLine *widgets.Label
-	sidebar   *widgets.List
-	header    *widgets.Label
-	pane      *messagePane
-	topicList *widgets.List
-	composer  *text.TextArea
-	status    *widgets.StatusBar
+	header     *widgets.Label
+	pane       *messagePane
+	topicList  *widgets.List
+	composer   *text.TextArea
+	status     *widgets.StatusBar
 
 	dirty   chan struct{}
 	loading sync.Mutex // one older page at a time
 
-	stateFile string   // what the terminal UI remembers of itself: its recent searches
+	stateFile string   // what the terminal UI remembers of itself: the rail's pane, its recent searches
 	searches  []string // the recent searches, the newest first (12 kept, as the GUI's)
+
+	keys  keyMap // the GUI's keys as this terminal sends them
+	theme string // Settings › Appearance: "dark", or light
+	railState
 }
 
 // Version is the terminal UI's version, for Settings' About; main sets it.
@@ -84,11 +87,14 @@ var Version = "0.0.1"
 
 // tuiState is what the terminal UI remembers between runs.
 type tuiState struct {
+	Theme    string   `json:"theme,omitempty"` // "dark", or light
+	Pane     string   `json:"pane,omitempty"`
 	Searches []string `json:"searches,omitempty"`
 }
 
-// SetStateFile names the file the UI keeps its recent searches in (beside
-// the GUI's, comms-chat-team-tui-state.json), and reads it.
+// SetStateFile names the file the UI keeps the rail's pane and its recent
+// searches in (beside the GUI's, comms-chat-team-tui-state.json), and
+// reads it.
 func (thisRef *TUI) SetStateFile(path string) {
 	thisRef.stateFile = path
 	data, err := os.ReadFile(path)
@@ -97,8 +103,50 @@ func (thisRef *TUI) SetStateFile(path string) {
 	}
 	var kept tuiState
 	if json.Unmarshal(data, &kept) == nil {
+		thisRef.theme = kept.Theme
 		thisRef.searches = kept.Searches
+		thisRef.recentList.SetCount(len(thisRef.searches))
+		if i := slices.Index(paneNames, kept.Pane); i >= 0 {
+			thisRef.showPane(i)
+		}
 	}
+}
+
+// StartTheme is the theme the terminal UI starts with: the one its state
+// file keeps, Dark, else Light (the owner's light default, 2026-11-18).
+func StartTheme(stateFile string) *ui.Theme {
+	var kept tuiState
+	if data, err := os.ReadFile(stateFile); err == nil {
+		json.Unmarshal(data, &kept)
+	}
+	return themeOf(kept.Theme)
+}
+
+func themeOf(name string) *ui.Theme {
+	if name == "dark" {
+		return ui.DarkTheme()
+	}
+	return ui.LightTheme()
+}
+
+// setTheme applies Light or Dark (Settings › Appearance) and keeps it.
+func (thisRef *TUI) setTheme(name string) {
+	thisRef.theme = name
+	thisRef.app.SetTheme(themeOf(name))
+	thisRef.saveState()
+}
+
+// saveState writes what the UI remembers.
+func (thisRef *TUI) saveState() {
+	if thisRef.stateFile == "" {
+		return
+	}
+	data, err := json.MarshalIndent(tuiState{Theme: thisRef.theme, Pane: paneNames[thisRef.shownPane], Searches: thisRef.searches}, "", "  ")
+	if err != nil {
+		return
+	}
+	os.MkdirAll(filepath.Dir(thisRef.stateFile), 0o700)
+	os.WriteFile(thisRef.stateFile, data, 0o600)
 }
 
 // noteSearch keeps a query first among the recent searches.
@@ -110,15 +158,7 @@ func (thisRef *TUI) noteSearch(query string) {
 		}
 	}
 	thisRef.searches = kept
-	if thisRef.stateFile == "" {
-		return
-	}
-	data, err := json.MarshalIndent(tuiState{Searches: kept}, "", "  ")
-	if err != nil {
-		return
-	}
-	os.MkdirAll(filepath.Dir(thisRef.stateFile), 0o700)
-	os.WriteFile(thisRef.stateFile, data, 0o600)
+	thisRef.saveState()
 }
 
 // entry is a row of the sidebar: a group's title, or a channel.
@@ -126,6 +166,7 @@ type entry struct {
 	title   string
 	channel *clientapi.Channel
 	indent  bool
+	hint    string // a quiet line in place of an empty pane's rows
 }
 
 // topicEntry is a row of the topics' list: the whole channel, or a topic.
@@ -138,22 +179,15 @@ type topicEntry struct {
 func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef := &TUI{app: app, client: client, handles: map[string]string{}, marked: map[string]int64{}, public: map[string]bool{}, seen: map[string]chatapi.Message{},
 		presence: map[string]chatapi.PresenceState{}, dirty: make(chan struct{}, 1)}
-
-	thisRef.sidebar = widgets.NewList(0, thisRef.paintEntry)
-	thisRef.sidebar.SetBorder(true, "Channels")
-	thisRef.sidebar.SetWidth(ui.Cells(28))
-	thisRef.sidebar.OnSelect(func(index int) { thisRef.openEntry(index) })
-	thisRef.sidebar.OnActivate(func(index int) {
-		thisRef.openEntry(index)
-		thisRef.composer.Focus()
-	})
-
 	thisRef.header = widgets.NewLabel("")
 	thisRef.header.SetTruncate(widgets.TruncateEnd)
 	thisRef.pane = newMessagePane()
 	thisRef.pane.OnTop(func() { thisRef.loadOlder() })
 	thisRef.pane.OnActivate(func(id string) { thisRef.openThread(id) })
-	thisRef.pane.act = func(action, id string) { thisRef.act(action, id) }
+	// the message selected shows the GUI's hover bar under it
+	thisRef.pane.selected = func(string) { thisRef.showMessages() }
+	thisRef.pane.OnSelect(thisRef.pane.selected)
+	thisRef.pane.OnLink(thisRef.followLink)
 
 	thisRef.topicList = widgets.NewList(0, thisRef.paintTopic)
 	thisRef.topicList.SetBorder(true, "Topics")
@@ -180,7 +214,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 				continue
 			}
 			if m.AuthorID == thisRef.state.Me.ID && !m.Deleted {
-				thisRef.act("edit", m.ID)
+				thisRef.editMessage(m.ID)
 				return true
 			}
 		}
@@ -193,52 +227,76 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 	thisRef.typingLine.SetTone(widgets.ToneMuted)
 	thisRef.typingLine.SetHidden(true)
 	center := ui.Column(thisRef.header, thisRef.pane, thisRef.typingLine, thisRef.composer)
-	center.SetWidth(ui.Fill(1))
-	body := &panes{Flex: ui.Row(thisRef.sidebar, center, thisRef.topicList), sidebar: thisRef.sidebar, topics: thisRef.topicList}
+	rail, side, middle := thisRef.buildRail(center)
+	body := &panes{Flex: ui.Row(rail, side, middle, thisRef.topicList), sidebar: side, topics: thisRef.topicList}
 	body.SetHeight(ui.Fill(1))
-	hints := widgets.NewKeyHints()
-	hints.SetCommands("textarea.submit", "chat.switch", "chat.search", "chat.nextUnread", "chat.next", "chat.newDirect", "chat.newChannel", "chat.newTopic",
-		"messages.thread", "chat.back", "chat.join", "chat.channel", "chat.account", "outbox.retry", "chat.quit")
-	thisRef.chat = ui.Column(body, thisRef.status, hints)
+	thisRef.chat = ui.Column(body, thisRef.status)
 	thisRef.chat.SetHeight(ui.Fill(1))
 	thisRef.signIn = newSignInScreen(thisRef)
 	thisRef.signIn.root.SetHeight(ui.Fill(1))
 	thisRef.root = ui.Column(thisRef.chat)
 
-	// Enter sends; Alt+Enter starts a line (Shift+Enter where the terminal
-	// tells it apart).
-	app.Bind("textarea.submit", "enter")
-	app.Retitle("textarea.submit", "Send") // the hints and the palette say "Enter Send"
-	app.Bind("edit.newline", "alt+enter", "shift+enter")
-	// Ctrl+K is the app's Switch, shown in the key hints: the text areas
-	// (the composer has the focus by default) would take it first as their
-	// delete-to-line-end, so they give it up (Ctrl+Shift+K still deletes the
-	// line; the owner's pre-try gate, 2026-11-15).
-	app.Bind("edit.deleteToLineEnd")
-	for _, command := range []ui.Command{
-		{Name: "chat.switch", Title: "Switch", Keys: []string{"ctrl+k"}, Run: thisRef.showSwitcher},
-		{Name: "chat.next", Title: "Next", Keys: []string{"alt+down"}, Run: func() { thisRef.step(1, false) }},
-		{Name: "chat.previous", Title: "Previous", Keys: []string{"alt+up"}, Run: func() { thisRef.step(-1, false) }},
-		{Name: "chat.nextUnread", Title: "Unread", Keys: []string{"alt+a"}, Run: func() { thisRef.step(1, true) }},
-		{Name: "chat.search", Title: "Search", Keys: []string{"ctrl+f"}, Run: thisRef.showSearch},
-		{Name: "chat.newChannel", Title: "New channel", Keys: []string{"ctrl+n"}, Run: thisRef.showNewChannel},
-		{Name: "chat.newDirect", Title: "Direct message", Keys: []string{"ctrl+o"}, Run: thisRef.showNewDirect},
-		{Name: "chat.newTopic", Title: "New topic", Keys: []string{"ctrl+t"}, Run: thisRef.showNewTopic},
-		{Name: "chat.join", Title: "Join", Keys: []string{"ctrl+j"}, Run: thisRef.join},
-		{Name: "chat.public", Title: "Public/internal", Keys: []string{"ctrl+p"}, Run: thisRef.togglePublic},
-		{Name: "chat.attach", Title: "Attach", Keys: []string{"alt+u"}, Run: thisRef.attachFile},
-		{Name: "chat.receipts", Title: "Read receipts", Keys: []string{"alt+e"}, Run: thisRef.toggleReceipts},
-		{Name: "chat.channel", Title: "Channel", Keys: []string{"alt+c"}, Run: thisRef.showChannel},
-		{Name: "chat.account", Title: "Account", Keys: []string{"alt+m"}, Run: thisRef.showAccount},
-		{Name: "chat.back", Title: "Back", Keys: []string{"escape"}, Handle: thisRef.back},
-		{Name: "outbox.retry", Title: "Retry", Keys: []string{"alt+r"}, Run: func() { thisRef.outbox(true) }},
-		{Name: "outbox.discard", Title: "Discard", Keys: []string{"alt+x"}, Run: func() { thisRef.outbox(false) }},
-		{Name: "chat.quit", Title: "Quit", Keys: []string{"ctrl+q"}, Run: app.Quit},
-	} {
-		app.AddCommand(command)
-	}
 	thisRef.status.SetLeft("connecting to the client daemon…")
 	return thisRef
+}
+
+// bindKeys binds the GUI's keys as this terminal sends them, once the
+// terminal has told whether it speaks the kitty keyboard protocol (Start).
+func (thisRef *TUI) bindKeys() {
+	thisRef.keys = keyMap{kitty: thisRef.app.Terminal().Capabilities.KittyKeyboard}
+	k := thisRef.keys.of
+	if !thisRef.keys.kitty {
+		// An older terminal: the keys it cannot send are on Alt+ that key;
+		// the line says which (the owner, 2026-11-18: in help only where
+		// the terminal needs it).
+		hints := widgets.NewKeyHints()
+		hints.SetCommands("textarea.submit", "chat.browse", "chat.about", "chat.settings", "message.thumbsup", "message.react", "message.edit",
+			"message.delete", "message.save", "message.approve")
+		thisRef.chat.Add(hints)
+	}
+	// The GUI's composer: Shift+Enter sends, Enter starts a line (Alt+Enter
+	// sends in an older terminal, which cannot tell Shift+Enter).
+	thisRef.app.Bind("textarea.submit", k("shift+enter")...)
+	thisRef.app.Retitle("textarea.submit", "Send")
+	thisRef.app.Bind("edit.newline", "enter")
+	// The GUI's keys win over the text areas' own of the same keys: Ctrl+K
+	// (Switch; Ctrl+Shift+K still deletes the line), Ctrl+U (attach),
+	// Ctrl+Shift+A (approve) and Alt+A (the next unread).
+	thisRef.app.Bind("edit.deleteToLineEnd")
+	thisRef.app.Bind("edit.deleteToLineStart")
+	thisRef.app.Bind("select.all")
+	// The GUI's keys, exactly (the owner, 2026-11-18); in an older terminal
+	// those it cannot send also on Alt+ that key (keyMap).
+	commands := []ui.Command{
+		{Name: "chat.switch", Title: "Switch", Keys: k("ctrl+k"), Run: thisRef.showSwitcher},
+		{Name: "chat.next", Title: "Next", Keys: k("alt+down"), Run: func() { thisRef.step(1, false) }},
+		{Name: "chat.previous", Title: "Previous", Keys: k("alt+up"), Run: func() { thisRef.step(-1, false) }},
+		{Name: "chat.nextUnread", Title: "Unread", Keys: k("alt+a"), Run: func() { thisRef.step(1, true) }},
+		{Name: "chat.search", Title: "Search", Keys: k("ctrl+f"), Run: thisRef.focusSearch},
+		{Name: "chat.newChannel", Title: "New channel", Keys: k("ctrl+n"), Run: thisRef.showNewChannel},
+		{Name: "chat.newDirect", Title: "Direct message", Keys: k("ctrl+o"), Run: thisRef.showNewDirect},
+		{Name: "chat.newTopic", Title: "New topic", Keys: k("ctrl+t"), Run: thisRef.showNewTopic},
+		{Name: "chat.join", Title: "Join", Keys: k("ctrl+j"), Run: thisRef.join},
+		{Name: "chat.browse", Title: "Browse", Keys: k("ctrl+shift+j"), Run: thisRef.openBrowse},
+		{Name: "chat.public", Title: "Public/internal", Keys: k("ctrl+p"), Run: thisRef.togglePublic},
+		{Name: "chat.attach", Title: "Attach", Keys: k("ctrl+u"), Run: thisRef.attachFile},
+		{Name: "chat.about", Title: "About", Keys: k("ctrl+i"), Run: thisRef.showChannel},
+		{Name: "chat.settings", Title: "Settings", Keys: k("ctrl+,"), Run: thisRef.showAccount},
+		{Name: "chat.back", Title: "Back", Keys: k("escape"), Handle: thisRef.back},
+		{Name: "outbox.retry", Title: "Retry", Keys: k("alt+r"), Run: func() { thisRef.outbox(true) }},
+		{Name: "outbox.discard", Title: "Discard", Keys: k("alt+x"), Run: func() { thisRef.outbox(false) }},
+	}
+	// The message selected (Up and Down in the messages, or a click): the
+	// GUI's Ctrl+R and Ctrl+Shift+Y/R/E/D/A/S.
+	for _, action := range []struct{ name, title, key string }{
+		{"reply", "Reply", "ctrl+r"}, {"thumbsup", "👍", "ctrl+shift+y"}, {"react", "React", "ctrl+shift+r"}, {"edit", "Edit", "ctrl+shift+e"},
+		{"delete", "Delete", "ctrl+shift+d"}, {"approve", "Approve", "ctrl+shift+a"}, {"save", "Save files", "ctrl+shift+s"},
+	} {
+		commands = append(commands, ui.Command{Name: "message." + action.name, Title: action.title, Keys: k(action.key), Run: func() { thisRef.actOnSelected(action.name) }})
+	}
+	for _, command := range commands {
+		thisRef.app.AddCommand(command)
+	}
 }
 
 // panes is the row of the sidebar, the conversation and the topics: the
@@ -248,8 +306,9 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 // at 100 it had about 22).
 type panes struct {
 	*ui.Flex
-	sidebar, topics *widgets.List
-	width           int // the width the side panes were sized for
+	sidebar *ui.Flex
+	topics  *widgets.List
+	width   int // the width the side panes were sized for
 }
 
 // Arrange sizes the side panes for the width, then lays the row out.
@@ -276,6 +335,7 @@ func (thisRef *TUI) Root() ui.Widget { return thisRef.root }
 // ends; it focuses the composer. The updates come through Take (a
 // clientapi.Following set on the UI).
 func (thisRef *TUI) Start() {
+	thisRef.bindKeys()
 	thisRef.composer.Focus()
 	thisRef.app.Go(thisRef.refreshLoop)
 	thisRef.Refresh()
@@ -466,12 +526,18 @@ func (thisRef *TUI) requestReload() {
 
 // --- the sidebar
 
+// showSidebar lays the panes' rows out, as the GUI's: the channels at the
+// top level, each group's, then the direct conversations; a channel not
+// joined only while it is open (Browse finds the others).
 func (thisRef *TUI) showSidebar() {
 	thisRef.entries = thisRef.entries[:0]
 	groups := map[string][]*clientapi.Channel{}
 	var direct []*clientapi.Channel
 	for i := range thisRef.state.Channels {
 		channel := &thisRef.state.Channels[i]
+		if !channel.Member && channel.ID != thisRef.channel {
+			continue
+		}
 		if channel.Direct {
 			direct = append(direct, channel)
 			continue
@@ -496,36 +562,33 @@ func (thisRef *TUI) showSidebar() {
 			thisRef.entries = append(thisRef.entries, entry{channel: channel, indent: true})
 		}
 	}
-	if len(direct) > 0 {
-		// the rail's count: unread direct messages
-		title, unread := "Direct messages", 0
-		for _, c := range direct {
-			if c.Member {
-				unread += int(c.Unread)
-			}
-		}
-		if unread > 0 {
-			title += fmt.Sprintf(" · %d unread", unread)
-		}
-		thisRef.entries = append(thisRef.entries, entry{title: title})
-		slices.SortFunc(direct, func(a, b *clientapi.Channel) int {
-			return strings.Compare(thisRef.directName(a), thisRef.directName(b))
-		})
-		for _, channel := range direct {
-			thisRef.entries = append(thisRef.entries, entry{channel: channel, indent: true})
-		}
+	thisRef.dmStart = len(thisRef.entries)
+	slices.SortFunc(direct, func(a, b *clientapi.Channel) int {
+		return strings.Compare(thisRef.directName(a), thisRef.directName(b))
+	})
+	for _, channel := range direct {
+		thisRef.entries = append(thisRef.entries, entry{channel: channel})
 	}
-	thisRef.sidebar.SetCount(len(thisRef.entries))
+	if len(direct) == 0 {
+		thisRef.entries = append(thisRef.entries, entry{hint: "Start a conversation with +"})
+	}
+	thisRef.channels.SetCount(thisRef.dmStart)
+	thisRef.directs.SetCount(len(thisRef.entries) - thisRef.dmStart)
 	for index, e := range thisRef.entries {
-		if e.channel != nil && e.channel.ID == thisRef.channel && thisRef.sidebar.Selected() != index {
-			thisRef.sidebar.SetSelected(index)
+		if e.channel == nil || e.channel.ID != thisRef.channel {
+			continue
+		}
+		if index < thisRef.dmStart && thisRef.channels.Selected() != index {
+			thisRef.channels.SetSelected(index)
+		}
+		if index >= thisRef.dmStart && thisRef.directs.Selected() != index-thisRef.dmStart {
+			thisRef.directs.SetSelected(index - thisRef.dmStart)
 		}
 	}
-	title := "Channels"
-	if thisRef.known {
-		title = thisRef.state.Org.Name
+	thisRef.drawRail()
+	if thisRef.view == viewBrowse {
+		thisRef.drawBrowse()
 	}
-	thisRef.sidebar.SetBorder(true, title)
 }
 
 func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
@@ -534,8 +597,12 @@ func (thisRef *TUI) paintEntry(painter *ui.Painter, index int, style ui.Style) {
 	}
 	e := thisRef.entries[index]
 	theme := painter.Theme()
+	if e.hint != "" {
+		painter.Text(1, 0, e.hint, mergeBackground(theme.Muted, style))
+		return
+	}
 	if e.channel == nil {
-		painter.Text(1, 0, "▾ "+e.title, bold(mergeBackground(theme.Muted, style)))
+		painter.Text(1, 0, strings.ToUpper(e.title), bold(mergeBackground(theme.Muted, style)))
 		return
 	}
 	x := 1
@@ -596,6 +663,9 @@ func (thisRef *TUI) openEntry(index int) {
 
 // openChannel opens a channel, the whole of it.
 func (thisRef *TUI) openChannel(id string) {
+	if thisRef.middle != nil {
+		thisRef.showView(viewChat)
+	}
 	if id == thisRef.channel && thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == "" {
 		return
 	}
@@ -748,13 +818,23 @@ func (thisRef *TUI) openThread(messageID string) {
 	}
 }
 
-// back closes the topic or thread open, for the whole channel; false when
-// the whole channel is open (Escape goes on).
+// back steps back, as the GUI's Escape: search's results or Browse, then
+// the topic or thread open, for the whole channel; false when the whole
+// channel is open (Escape goes on).
 func (thisRef *TUI) back() bool {
+	if thisRef.view != viewChat {
+		if thisRef.view == viewSearch {
+			thisRef.searchField.SetText("")
+		}
+		thisRef.showView(viewChat)
+		thisRef.composer.Focus()
+		return true
+	}
 	if thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == "" {
 		return false
 	}
 	thisRef.openTopic("")
+	thisRef.composer.Focus()
 	return true
 }
 
@@ -902,9 +982,12 @@ func (thisRef *TUI) items(channel *clientapi.Channel) []item {
 			if thisRef.state.Unread(*thread) {
 				line += " · new"
 			}
-			notes = append(notes, line)
+			it.thread, it.threadLink = line, linkPrefix+"thread:"+message.ID
 		}
 		it.note = strings.Join(notes, "   ")
+		if message.ID == thisRef.pane.Selected() && !message.Deleted {
+			it.bar = thisRef.barOf(channel, message)
+		}
 		items = append(items, it)
 	}
 	// Who saw the newest message.
@@ -955,7 +1038,7 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 		it.tone = widgets.ToneMuted
 	}
 	if message.Edited != nil && !message.Deleted {
-		it.suffix = "(edited)"
+		it.suffix, it.link = "(edited)", linkPrefix+"history:"+message.ID
 	}
 	if slices.Contains(message.Mentions, thisRef.state.Me.ID) {
 		it.tone, it.bold = widgets.ToneWarning, true
@@ -964,7 +1047,7 @@ func (thisRef *TUI) messageItem(message chatapi.Message) item {
 		it.tag = "⇄ public"
 	}
 	if message.AwaitingApproval {
-		it.tag = "⧗ awaiting approval (a)"
+		it.tag = "⧗ awaiting approval (" + thisRef.keys.label("ctrl+shift+a") + ")"
 	}
 	return it
 }
@@ -990,7 +1073,21 @@ func reactionsText(reactions []chatapi.Reactions) string {
 	return strings.Join(parts, "  ")
 }
 
-// act runs an action on a message: a reaction, an edit, a delete.
+// actOnSelected is a key's action on the message selected (the GUI's
+// Ctrl+R and Ctrl+Shift+Y/R/E/D/A/S).
+func (thisRef *TUI) actOnSelected(action string) {
+	id := thisRef.pane.Selected()
+	if _, ok := thisRef.seen[id]; !ok || id == "" {
+		widgets.Notify(thisRef.app, "Select a message first: click it, or Up and Down in the messages.", widgets.Info)
+		return
+	}
+	thisRef.act(action, id)
+}
+
+// editMessage edits one of the user's messages (Up in an empty composer).
+func (thisRef *TUI) editMessage(id string) { thisRef.act("edit", id) }
+
+// act runs an action on a message: a reaction, a reply, an edit, a delete.
 func (thisRef *TUI) act(action, id string) {
 	var target *chatapi.Message
 	for i := range thisRef.messages {
@@ -1016,6 +1113,12 @@ func (thisRef *TUI) act(action, id string) {
 		})
 	}
 	switch action {
+	case "reply":
+		thisRef.openThread(id)
+	case "move":
+		thisRef.moveToTopic(*target)
+	case "history":
+		thisRef.editHistory(id)
 	case "save":
 		if len(target.Files) == 0 {
 			widgets.Notify(thisRef.app, "The message has no files.", widgets.Info)
@@ -1055,6 +1158,8 @@ func (thisRef *TUI) act(action, id string) {
 		})
 	case "thumbsup":
 		react("👍")
+	case "👍", "👀", "✅", "🔥":
+		react(action)
 	case "react":
 		thisRef.askReaction(react)
 	case "edit":
@@ -1400,7 +1505,7 @@ func (thisRef *TUI) showStatus() {
 		right += attach.Label(file) + " "
 	}
 	if len(thisRef.pending) > 0 {
-		right += "(Enter sends) "
+		right += "(" + thisRef.keys.label("shift+enter") + " sends) "
 	}
 	if pending > 0 {
 		right += fmt.Sprintf("%d sending ", pending)
@@ -1467,7 +1572,9 @@ func (thisRef *TUI) showSwitcher() {
 			}
 		}
 		people := slices.Clone(thisRef.state.Users)
-		slices.SortFunc(people, func(a, b chatapi.User) int { return strings.Compare(strings.ToLower(a.Handle), strings.ToLower(b.Handle)) })
+		slices.SortFunc(people, func(a, b chatapi.User) int {
+			return strings.Compare(strings.ToLower(a.Handle), strings.ToLower(b.Handle))
+		})
 		for _, u := range people {
 			if u.ID == thisRef.state.Me.ID || direct[u.ID] || u.Deactivated || u.Role == chatapi.RoleContact {
 				continue
@@ -1499,104 +1606,6 @@ func (thisRef *TUI) showSwitcher() {
 	list.OnActivate(func(int) { open() })
 	dialog = widgets.ShowDialog(thisRef.app, "Switch to", ui.Column(filter, list))
 	filter.Focus()
-}
-
-// showSearch searches the messages as typed (on Enter), and opens the
-// conversation of the message chosen; before a search, the list holds the
-// recent searches (as the GUI's search pane), Enter on one runs it again.
-func (thisRef *TUI) showSearch() {
-	var hits []chatapi.SearchHit
-	recent := len(thisRef.searches) > 0
-	query := widgets.NewInput("words, from:@handle, in:#channel, before:2026-11-03")
-	note := widgets.NewLabel("Words, and from:@handle, in:#channel, topic:title, before:2026-11-03, after:2026-11-01. Enter searches; Down to the results, Enter opens one.")
-	note.SetWrap(true)
-	note.SetWidth(ui.Cells(90))
-	list := widgets.NewList(0, func(painter *ui.Painter, index int, style ui.Style) {
-		theme := painter.Theme()
-		if recent {
-			if index < len(thisRef.searches) {
-				painter.Text(1, 0, "↺ "+thisRef.searches[index], style)
-			}
-			return
-		}
-		if index >= len(hits) {
-			return
-		}
-		hit := hits[index]
-		where := "#" + nameOf(thisRef.state, hit.Message.ChannelID) + " @" + thisRef.handles[hit.Message.AuthorID] + " "
-		x := painter.Text(1, 0, where, mergeBackground(theme.Muted, style)) + 1
-		for i, part := range strings.Split(strings.ReplaceAll(hit.Snippet, "\n", " "), "\x02") {
-			found, rest, marked := strings.Cut(part, "\x03")
-			if i == 0 || !marked {
-				x += painter.Text(x, 0, part, style)
-				continue
-			}
-			x += painter.Text(x, 0, found, bold(mergeBackground(theme.Accent, style)))
-			x += painter.Text(x, 0, rest, style)
-		}
-	})
-	list.SetHeight(ui.Cells(14))
-	list.SetWidth(ui.Cells(90))
-	if recent {
-		list.SetCount(len(thisRef.searches))
-		list.SetBorder(true, "Recent")
-	}
-	var dialog *widgets.Dialog
-	run := func(text string) {
-		if strings.TrimSpace(text) == "" {
-			return
-		}
-		thisRef.noteSearch(text)
-		note.SetText("Searching…")
-		thisRef.app.Go(func(ctx context.Context) {
-			results, err := thisRef.client.Search(ctx, chatapi.SearchQuery{Query: text, Limit: 100})
-			thisRef.app.Do(func() {
-				if err != nil {
-					note.SetText(message(err))
-					return
-				}
-				recent = false
-				list.SetBorder(false, "")
-				hits = results.Hits
-				list.SetCount(len(hits))
-				list.SetSelected(0)
-				switch {
-				case len(hits) == 0:
-					note.SetText("Nothing found.")
-				case results.More:
-					note.SetText(fmt.Sprintf("The newest %d found; more with other words.", len(hits)))
-				default:
-					note.SetText(fmt.Sprintf("%d found.", len(hits)))
-				}
-			})
-		})
-	}
-	open := func(index int) {
-		if recent {
-			if index >= 0 && index < len(thisRef.searches) {
-				typed := thisRef.searches[index]
-				query.SetText(typed)
-				run(typed)
-				query.Focus()
-			}
-			return
-		}
-		if index < 0 || index >= len(hits) {
-			return
-		}
-		hit := hits[index].Message
-		dialog.Close()
-		thisRef.openChannel(hit.ChannelID)
-		if hit.TopicID != "" {
-			thisRef.openTopic(hit.TopicID)
-		}
-		thisRef.composer.Focus()
-	}
-	query.OnSubmit(run)
-	query.AddCommand(ui.Command{Name: "search.results", Keys: []string{"down"}, Run: func() { list.Focus() }})
-	list.OnActivate(open)
-	dialog = widgets.ShowDialog(thisRef.app, "Search", ui.Column(query, note, list))
-	query.Focus()
 }
 
 // showNewChannel asks for a channel as the GUI's New channel does: its

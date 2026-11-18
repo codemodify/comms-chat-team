@@ -76,19 +76,21 @@ func TestAccountAndChannel(t *testing.T) {
 	if _, err := bobServer.OpenDirect(ctx, []string{s.ana.UserID}); err != nil {
 		t.Fatal(err)
 	}
+	clickRail(driver, view, paneDirect) // the rail's direct messages
 	driver.Wait(shows(driver, "● @bob"))
+	clickRail(driver, view, paneChannels)
 	if err := bobServer.Typing(ctx, chatapi.Typing{ChannelID: s.general.ID}); err != nil {
 		t.Fatal(err)
 	}
 	driver.Wait(shows(driver, "@bob is typing…"))
 	driver.Wait(func() bool { return !shows(driver, "is typing")() })
 
-	driver.Press("alt+m")
+	driver.Press("ctrl+,")
 	driver.Wait(shows(driver, "Account", "@ana", "Password: none", "two-step sign-in: off", "Devices…", "Sign out…"))
 	t.Logf("the account dialog:\n%s", driver.Screen())
 	driver.Press("escape")
 
-	driver.Press("alt+c")
+	driver.Press("ctrl+i")
 	driver.Wait(shows(driver, "Notifications", "Nothing (muted)", "Members (2)"))
 	t.Logf("the channel dialog:\n%s", driver.Screen())
 	driver.Press("ctrl+u")
@@ -110,7 +112,7 @@ func TestAccountAndChannel(t *testing.T) {
 		view.openTopic(sent.TopicID)
 	})
 	driver.Wait(shows(driver, "#support › Billing"))
-	driver.Press("alt+c")
+	driver.Press("ctrl+i")
 	driver.Wait(shows(driver, "Resolve topic"))
 	clickOn(t, driver, "Resolve topic")
 	driver.Wait(func() bool {

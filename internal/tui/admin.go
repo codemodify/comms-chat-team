@@ -19,7 +19,7 @@ import (
 )
 
 // Admin (the owner, 2026-11-16: the TUI and WUI get the GUI's admin
-// features; the TUI's in its Settings, no key of its own): Settings (Alt+M)
+// features; the TUI's in its Settings, no key of its own): Settings (Ctrl+,)
 // shows admins and owners Admin's pages after the account's, as the GUI's
 // Admin page has them: People, Invites, Roles, Groups, Channels, Bridges,
 // Imports (owners), Agents, Server. Each is a dialog of rows, a line and
@@ -549,7 +549,7 @@ func (thisRef *TUI) adminChannels() {
 			}
 			rows = append(rows, adminRow{"#" + e.Channel.Name + " · " + strings.Join(bits, " · "), buttons})
 		}
-		dialog = thisRef.rowsDialog("Channels", "Every channel, private and archived ones too. A channel's own settings are in its dialog (Alt+C).", rows, "No channels yet.")
+		dialog = thisRef.rowsDialog("Channels", "Every channel, private and archived ones too. A channel's own settings are in its About (Ctrl+I).", rows, "No channels yet.")
 	})
 }
 

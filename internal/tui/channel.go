@@ -16,12 +16,13 @@ import (
 	widgets "goframework.io/terminal-ui-widgets"
 )
 
-// The channel dialog (Alt+C): what the GUI's details panel holds, for the
-// channel open (its About: name, purpose, notifications, group, threads or
-// topics, read receipts, archived; members, files; leaving, joining,
-// deleting it), the topic open (renamed, resolved or reopened, deleted),
-// and the message selected in the messages (moved to a topic, its earlier
-// texts). None of them has a key of its own.
+// The channel dialog (the GUI's Ctrl+I, About): what the GUI's details
+// panel holds, for the channel open (its About: name, purpose,
+// notifications, group, threads or topics, read receipts, archived;
+// members, files; leaving, joining, deleting it) and the topic open
+// (renamed, resolved or reopened, deleted). None of them has a key of its
+// own. The message selected is moved to a topic, or its earlier texts
+// shown, the GUI's way: its hover bar, its "(edited)".
 func (thisRef *TUI) showChannel() {
 	channel := thisRef.current()
 	if channel == nil {
@@ -174,19 +175,6 @@ func (thisRef *TUI) showChannel() {
 			topicActions = append(topicActions, button("Delete topic…", func() { thisRef.deleteTopic(t) }))
 		}
 		buttonRow("The topic "+t.Title, topicActions)
-	}
-
-	// The message selected in the messages.
-	if m, ok := thisRef.selectedMessage(); ok {
-		var messageActions []ui.Widget
-		whole := thisRef.topic == "" && thisRef.threadOf == "" && thisRef.newTopic == ""
-		if c.Member && !c.Archived && whole && !c.Direct && c.Topics != chatapi.TopicsRequired && m.TopicID == "" {
-			messageActions = append(messageActions, button("Move to topic…", func() { thisRef.moveToTopic(m) }))
-		}
-		if m.Edited != nil {
-			messageActions = append(messageActions, button("Earlier texts…", func() { thisRef.editHistory(m.ID) }))
-		}
-		buttonRow("The message selected: "+excerptOf(m.Text), messageActions)
 	}
 
 	save := func() {

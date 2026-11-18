@@ -178,6 +178,11 @@ func TestTUI(t *testing.T) {
 	s := newStack(t)
 	ctx := context.Background()
 	driver := uitest.NewDriver(t, uitest.Size(120, 30))
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the screen:\n%s", driver.Screen())
+		}
+	})
 	c, following := s.connect(t)
 	view := New(driver.App, c)
 	following.Set(view)
@@ -186,12 +191,12 @@ func TestTUI(t *testing.T) {
 
 	// The first screen: the org, the channels, #general open with bob's
 	// message, the connection.
-	driver.Wait(shows(driver, "Acme", "#general", "#support", "hello from bob", "@bob", "● online", "everything", "Send"))
+	driver.Wait(shows(driver, "Acme", "#general", "#support", "hello from bob", "@bob", "● online", "everything"))
 	t.Logf("the first screen:\n%s", driver.Screen())
 
 	// Sending.
 	driver.Type("hi team")
-	driver.Press("enter")
+	driver.Press("shift+enter")
 	driver.Wait(func() bool { texts := s.texts(t, s.general.ID); return len(texts) == 2 && texts[1] == "hi team" })
 	driver.Wait(shows(driver, "@ana", "hi team"))
 
@@ -211,7 +216,7 @@ func TestTUI(t *testing.T) {
 	driver.Press("alt+down")
 	driver.Wait(shows(driver, "asks for a topic"))
 	driver.Type("the invoice is wrong")
-	driver.Press("enter")
+	driver.Press("shift+enter")
 	driver.Wait(shows(driver, "Topic"))
 	driver.Type("Billing")
 	driver.Press("enter")
@@ -230,7 +235,7 @@ func TestTUI(t *testing.T) {
 	driver.Press("up", "enter")
 	driver.Wait(shows(driver, "new thread"))
 	driver.Type("replying in a thread")
-	driver.Press("enter")
+	driver.Press("shift+enter")
 	driver.Wait(func() bool {
 		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.general.ID})
 		return len(topics) == 1 && topics[0].RootID != "" && topics[0].Replies == 1
@@ -240,10 +245,10 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "↳ 1 reply"))
 	t.Logf("#general with a thread:\n%s", driver.Screen())
 
-	// A reaction (+ on a selected message), an edit (Up in the empty
-	// composer), a delete (Delete, confirmed).
+	// A reaction (the GUI's Ctrl+Shift+Y on a selected message), an edit
+	// (Up in the empty composer), a delete (Ctrl+Shift+D, confirmed).
 	view.pane.Focus()
-	driver.Press("up", "+")
+	driver.Press("up", "ctrl+shift+y")
 	driver.Wait(func() bool {
 		page, _ := s.core.History(ctx, s.ana, chatapi.HistoryQuery{ChannelID: s.general.ID})
 		for _, m := range page.Messages {
@@ -267,7 +272,7 @@ func TestTUI(t *testing.T) {
 			view.pane.SetSelected(m.ID)
 		}
 	}
-	driver.Press("delete")
+	driver.Press("ctrl+shift+d")
 	driver.Wait(shows(driver, "Delete for everyone?"))
 	driver.Press("tab", "enter")
 	// a deleted message leaves nothing behind (the GUI's rule)
@@ -292,9 +297,9 @@ func TestTUI(t *testing.T) {
 	driver.Wait(shows(driver, "New direct message"))
 	driver.Type("@bob")
 	driver.Press("enter")
-	driver.Wait(shows(driver, "Direct messages", "Message bob"))
+	driver.Wait(shows(driver, "Message bob"))
 	driver.Type("are you around?")
-	driver.Press("enter")
+	driver.Press("shift+enter")
 	var dm chatapi.Channel
 	driver.Wait(func() bool {
 		var err error
@@ -307,26 +312,29 @@ func TestTUI(t *testing.T) {
 	t.Logf("a direct message:\n%s", driver.Screen())
 	driver.Press("alt+up") // back among the channels
 
-	// Search: Ctrl+F, words, Enter; Down and Enter open the conversation.
+	// Search: Ctrl+F puts the keyboard in the rail's search pane; words,
+	// Enter; the results in the conversation's place, Enter opens one.
 	driver.Press("ctrl+f")
 	driver.Wait(shows(driver, "Search"))
 	driver.Type("invoice")
 	driver.Press("enter")
-	driver.Wait(shows(driver, "1 found.", "#support @ana the invoice is wrong"))
+	driver.Wait(shows(driver, "1 found.", "#support · @ana", "the invoice is wrong"))
 	t.Logf("search:\n%s", driver.Screen())
 	driver.Press("down", "enter")
 	driver.Wait(shows(driver, "#support › Billing"))
-	// A file: Alt+U, its path; Enter sends it; s on the message saves it.
+	clickRail(driver, view, paneChannels)
+	// A file: Ctrl+U, its path; Shift+Enter sends it; Ctrl+Shift+S on the
+	// message saves it.
 	view.openChannel(s.general.ID)
 	driver.Wait(shows(driver, "#general  —  everything"))
 	notes := filepath.Join(t.TempDir(), "notes.txt")
 	os.WriteFile(notes, []byte("meeting notes\n"), 0o600)
-	driver.Press("alt+u")
+	driver.Press("ctrl+u")
 	driver.Wait(shows(driver, "Attach a file"))
 	driver.Type(notes)
 	driver.Press("enter")
-	driver.Wait(shows(driver, "📎 notes.txt", "(Enter sends)"))
-	driver.Press("enter")
+	driver.Wait(shows(driver, "📎 notes.txt", "(Shift+Enter sends)"))
+	driver.Press("shift+enter")
 	driver.Wait(shows(driver, "📎 notes.txt (14 B)"))
 	downloads := t.TempDir()
 	t.Setenv("XDG_DOWNLOAD_DIR", downloads)
@@ -336,7 +344,7 @@ func TestTUI(t *testing.T) {
 			view.pane.SetSelected(m.ID)
 		}
 	}
-	driver.Press("s")
+	driver.Press("ctrl+shift+s")
 	driver.Wait(func() bool {
 		data, _ := os.ReadFile(filepath.Join(downloads, "notes.txt"))
 		return string(data) == "meeting notes\n"
@@ -363,7 +371,7 @@ func TestTUI(t *testing.T) {
 	driver.Press("ctrl+p")
 	driver.Wait(shows(driver, "REPLIES ARE PUBLIC"))
 	driver.Type("Yes, it does.")
-	driver.Press("enter")
+	driver.Press("shift+enter")
 	driver.Wait(func() bool {
 		job, found, _ := s.core.NextOutbound(ctx, account.ID)
 		return found && job.Parent == "p1" && job.Text == "Yes, it does."

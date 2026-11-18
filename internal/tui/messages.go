@@ -29,35 +29,38 @@ type item struct {
 	bold    bool
 	note    string // under the text: "↳ 3 replies", "✗ refused: …"
 	noteBad bool
+	// link makes the suffix ("(edited)": its earlier texts) a link, and
+	// threadLink the thread's line under it ("↳ 3 replies": the thread).
+	link, threadLink string
+	thread           string // the thread's line, after note
+	// bar is the GUI's hover bar, under the message selected: links a
+	// click follows (TUI.followLink).
+	bar []transcript.Span
 }
 
 // messagePane shows items from the oldest at the top to the newest at the
 // bottom, wrapped to its width, following the newest until scrolled up:
 // goframework.io's Transcript, an item an entry. With the focus, Up and
-// Down select a message, Enter opens its thread, and the keys below act
-// on it.
+// Down select a message (a click too), Enter opens its thread; the GUI's
+// keys act on the one selected (New), and the GUI's hover bar shows under
+// it.
 type messagePane struct {
 	*transcript.Transcript
-	// act runs an action on the message selected: "react", "thumbsup",
-	// "edit", "delete", "save", "approve".
-	act func(action, id string)
+	selected func(key string) // told each selection, the program's too
+}
+
+// SetSelected selects a message (or none, ""), and tells it as a click
+// would.
+func (thisRef *messagePane) SetSelected(key string) {
+	thisRef.Transcript.SetSelected(key)
+	if thisRef.selected != nil {
+		thisRef.selected(key)
+	}
 }
 
 func newMessagePane() *messagePane {
 	pane := &messagePane{Transcript: transcript.New()}
 	pane.SetMarkdownBreaks(true) // a message's lines as they were typed
-	for _, action := range []struct{ name, title, key string }{
-		{"thumbsup", "👍", "+"}, {"react", "React", "r"}, {"edit", "Edit", "e"}, {"delete", "Delete", "delete"}, {"save", "Save files", "s"},
-		{"approve", "Approve", "a"},
-	} {
-		pane.AddCommand(ui.Command{Name: "messages." + action.name, Title: action.title, Keys: []string{action.key}, Handle: func() bool {
-			if pane.Selected() == "" || pane.act == nil {
-				return false
-			}
-			pane.act(action.name, pane.Selected())
-			return true
-		}})
-	}
 	return pane
 }
 
@@ -84,7 +87,7 @@ func entryOf(it item) transcript.Entry {
 		entry.Header = append(entry.Header, transcript.Span{Text: "‹" + it.tag + "› ", Tone: widgets.ToneMuted})
 	}
 	if it.suffix != "" {
-		entry.Header = append(entry.Header, transcript.Span{Text: it.suffix + " ", Tone: widgets.ToneMuted})
+		entry.Header = append(entry.Header, transcript.Span{Text: it.suffix, Tone: widgets.ToneMuted, Link: it.link}, transcript.Span{Text: " "})
 	}
 	if it.markdown {
 		entry.Markdown = it.text
@@ -97,12 +100,25 @@ func entryOf(it item) transcript.Entry {
 			}
 		}
 	}
-	if it.note != "" {
+	if it.note != "" || it.thread != "" {
 		tone := widgets.ToneMuted
 		if it.noteBad {
 			tone = widgets.ToneDanger
 		}
-		entry.Notes = transcript.Text(it.note, tone)
+		line := transcript.Line{}
+		if it.note != "" {
+			line.Spans = append(line.Spans, transcript.Span{Text: it.note, Tone: tone})
+		}
+		if it.thread != "" {
+			if it.note != "" {
+				line.Spans = append(line.Spans, transcript.Span{Text: "   "})
+			}
+			line.Spans = append(line.Spans, transcript.Span{Text: it.thread, Tone: widgets.ToneMuted, Link: it.threadLink})
+		}
+		entry.Notes = append(entry.Notes, line)
+	}
+	if len(it.bar) > 0 {
+		entry.Notes = append(entry.Notes, transcript.Line{Spans: it.bar})
 	}
 	return entry
 }

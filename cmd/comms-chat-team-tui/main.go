@@ -54,7 +54,14 @@ func run() {
 	// The screen first, then the daemon: started when it is not running
 	// (goframework R115), then connected; the screen says each step, and
 	// why it failed, with Retry.
-	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team"})
+	// What the terminal UI remembers (its look, the rail's pane, its recent
+	// searches), beside the GUI's files in the user's config folder; Light
+	// until Dark is picked (Settings › Appearance).
+	stateFile := ""
+	if places, err := disk.UserPlaces(clientconf.Places); err == nil {
+		stateFile = filepath.Join(places.Config, "comms-chat-team-tui-state.json")
+	}
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team", Theme: tui.StartTheme(stateFile)})
 	host := tui.NewHost("Connecting to comms-chat-teamd…")
 	var connection *client.Connection
 	defer func() {
@@ -94,10 +101,8 @@ func run() {
 				connection = made
 				tui.Version = Version
 				view := tui.New(app, clientapi.NewClient(connection))
-				// What the terminal UI remembers (its recent searches),
-				// beside the GUI's files in the user's config folder.
-				if places, err := disk.UserPlaces(clientconf.Places); err == nil {
-					view.SetStateFile(filepath.Join(places.Config, "comms-chat-team-tui-state.json"))
+				if stateFile != "" {
+					view.SetStateFile(stateFile)
 				}
 				following.Set(view)
 				host.Show(view.Root())
