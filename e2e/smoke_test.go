@@ -262,13 +262,15 @@ func TestSmoke(t *testing.T) {
 		anaTUI.send(t, keyEnter)
 		bobTUI.waitFor(t, "the edit", smokeWait, "(edited) a message, edited")
 	})
-	step(t, "ana deletes it (Delete, confirmed), bob sees it deleted", func(t *testing.T) {
+	step(t, "ana deletes it (Delete, confirmed), it leaves nothing on bob's screen", func(t *testing.T) {
 		anaTUI.click(t, "a message, edited")
 		anaTUI.send(t, keyDelete)
-		anaTUI.waitFor(t, "the question", smokeWait, "Delete the message?")
+		anaTUI.waitFor(t, "the question", smokeWait, "Delete for everyone?")
 		anaTUI.send(t, keyTab)
 		anaTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "the tombstone", smokeWait, "(deleted)")
+		bobTUI.waitUntil(t, "the message gone, no tombstone", smokeWait, func(screen string) bool {
+			return !strings.Contains(screen, "a message, edited") && !strings.Contains(screen, "(deleted)")
+		})
 		anaTUI.click(t, "Message #general") // the composer again
 	})
 	step(t, "ana starts a topic (Ctrl+T), bob sees it among the topics", func(t *testing.T) {

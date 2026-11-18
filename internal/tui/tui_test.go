@@ -268,9 +268,10 @@ func TestTUI(t *testing.T) {
 		}
 	}
 	driver.Press("delete")
-	driver.Wait(shows(driver, "Delete the message?"))
+	driver.Wait(shows(driver, "Delete for everyone?"))
 	driver.Press("tab", "enter")
-	driver.Wait(shows(driver, "(deleted)"))
+	// a deleted message leaves nothing behind (the GUI's rule)
+	driver.Wait(func() bool { return !strings.Contains(driver.Screen(), "hi team, edited") })
 	t.Logf("reacted, edited, deleted:\n%s", driver.Screen())
 	view.composer.Focus()
 

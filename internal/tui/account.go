@@ -105,6 +105,27 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 		}
 		rows = append(rows, admin, ui.Row(pages[:5]...), ui.Row(pages[5:]...))
 	}
+	// Privacy and About, as the GUI's Settings has them (after Admin, so
+	// its pages keep their places in the Tab order).
+	privacy := widgets.NewLabel("Privacy")
+	privacy.SetTone(widgets.ToneAccent)
+	receipts := "Read receipts: on"
+	if me.NoReceipts {
+		receipts = "Read receipts: off"
+	}
+	receiptsLine := widgets.NewLabel("Send and see read receipts: people see how far you read, you see how far they read. Off, you send none and see none.")
+	receiptsLine.SetWrap(true)
+	receiptsLine.SetTone(widgets.ToneMuted)
+	rows = append(rows, privacy, receiptsLine, ui.Row(widgets.NewButton(receipts+" (Alt+E switches)", then(thisRef.toggleReceipts))))
+	c := thisRef.state.Connection
+	state := map[clientapi.ConnectionState]string{clientapi.Online: "online", clientapi.Syncing: "catching up", clientapi.Connecting: "connecting",
+		clientapi.Offline: "no server set up", clientapi.SignedOut: "signed out"}[c.State]
+	about := widgets.NewLabel("About")
+	about.SetTone(widgets.ToneAccent)
+	aboutText := widgets.NewLabel("comms-chat-team-tui " + Version + ": the terminal UI; it talks to comms-chat-teamd, the client daemon on this machine, which talks to the team server.\n" +
+		"Server: " + c.Server + " · " + state + "\n" + thisRef.state.Org.Name + ": the org on this server.")
+	aboutText.SetWrap(true)
+	rows = append(rows, about, aboutText)
 	for _, row := range rows {
 		if flex, ok := row.(*ui.Flex); ok {
 			flex.SetGap(1)
@@ -112,7 +133,7 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	}
 	content := ui.Column(rows...)
 	content.SetGap(1)
-	dialog = widgets.ShowDialog(thisRef.app, "Settings", content, widgets.NewButton("Close", func() { dialog.Close() }))
+	dialog = widgets.ShowDialog(thisRef.app, "Settings", widgets.NewScrollView(content), widgets.NewButton("Close", func() { dialog.Close() }))
 	first.Focus()
 }
 

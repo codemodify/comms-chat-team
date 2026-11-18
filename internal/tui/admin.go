@@ -65,6 +65,13 @@ type adminRow struct {
 // they are more than the screen holds), the buttons under them, and
 // Back to Settings.
 func (thisRef *TUI) rowsDialog(title, intro string, rows []adminRow, empty string, buttons ...*widgets.Button) *widgets.Dialog {
+	return thisRef.listDialog(title, intro, rows, empty, "Back to Settings", thisRef.showAccount, buttons...)
+}
+
+// listDialog is a dialog of rows (a line, its buttons), scrolled when they
+// are more than the screen holds, the buttons under them, a button back to
+// where it came from, and Close.
+func (thisRef *TUI) listDialog(title, intro string, rows []adminRow, empty, backTitle string, back func(), buttons ...*widgets.Button) *widgets.Dialog {
 	var dialog *widgets.Dialog
 	var lines []ui.Widget
 	if intro != "" {
@@ -98,8 +105,8 @@ func (thisRef *TUI) rowsDialog(title, intro string, rows []adminRow, empty strin
 	}
 	content := ui.Column(lines...)
 	content.SetGap(1)
-	back := widgets.NewButton("Back to Settings", func() { dialog.Close(); thisRef.showAccount() })
-	all := append(append([]*widgets.Button{}, buttons...), back, widgets.NewButton("Close", func() { dialog.Close() }))
+	backButton := widgets.NewButton(backTitle, func() { dialog.Close(); back() })
+	all := append(append([]*widgets.Button{}, buttons...), backButton, widgets.NewButton("Close", func() { dialog.Close() }))
 	dialog = widgets.ShowDialog(thisRef.app, title, widgets.NewScrollView(content), all...)
 	dialog.OnCancel(func() { dialog.Close() })
 	if len(buttons) > 0 {
@@ -535,7 +542,10 @@ func (thisRef *TUI) adminChannels() {
 			}
 			var buttons []*widgets.Button
 			if !strings.EqualFold(e.Channel.Name, "general") && e.Channel.Bridge == "" {
-				buttons = append(buttons, widgets.NewButton("Delete…", func() { dialog.Close(); thisRef.deleteChannel(entry.Channel.ID, entry.Channel.Name) }))
+				buttons = append(buttons, widgets.NewButton("Delete…", func() {
+					dialog.Close()
+					thisRef.deleteChannel(entry.Channel.ID, entry.Channel.Name, thisRef.adminChannels, thisRef.adminChannels)
+				}))
 			}
 			rows = append(rows, adminRow{"#" + e.Channel.Name + " · " + strings.Join(bits, " · "), buttons})
 		}
@@ -544,8 +554,9 @@ func (thisRef *TUI) adminChannels() {
 }
 
 // deleteChannel deletes a channel for everyone, once its name is typed back
-// and the password asked again.
-func (thisRef *TUI) deleteChannel(id, name string) {
+// and the password asked again; back is where Cancel goes (nil: nowhere),
+// then what follows the delete.
+func (thisRef *TUI) deleteChannel(id, name string, back, then func()) {
 	field := widgets.NewInput(name)
 	field.SetWidth(ui.Cells(40))
 	text := widgets.NewLabel("Every message, topic, thread, reaction and file of #" + name + " goes from the server for everyone. It can't be undone; archiving keeps it read-only instead. Type its name to confirm.")
@@ -561,13 +572,18 @@ func (thisRef *TUI) deleteChannel(id, name string) {
 		dialog.Close()
 		thisRef.sensitive(func(ctx context.Context, reauth string) error {
 			return thisRef.client.DeleteChannel(ctx, chatapi.ChannelDelete{ID: id, Reauth: reauth})
-		}, "Not deleted", "#"+name+" is deleted.", thisRef.adminChannels)
+		}, "Not deleted", "#"+name+" is deleted.", then)
 	}
 	field.OnSubmit(func(string) { remove() })
 	ok := widgets.NewButton("Delete #"+name, remove)
 	content := ui.Column(text, field)
 	content.SetGap(1)
-	dialog = widgets.ShowDialog(thisRef.app, "Delete #"+name+"?", content, widgets.NewButton("Cancel", func() { dialog.Close(); thisRef.adminChannels() }), ok)
+	dialog = widgets.ShowDialog(thisRef.app, "Delete #"+name+"?", content, widgets.NewButton("Cancel", func() {
+		dialog.Close()
+		if back != nil {
+			back()
+		}
+	}), ok)
 	field.Focus()
 }
 

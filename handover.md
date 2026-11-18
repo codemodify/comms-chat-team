@@ -1183,3 +1183,93 @@ features, following internal/gui's Admin page and bridge editor.
   feedback made and open" failed 1 run in 4 under -race (internal/gui,
   the GUI session's: told to the coordinator).
 - Flakes fixed in d07905d: a channel or topic just made, joined, opened as a DM or moved to reaches the daemon by the server event a moment after the call returns; the window now waits for it (gui.go reloadUntil, known) instead of opening at once and falling back to #general. The gate waits for the password mask instead of a fixed pause. go test -race -count=10 ./internal/gui ok; gate PASS at d07905d.
+
+## The TUI and the WUI in line with the signed-off GUI, 2026-11-17 (the owner's parity round)
+The owner signed the GUI off on 2026-11-16 (the redesign with the rail,
+admin, invites, bridges, Move to topic, delete channel). This round
+brought the terminal UI and the web UI to the same app, each in its own
+medium. The three-way table (item | GUI | TUI | WUI | action) is in the
+coordinator's scratchpad, parity/comms-chat-team.md.
+
+- **TUI** (internal/tui): a deleted message leaves nothing, a deleted
+  thread root with replies one line ("Deleted; its thread stays."); the
+  thread note "↳ n replies · last x · new"; r offers 👍 👀 ✅ 🔥 first,
+  then any emoji; the GUI's delete and approve questions. **The channel
+  dialog (Alt+C)** holds About: name, purpose, notifications, Group,
+  Conversations (Threads/Topics), Read receipts (admins), Archived, the
+  bridge note; "The channel": Members… (Message, Remove… for the creator
+  and admins), Add members…, Files… (Save to Downloads), Leave… (asked),
+  Delete channel… (creator/admin, not #general, not bridged: its name
+  typed back, the password asked); "The topic": Rename topic…,
+  Resolve/Reopen, Delete topic… (asked); "The message selected" (Shift+Tab
+  from the composer to the messages, Up): Move to topic… (the GUI's
+  dialog: a topics channel or a new one, the title proposed), Earlier
+  texts…. No new key: everything is inside Alt+C. New channel (Ctrl+N) has
+  the GUI's fields (slug as typed, exists note, purpose, Public/Private,
+  Threads/Topics, group, people). Ctrl+K lists people too (a new DM). The
+  search dialog lists the recent searches (12, kept in
+  comms-chat-team-tui-state.json beside the GUI's files; `SetStateFile`,
+  the main sets it). Settings (Alt+M) gains Privacy (read receipts) and
+  About (version, server and state, org) after Admin, so Admin's pages
+  keep their Tab counts. The DM header counts unread direct messages; the
+  status bar's offline line is the GUI's problem strip's sentence.
+  Tests: TestParityWithTheGUI, TestChannelDialogByKeys (the Tab counts
+  vm.py uses: Files… 9, Move to topic… 11, Delete channel… 11, Delete
+  topic… 14), TestTUI's delete now waits for the message to go.
+- **WUI** (web/src/main.ts, web/index.html; rewritten chat part, sign-in
+  and Admin kept): a top bar (org; the avatar `#account` opening the
+  popover with do not disturb, Account and security…, Sign out of this
+  device…; Admin `#admin`; Settings `#settings`, Ctrl+,), the problem
+  strip `#problem`, the rail (`#rail-direct`, `#rail-channels`,
+  `#rail-search`, badges, the pane kept in localStorage under
+  `comms-chat-team-wui.`), the Search pane (`#search-field`, RECENT
+  `#recent-searches`, results in the conversation's place), Browse
+  (`#explore`), the header's Members/Threads/Files/About
+  (`#header-*`, Ctrl+I), the details panel `#panel` with a divider
+  (`#divider`, 50/50, kept) and its pages (thread with its composer,
+  threads, members, files, About with Delete channel… `#about-delete`), the
+  hover bar (`[data-action=react|more|reply|edit|move|delete|save|approve]`),
+  edit in place, (edited) → earlier texts, Move to topic (`dialog.move`),
+  topics channels on their topic list, deleted messages as the GUI's,
+  refused messages with Retry · Discard (Alt+R, Alt+X), Shift+Enter sends
+  and Enter makes a line, New channel with the GUI's fields, Ctrl+K with
+  people, Settings (`#settings-dialog`: Profile, Sign-in and security,
+  Devices, Notifications, Privacy, Appearance, About; Sign out… at its
+  foot). Keys added: Ctrl+, Ctrl+I Ctrl+J Ctrl+Shift+J Ctrl+U Alt+R Alt+X.
+  **The emoji picker reads goframework's table**: comms-chat-team-wui
+  serves desktop-ui-widgets/emoji (R271, the GUI picker's data) at
+  `/emoji.json` (internal/webui/emoji.go), Unicode's groups under their
+  names, found as typed. Tests: webui TestThePageFollowsTheDesktopUI,
+  TestThePagesEmojiAreGoframeworks; account_test allows the one
+  localStorage key.
+- **The gate**: vm.py's page steps send with Shift+Enter, reply in the
+  panel, delete through the popover's question (no tombstone); new steps:
+  bob's page rail (Search with results and RECENT, Direct messages,
+  Channels), About and Members in the panel, Settings' seven sections, the
+  emoji picker's groups, the avatar's popover; ana's page Move to topic
+  into a new channel, the topic deleted from the panel, the channel from
+  About (name typed, password or the grant); bob's terminal: Alt+C's About
+  and Files… (ana's notes), Move to topic… into #tui-topics, Delete
+  topic…, Delete channel…. TestSmoke: the TUI delete leaves no tombstone.
+- **Fixed by the gate**: the page's frame was a grid whose rows miscounted
+  while the problem strip was hidden (the panes ended mid-window); `.app`
+  is a column now, and vm.py checks the panes reach the window's foot.
+- **The gate: PASS** (tests 128 s and build at the Go code committed; the
+  VM part rerun after the CSS fix and vm.py's fixes: 48 VM steps, 189 s).
+- **Questions for the owner (none guessed):** (1) TUI: the rail's three
+  panes need a key to switch; the TUI keeps one list (channels, groups,
+  DMs with an unread count). (2) TUI: Browse (Ctrl+Shift+J) cannot be told
+  from Ctrl+J in most terminals; the TUI keeps unjoined channels dimmed in
+  its list. (3) TUI: Move to topic… and Earlier texts… sit in Alt+C for
+  the message selected; pane keys `m` and `h` beside + r e Del s a?
+  (4) TUI: Enter sends, Alt+Enter a line (most terminals can't tell
+  Shift+Enter): keep? (5) WUI: Ctrl+N and Ctrl+T are the browser's;
+  Ctrl+R/Ctrl+Shift+R reload: no keys, or Alt+N/Alt+T as chat-lan's page?
+  Ctrl+Shift+J, Ctrl+J, Ctrl+U, Ctrl+I are bound but a browser may keep
+  them. (6) WUI: the Ctrl+Shift+Y/R/E/D/A/S message keys need a selected
+  message the page hasn't got: Up/Down selection as the GUI? (7) The
+  page's own choices: members a click selects, a double click opens a DM;
+  Settings › Notifications lists the channels set off Default (as the GUI)
+  plus a "This browser's notifications" row; Browse shows Join/Open on
+  every row; recently used emoji last the session. (8) TUI keys that
+  differ from the GUI's: Alt+U attach (GUI Ctrl+U), Alt+E read receipts.

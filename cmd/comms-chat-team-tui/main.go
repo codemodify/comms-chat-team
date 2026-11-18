@@ -17,6 +17,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/codemodify/comms-chat-team/clientapi"
@@ -27,6 +28,7 @@ import (
 	_ "goframework.io/app-spec/protocol/transport/websocket" // a daemon reached at ws://
 	ui "goframework.io/terminal-ui"
 	"goframework.io/trycatch"
+	disk "goframework.io/vfs-source-disk"
 )
 
 // Version is the terminal UI's version; a release may set it with
@@ -90,7 +92,13 @@ func run() {
 					return
 				}
 				connection = made
+				tui.Version = Version
 				view := tui.New(app, clientapi.NewClient(connection))
+				// What the terminal UI remembers (its recent searches),
+				// beside the GUI's files in the user's config folder.
+				if places, err := disk.UserPlaces(clientconf.Places); err == nil {
+					view.SetStateFile(filepath.Join(places.Config, "comms-chat-team-tui-state.json"))
+				}
 				following.Set(view)
 				host.Show(view.Root())
 				view.Start()

@@ -116,10 +116,17 @@ def page_open(page, name):
     page.wait(f"{name!r} open", f"document.querySelector('.header h1')?.textContent.includes({json.dumps(name)})")
 
 
-def page_write(page, text):
-    page.eval("document.getElementById('composer').focus(); true")
+def page_write(page, text, field="composer"):
+    """Types text in the page's composer (or the field named) and sends it
+    with Shift+Enter, as the desktop UI does (Enter makes a new line)."""
+    page.eval(f"document.getElementById({json.dumps(field)}).focus(); true")
     page.send("Input.insertText", {"text": text})
-    page.key("Enter")
+    page.key("Enter", modifiers=8)
+
+
+def page_shown(element):
+    """A page element (a JS expression) is in the page and shown."""
+    return f"(() => {{ const e = {element}; return !!e && !e.hidden && e.offsetParent !== null; }})()"
 
 
 def smoke(s):
@@ -252,11 +259,12 @@ def smoke(s):
         bob_page.shot("main")
     with s.step("web: bob replies in a thread on ana's message; ana's window counts the reply"):
         bob_page.eval(page_message(bob_page, "hello from ana") + ".querySelector('.tools button[title=\"Reply in thread\"]').click(); true")
-        bob_page.wait("the new thread", "document.querySelector('.header h1').textContent.includes('new thread')")
-        page_write(bob_page, "a reply in the thread")
-        bob_page.wait("the thread", "document.querySelector('.header h1').textContent.includes('› hello from ana')")
+        bob_page.wait("the thread in the panel on the right", page_shown("document.getElementById('panel')") + " && document.getElementById('panel-title').textContent === 'Thread'")
+        page_write(bob_page, "a reply in the thread", field="thread-composer")
+        bob_page.wait("the reply in the thread", "document.getElementById('thread-messages').innerText.includes('a reply in the thread')")
         bob_page.shot("thread")
         bob_page.key("Escape")
+        bob_page.wait("the panel closed", "!" + page_shown("document.getElementById('panel')"))
         s.wait("the count under the message in ana's window", lambda: has_text(gui, "1 reply"), timeout=10, seen=lambda: gui.texts()[:40])
     with s.step("web: bob reacts 👍 to ana's message; ana's window shows it"):
         bob_page.wait("ana's message", page_message(bob_page, "hello from ana") + " !== undefined")
@@ -304,7 +312,7 @@ def smoke(s):
         gui.key("a", mods=["ctrl"])
         typed(s, gui, "a message, edited")
         send(gui)
-        bob_page.wait("the edit", "document.body.innerText.includes('a message, edited (edited)')")
+        bob_page.wait("the edit", page_message(bob_page, "a message, edited") + "?.innerText.includes('(edited)') === true")
     with s.step("web: ana's page opens, sign-in off; she deletes the edited message; bob's page and her window show it gone"):
         s.program("wui-ana", "comms-chat-team-wui", ["--config", ana_settings], home=ana)
         s.wait_port(7482)
@@ -312,9 +320,10 @@ def smoke(s):
         page_open(ana_page, "general")
         ana_page.wait("the message", page_message(ana_page, "a message, edited") + " !== undefined", timeout=15)
         ana_page.shot("main")
-        ana_page.eval("window.confirm = () => true; true")  # the browser's own question, answered yes
         ana_page.eval(page_message(ana_page, "a message, edited") + ".querySelector('.tools button[title=\"Delete\"]').click(); true")
-        bob_page.wait("the tombstone", "!document.body.innerText.includes('a message, edited') && document.body.innerText.includes('(deleted)')")
+        ana_page.wait("asked beside it", "document.querySelector('.popover.confirm button.primary') !== null")
+        ana_page.eval("document.querySelector('.popover.confirm button.primary').click(); true")
+        bob_page.wait("gone, no tombstone (the desktop UI's rule)", "!document.body.innerText.includes('a message, edited') && !document.body.innerText.includes('(deleted)')")
         s.wait("gone from ana's window, no placeholder", lambda: not has_text(gui, "a message, edited") and not has_text(gui, "This message was deleted"),
                timeout=10, seen=lambda: gui.texts()[:40])
     with s.step("web: ana attaches a file in #general; bob's terminal shows it"):
@@ -478,6 +487,78 @@ def smoke(s):
         shoot(s, gui, "appearance", window="all")
         gui.key("Escape")
 
+    # The web UI as the desktop UI the owner signed off (2026-11-16): the
+    # rail, the right panel, Settings, the avatar's popover; Move to topic,
+    # a topic and a channel deleted from the page.
+    with s.step("web: bob's page has the desktop UI's rail: Search (its results, the recent searches), Direct messages, Channels"):
+        bob_page.wait("the page fills the window (the panes to its foot)", "Math.abs(document.querySelector('.body').getBoundingClientRect().bottom - innerHeight) < 2")
+        bob_page.click("#rail-search")
+        bob_page.wait("the search pane", page_shown("document.getElementById('search-field')"))
+        bob_page.eval("document.getElementById('search-field').focus(); true")
+        bob_page.send("Input.insertText", {"text": "bob here"})
+        bob_page.key("Enter")
+        bob_page.wait("results in the conversation's place", "document.querySelectorAll('#results-list .hit').length > 0", timeout=10)
+        bob_page.wait("kept among the recent searches", "[...document.querySelectorAll('#recent-searches .recent-search')].some(b => b.textContent.includes('bob here'))")
+        bob_page.shot("search")
+        bob_page.key("Escape")
+        bob_page.wait("back to the conversation", "!" + page_shown("document.getElementById('results')"))
+        bob_page.click("#rail-direct")
+        bob_page.wait("the direct messages", page_shown("document.querySelector('#directs .channel')"))
+        bob_page.click("#rail-channels")
+        bob_page.wait("the channels, no direct message among them", page_shown("document.querySelector('#channels .channel')") +
+                      " && !document.querySelector('#channels').innerText.includes('ana')")
+        page_open(bob_page, "general")
+    with s.step("web: bob's header opens About and Members in the right panel; Settings (Ctrl+,) has the seven sections; the avatar's popover has do not disturb"):
+        bob_page.click("#header-about")
+        bob_page.wait("About on the right", page_shown("document.getElementById('page-about')") + " && document.getElementById('panel-title').textContent === 'About'")
+        bob_page.shot("about")
+        bob_page.click("#header-members")
+        bob_page.wait("the members", "document.querySelectorAll('#page-members .person').length >= 2")
+        bob_page.key("Escape")
+        bob_page.wait("the panel closed", "!" + page_shown("document.getElementById('panel')"))
+        bob_page.key(",", modifiers=2, code="Comma")
+        bob_page.wait("Settings", "document.querySelectorAll('#settings-dialog[open] #settings-nav button[data-settings]').length === 7")
+        bob_page.eval("document.querySelector('#settings-dialog').close(); true")  # no shot with a modal open (desk's Chromium hangs)
+        bob_page.click("#composer-emoji")
+        bob_page.wait("the emoji picker with goframework's table (its groups, Recently used first)",
+                      "[...document.querySelectorAll('#emoji-picker .emoji-group')].map(g => g.textContent).join('|').startsWith('Recently used|Smileys & Emotion')", timeout=10)
+        bob_page.key("Escape")
+        bob_page.wait("the picker closed", "document.getElementById('emoji-picker') === null")
+        bob_page.click("#account")
+        bob_page.wait("the popover", "document.querySelectorAll('#me-popover [data-dnd]').length === 4 && document.getElementById('me-security') !== null")
+        bob_page.shot("me")
+        bob_page.key("Escape")
+        bob_page.wait("closed", "document.getElementById('me-popover') === null")
+    with s.step("web: ana's page moves her message into a topic of a new channel (Move to topic…), deletes the topic from the panel, then the channel from About (its name typed back, the password asked)"):
+        page_open(ana_page, "general")
+        page_write(ana_page, "moving this from the page")
+        ana_page.wait("the message", page_message(ana_page, "moving this from the page") + " !== undefined", timeout=10)
+        ana_page.eval(page_message(ana_page, "moving this from the page") + ".querySelector('.tools [data-action=move]').click(); true")
+        ana_page.wait("the dialog, the title proposed", "document.querySelector('dialog[open].move') !== null && document.getElementById('move-title').value === 'moving this from the page'")
+        ana_page.eval("(() => { const t = document.getElementById('move-target'); t.value = t.options[t.options.length - 1].value; t.dispatchEvent(new Event('change')); "
+                      "document.getElementById('move-new-channel').value = 'page-topics'; return true; })()")
+        ana_page.eval("[...document.querySelectorAll('dialog[open].move button')].find(b => b.textContent === 'Move').click(); true")
+        ana_page.wait("#page-topics, the topic on the right", "document.querySelector('.header h1')?.textContent.includes('page-topics') && "
+                      "document.getElementById('panel-title')?.textContent.includes('moving this from the page')", timeout=15)
+        s.wait("in bob's terminal: gone from #general", lambda: "moving this from the page" not in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
+        ana_page.shot("moved")
+        ana_page.click("#panel-delete")
+        ana_page.wait("asked beside it", "document.querySelector('.popover.confirm button.primary') !== null")
+        ana_page.eval("document.querySelector('.popover.confirm button.primary').click(); true")
+        ana_page.wait("the topic gone", "!document.body.innerText.includes('moving this from the page')", timeout=10)
+        ana_page.click("#header-about")
+        ana_page.wait("Delete channel… in About", "document.getElementById('about-delete') !== null")
+        ana_page.click("#about-delete")
+        ana_page.wait("the name asked", "document.querySelector('dialog[open].delete-channel #delete-name') !== null")
+        ana_page.eval("(() => { const f = document.getElementById('delete-name'); f.value = 'page-topics'; f.dispatchEvent(new Event('input')); "
+                      "document.querySelector('dialog[open].delete-channel button.primary').click(); return true; })()")
+        ana_page.wait("the password asked, or the grant still held", "document.querySelector('dialog[open] input[type=password]') !== null || "
+                      "![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('page-topics'))")
+        ana_page.eval("(() => { const p = document.querySelector('dialog[open] input[type=password]'); if (p) { p.value = " + json.dumps(PASSWORD) +
+                      "; document.querySelector('dialog[open] .buttons button.primary').click(); } return true; })()")
+        ana_page.wait("#page-topics gone, #general open", "![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('page-topics')) && "
+                      "document.querySelector('.header h1')?.textContent.includes('general')", timeout=15)
+
     # Admin in the web UI (ana's page) and the terminal UI (bob, made an
     # admin): an invite made and redeemed on a new person's sign-in screen, a
     # feed bridge added, edited and removed against a loopback feed, channels
@@ -527,7 +608,7 @@ def smoke(s):
         eve_page.eval("(() => { const v = " + json.dumps(values) + "; for (const [id, value] of Object.entries(v)) document.getElementById(id).value = value; "
                       "document.querySelector('dialog[open] .buttons button.primary').click(); return true; })()")
         del values
-        eve_page.wait("eve signed in, the org", "document.getElementById('org')?.textContent.includes('Acme') && document.getElementById('org').textContent.includes('@eve')", timeout=20)
+        eve_page.wait("eve signed in, the org", "document.getElementById('org')?.textContent.includes('Acme') && (document.getElementById('account')?.title ?? '').toLowerCase().includes('eve')", timeout=20)
         eve_page.shot("invited")
         eve_page.check_errors("eve's page")
     with s.step("web: ana's Admin › Bridges adds a feed bridge to a new channel (the feed connector's own form), edits it to another feed, removes it"):
@@ -561,8 +642,9 @@ def smoke(s):
         ana_page.eval("document.querySelector('[data-channel=\"feeds-web\"]').click(); true")
         ana_page.wait("the name asked", "document.getElementById('delete-name') !== null")
         ana_page.eval("document.getElementById('delete-name').value = 'feeds-web'; document.querySelector('dialog[open] .buttons button.primary').click(); true")
-        ana_page.wait("the password asked", "document.querySelector('dialog[open] input[type=password]') !== null")
-        ana_page.eval("document.querySelector('dialog[open] input[type=password]').value = " + json.dumps(PASSWORD) + "; document.querySelector('dialog[open] .buttons button.primary').click(); true")
+        ana_page.wait("the password asked, or the grant still held (her page's delete of #page-topics a moment ago)",
+                      "document.querySelector('dialog[open] input[type=password]') !== null || document.querySelector('[data-channel=\"feeds-web\"]') === null")
+        ana_page.eval("(() => { const p = document.querySelector('dialog[open] input[type=password]'); if (p) { p.value = " + json.dumps(PASSWORD) + "; document.querySelector('dialog[open] .buttons button.primary').click(); } return true; })()")
         ana_page.wait("#feeds-web gone", "document.querySelector('[data-channel=\"feeds-web\"]') === null && document.querySelector('.admin-row') !== null", timeout=15)
         ana_page.eval("document.getElementById('admin-back').click(); true")
         ana_page.wait("back to chat", "document.querySelector('.app') !== null && ![...document.querySelectorAll('.channel')].some(b => b.textContent.includes('feeds-web'))", timeout=10)
@@ -609,6 +691,71 @@ def smoke(s):
                seen=lambda: tui.screen_text()[-600:])
         tui.shot("admin-channels")
         tui.key("Escape")
+
+    # The terminal UI as the desktop UI the owner signed off (2026-11-16):
+    # the channel dialog (Alt+C) holds About's pieces, the files, Move to
+    # topic for the message selected, deleting a topic and a channel. The
+    # Tab counts are TestChannelDialogByKeys's (internal/tui).
+    def tui_tabs(n):
+        for _ in range(n):
+            tui.key("Tab")
+        tui.key("Return")
+
+    with s.step("TUI: Alt+C holds the desktop UI's About (Group, Conversations, Members…, Files…); Files… lists the notes ana attached"):
+        tui.key("k", mods=["ctrl"])
+        s.wait("the switcher", lambda: "Switch to" in tui.screen_text(), timeout=8)
+        tui.type("general")
+        tui.key("Return")
+        s.wait("#general", lambda: "Message #general" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-400:])
+        tui.key("c", mods=["alt"])
+        s.wait("the channel dialog", lambda: all(w in tui.screen_text() for w in ("Members…", "Files…", "Conversations", "Group")), timeout=8,
+               seen=lambda: tui.screen_text()[-800:])
+        tui.shot("channel")
+        tui_tabs(9)
+        s.wait("the files", lambda: "Newest first." in tui.screen_text() and "notes.txt" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui.shot("files")
+        tui.key("Escape")
+        s.wait("closed", lambda: "Newest first." not in tui.screen_text(), timeout=8)
+    with s.step("TUI: Move to topic… (Alt+C, the message selected) moves bob's message into #tui-topics; Delete topic…, then Delete channel… (its name typed back) from Alt+C"):
+        command(s, bob, "comms-chat-teamd", ["--config", bob_settings, "create-channel", "--name", "tui-topics", "--topics", "required"])
+        tui.type("moving this from the terminal")
+        tui.key("Return")
+        s.wait("sent", lambda: "moving this from the terminal" in tui.screen_text(), timeout=8)
+        s.wait("#tui-topics known", lambda: "#tui-topics" in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[:600])
+        tui.key("Tab", mods=["shift"])
+        tui.key("Up")
+        tui.key("c", mods=["alt"])
+        s.wait("Move to topic… for the message selected", lambda: "Move to topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui_tabs(11)
+        s.wait("the move's dialog, #tui-topics chosen", lambda: "Move to a topic" in tui.screen_text() and "(•) #tui-topics" in tui.screen_text(), timeout=8,
+               seen=lambda: tui.screen_text()[-800:])
+        tui.shot("move")
+        tui.key("Tab")
+        tui.key("Tab")
+        tui.key("Return")
+        s.wait("moved, the topic open", lambda: "Reply in the topic moving this from the terminal" in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[-800:])
+        tui.key("c", mods=["alt"])
+        s.wait("Delete topic…", lambda: "Delete topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui_tabs(14)
+        s.wait("asked", lambda: "Delete “moving this from the terminal”?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui.key("Return")
+        s.wait("the topic gone", lambda: "Message #tui-topics" in tui.screen_text() and "moving this from the terminal" not in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[-800:])
+        tui.key("c", mods=["alt"])
+        s.wait("Delete channel…", lambda: "Delete channel…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui_tabs(11)
+        s.wait("the name asked", lambda: "Delete #tui-topics?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui.type("tui-topics")
+        tui.key("Return")
+        s.wait("the password asked, or the grant still held", lambda: "Confirm it's you" in tui.screen_text() or "#tui-topics" not in tui.screen_text(), timeout=8)
+        if "Confirm it's you" in tui.screen_text():
+            tui.type(PASSWORD)
+            time.sleep(0.5)
+            tui.key("Return")
+        s.wait("#tui-topics gone, #general open", lambda: "#tui-topics" not in tui.screen_text() and "Message #general" in tui.screen_text(), timeout=10,
+               seen=lambda: tui.screen_text()[-800:])
+        tui.shot("deleted")
 
     with s.step("TUI: Ctrl+Q quits bob's terminal UI"):
         tui.key("q", mods=["ctrl"])

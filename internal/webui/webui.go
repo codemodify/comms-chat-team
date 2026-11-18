@@ -176,6 +176,8 @@ func New(config Config) (server *Server, err error) {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 		})))
 	}
+	// the emoji picker's emoji, goframework's table (emoji.go)
+	mux.HandleFunc("GET /emoji.json", serveEmoji)
 	mux.Handle("GET /clients", origins(proxy(target, config.Token, config.Log)))
 	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

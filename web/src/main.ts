@@ -3,24 +3,33 @@
 // WebSocket beside the page, which comms-chat-team-wui passes on to the
 // daemon with the daemon's token. The page holds no secret: the browser is
 // let in by comms-chat-team-wui's session, which its launch link started.
+//
+// The page follows the desktop UI the owner signed off on 2026-11-16
+// (internal/gui), in its own look: a top bar (the org, the user's avatar
+// with their status and account, Admin, Settings), the problem strip, a
+// rail switching the sidebar between direct messages, channels and search,
+// the conversation's place (the conversation, Browse channels, a search's
+// results) and the details panel on the right (a thread, threads or
+// topics, members, files, About) beside a divider that keeps its place.
 
 import { connect, type Connection } from "app-client-typescript";
 import {
-	clientEvents, clientStates, newClient, Notify, type BotAdded, type Bridge, type BridgeTest, type Client, type ClientapiChannel, type Connector, type ConnectorField, type Device,
-	type File, type ImportPreview, type Imported, type InviteCreated, type Message, type OutboxItem, type Outgoing, type Person, type Presence, type Reauth, type ReauthGrant, type Receipt,
-	type SignInMethods, type State, type Topic, type Typing, type Update,
+	clientEvents, clientStates, newClient, Notify, type BotAdded, type Bridge, type BridgeTest, type ChannelFile, type Client, type ClientapiChannel, type Connector, type ConnectorField,
+	type Device, type DirectoryEntry, type File, type ImportPreview, type Imported, type InviteCreated, type Message, type OutboxItem, type Outgoing, type Person, type Presence, type Reauth,
+	type ReauthGrant, type Receipt, type SearchHit, type SignInMethods, type State, type Topic, type Typing, type Update, type User,
 } from "./clientapi.ts";
 
 const historyLimit = 200;
 
 // --- the page's model
 
+type View = "chat" | "explore" | "search"; // what the conversation's place shows
+type Panel = "" | "thread" | "threads" | "members" | "files" | "about"; // the details panel; "" closed
+type Pane = "direct" | "channels" | "search"; // the rail's
+
 interface Model {
 	state: State | null;
-	channel: string; // the channel open
-	topic: string; // its topic open; "" the whole channel
-	threadOf: string; // a thread being started from this message
-	newTopic: string; // a topic being started
+	channel: string; // the channel open (the conversation shows all of it; topics and threads open in the panel)
 	topics: Topic[];
 	messages: Message[];
 	receipts: Receipt[]; // how far the channel's other members read
@@ -34,11 +43,58 @@ interface Model {
 	presence: Map<string, string>; // who is there, by user: online, away, busy (offline when missing)
 	typing: Typing[]; // who is typing
 	admin: string; // Admin's section open in place of the chat; "" for the chat
+	view: View;
+	panel: Panel;
+	pane: Pane;
+	ratio: number; // the conversation's share beside the details panel
+	searches: string[]; // the recent searches, newest first
+	threadOf: string; // the panel's thread: its first message
+	threadTopic: string; // the panel's topic (or the thread's), once it exists
+	threadMessages: Message[];
+	newTopic: string; // a topic on its way: its title
+	topicShow: number; // the topic list's Open, Resolved, All
+	exploreShow: number; // Browse's All, Not joined, Joined, Archived
+	directory: Map<string, DirectoryEntry>;
+	searchQuery: string;
+	searchHits: SearchHit[];
+	searchNote: string;
+	files: ChannelFile[];
+	filesKey: string; // what the files were read for
+	memberSelected: string;
+	daemonLost: boolean;
 }
 
-const model: Model = { state: null, channel: "", topic: "", threadOf: "", newTopic: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map(),
-	presence: new Map(), typing: [], admin: "" };
+const model: Model = {
+	state: null, channel: "", topics: [], messages: [], receipts: [], more: false, firstUnread: 0, marked: new Map(), seen: new Map(), public: new Map(), pending: [], blobs: new Map(),
+	presence: new Map(), typing: [], admin: "", view: "chat", panel: "", pane: "channels", ratio: 0.5, searches: [], threadOf: "", threadTopic: "", threadMessages: [], newTopic: "",
+	topicShow: 0, exploreShow: 0, directory: new Map(), searchQuery: "", searchHits: [], searchNote: "", files: [], filesKey: "", memberSelected: "", daemonLost: false,
+};
 let client: Client;
+
+// --- what the page remembers of itself (the GUI's gui-state.json): the
+// rail's pane, the panel's width, the recent searches. In this browser
+// only, and the page works without it.
+
+const kept = {
+	get(key: string): string | null {
+		try { return window.localStorage.getItem("comms-chat-team-wui." + key); } catch { return null; }
+	},
+	set(key: string, value: string): void {
+		try { window.localStorage.setItem("comms-chat-team-wui." + key, value); } catch { /* not kept */ }
+	},
+};
+
+function loadKept(): void {
+	const pane = kept.get("pane");
+	if (pane === "direct" || pane === "channels" || pane === "search") model.pane = pane;
+	const ratio = Number(kept.get("ratio"));
+	if (ratio > 0.15 && ratio < 0.85) model.ratio = ratio;
+	try {
+		const searches = JSON.parse(kept.get("searches") ?? "[]");
+		if (Array.isArray(searches)) model.searches = searches.filter((s) => typeof s === "string").slice(0, 12);
+	} catch { /* none */ }
+}
+loadKept();
 
 // --- small helpers
 
@@ -66,19 +122,37 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attributes: Record<str
 const $ = (id: string) => document.getElementById(id)!;
 
 function channels(): ClientapiChannel[] { return model.state?.channels ?? []; }
-function current(): ClientapiChannel | undefined { return channels().find((c) => c.id === model.channel); }
-function topicById(id: string): Topic | undefined { return model.topics.find((t) => t.id === id); }
-function handleOf(id: string): string { return model.state?.users?.find((u) => u.id === id)?.handle ?? "someone"; }
-function nameOf(id: string): string { const user = model.state?.users?.find((u) => u.id === id); return user?.name || user?.handle || "someone"; }
+function channelIn(id: string): ClientapiChannel | undefined { return channels().find((c) => c.id === id); }
+function current(): ClientapiChannel | undefined { return channelIn(model.channel); }
+function topicById(id: string | undefined): Topic | undefined { return id ? model.topics.find((t) => t.id === id) : undefined; }
+function userOf(id: string): User | undefined { return model.state?.users?.find((u) => u.id === id); }
+function handleOf(id: string): string { return userOf(id)?.handle ?? "someone"; }
+function nameOf(id: string): string { const user = userOf(id); return user?.name || user?.handle || "someone"; }
+function people(): User[] {
+	const me = model.state?.me.id;
+	return (model.state?.users ?? []).filter((u) => u.id !== me && !u.deactivated && u.role !== "contact")
+		.sort((a, b) => (a.name || a.handle).toLowerCase().localeCompare((b.name || b.handle).toLowerCase()));
+}
+function others(channel: ClientapiChannel): string[] { return (channel.members ?? []).filter((id) => id !== model.state?.me.id); }
 // directName is a direct conversation's name: its other people's names.
 function directName(channel: ClientapiChannel): string {
-	const me = model.state?.me.id;
-	const names = (channel.members ?? []).filter((id) => id !== me).map(nameOf);
-	return names.length ? names.join(", ") : nameOf(me ?? "") + " (you)";
+	const names = others(channel).map(nameOf);
+	return names.length ? names.join(", ") : nameOf(model.state?.me.id ?? "") + " (you)";
+}
+function channelTitle(channel: ClientapiChannel): string {
+	return channel.direct ? directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name;
+}
+function plural(n: number, one: string, many: string): string { return n === 1 ? one : many; }
+function capital(text: string): string { return text ? text[0].toUpperCase() + text.slice(1) : text; }
+function excerptOf(text: string): string {
+	const words = text.split(/\s+/).filter(Boolean).join(" ");
+	return words.length > 80 ? words.slice(0, 79) + "…" : words;
 }
 
-function title(channel: ClientapiChannel): string {
-	return channel.direct ? "@ " + directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name + (channel.bridge ? " ⇄" : "");
+// platformName is a connector's platform, as people call it.
+function platformName(connector: string | undefined): string {
+	const name = (connector ?? "").replace(/^bridge-/, "");
+	return ({ mastodon: "Mastodon", bluesky: "Bluesky", feed: "a web feed" } as Record<string, string>)[name] ?? name;
 }
 
 // isPublic: the composer of a bridged channel sends to the platform; the
@@ -87,24 +161,71 @@ function isPublic(channel: ClientapiChannel): boolean {
 	return model.public.get(channel.id) ?? !!channel.bridgePublic;
 }
 
-function platformOf(channel: ClientapiChannel): string { return (channel.bridge ?? "").replace(/^bridge-/, ""); }
-
 function togglePublic(): void {
 	const channel = current();
-	if (!channel?.bridge) return;
+	if (!channel?.bridge) { toast("Only a bridged channel sends to another platform."); return; }
 	model.public.set(channel.id, !isPublic(channel));
-	drawHeader();
+	drawComposer();
 }
 
-function whole(): boolean { return model.topic === "" && model.threadOf === "" && model.newTopic === ""; }
+// channelSlug is a channel's name as typed made one: lower case, words
+// joined by dashes ("Customer Feedback" -> "customer-feedback").
+function channelSlug(typed: string): string {
+	let out = "", dash = false;
+	for (const r of typed.trim().replace(/^#/, "").toLowerCase()) {
+		if (/[\p{L}\p{N}_]/u.test(r)) {
+			if (dash && out) out += "-";
+			dash = false;
+			out += r;
+		} else {
+			dash = true;
+		}
+	}
+	return out;
+}
+
+// topicTitleFrom proposes a topic's title from a message: its first line,
+// its Markdown marks left out, short.
+function topicTitleFrom(text: string): string {
+	let line = text.trim().split("\n")[0];
+	line = line.replace(/\*\*|__|`|~~|> /g, "").replace(/^[ #*_-]+|[ #*_-]+$/g, "");
+	const runes = [...line];
+	return runes.length > 60 ? runes.slice(0, 59).join("").trim() + "…" : line;
+}
 
 function clockTime(at: string): string { return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+
+// ago says when, roughly: "just now", "5 minutes ago", "2 hours ago", a date.
+function ago(at: string | undefined): string {
+	if (!at || at.startsWith("0001-")) return "never";
+	const d = Date.now() - Date.parse(at);
+	if (d < 60_000) return "just now";
+	if (d < 3_600_000) { const n = Math.floor(d / 60_000); return `${n} ${plural(n, "minute", "minutes")} ago`; }
+	if (d < 86_400_000) { const n = Math.floor(d / 3_600_000); return `${n} ${plural(n, "hour", "hours")} ago`; }
+	return new Date(at).toLocaleDateString();
+}
+
+// timeWords is when, for a list: the time today, the day this week, a date else.
+function timeWords(at: string): string {
+	const when = new Date(at), now = new Date();
+	if (when.toDateString() === now.toDateString()) return clockTime(at);
+	if (now.getTime() - when.getTime() < 6 * 86_400_000) return when.toLocaleDateString([], { weekday: "short" }) + " " + clockTime(at);
+	return when.toLocaleDateString([], { month: "short", day: "numeric" });
+}
 
 const avatarColors = ["#e01e5a", "#2eb67d", "#ecb22e", "#36c5f0", "#4a154b", "#1264a3", "#e8912d", "#5b9a68"];
 function avatarColor(id: string): string {
 	let sum = 0;
 	for (const c of id) sum = (sum * 31 + c.charCodeAt(0)) >>> 0;
 	return avatarColors[sum % avatarColors.length];
+}
+function initials(name: string): string {
+	const words = name.split(/\s+/).filter(Boolean);
+	return ((words[0]?.[0] ?? "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
+}
+function avatar(userId: string, size = "", withPresence = false): HTMLElement {
+	return h("span", { class: "face" + (size ? " " + size : ""), style: `background:${avatarColor(userId)}`, "aria-hidden": "true" }, initials(nameOf(userId)),
+		withPresence ? h("span", { class: "presence " + (model.presence.get(userId) ?? "offline") }) : null);
 }
 
 function reason(error: unknown): string {
@@ -114,50 +235,86 @@ function reason(error: unknown): string {
 	return at >= 0 ? text.slice(at + "chatapi: ".length) : text;
 }
 
-function toast(text: string): void {
-	const note = h("div", { style: "position:fixed;right:20px;bottom:20px;background:#333;color:#fff;padding:10px 14px;border-radius:8px;z-index:9" }, text);
-	document.body.append(note);
+function toast(text: string, good = false): void {
+	let shelf = document.getElementById("toasts");
+	if (!shelf) { shelf = h("div", { id: "toasts", class: "toasts", "aria-live": "polite" }); document.body.append(shelf); }
+	const note = h("div", { class: "toast" + (good ? " good" : "") }, text);
+	shelf.append(note);
 	setTimeout(() => note.remove(), 4000);
 }
+const told = (text: string) => toast(text, true);
+
+// background runs a change, and says how it went.
+async function background(change: () => Promise<unknown>, failed: string, succeeded = ""): Promise<boolean> {
+	try {
+		await change();
+		if (succeeded) told(succeeded);
+		return true;
+	} catch (error) {
+		toast(failed + ": " + reason(error));
+		return false;
+	}
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 // --- reading
 
 let reloading: Promise<void> | null = null;
 let again = false;
 
-// reload reads the state and the conversation open, and draws them; asked
-// while it runs, it runs once more after.
+// reload reads the state, the conversation open and the panel's thread,
+// and draws them; asked while it runs, it runs once more after.
 async function reload(): Promise<void> {
 	if (reloading) { again = true; return reloading; }
 	reloading = (async () => {
 		do {
 			again = false;
 			const state = await client.State();
+			model.daemonLost = false;
+			if (!state.known && model.state?.known) {
+				// Signed out, or another user signed in: nothing of the one before stays.
+				model.channel = ""; model.messages = []; model.topics = []; model.receipts = []; model.panel = ""; model.view = "chat";
+				closeThread();
+				model.seen.clear(); model.marked.clear();
+			}
 			model.state = state;
 			if (model.channel && !(state.channels ?? []).some((c) => c.id === model.channel)) {
-				// Gone (deleted, or left while private): the first one instead.
-				model.channel = ""; model.topic = ""; model.threadOf = ""; model.newTopic = "";
+				// Gone (deleted, or left while private): #general instead.
+				model.channel = "";
+				closeThread();
+				if (model.panel === "thread") model.panel = "";
 			}
-			if (!model.channel) model.channel = firstChannel(state);
-			const channel = model.channel, topic = model.topic;
-			let topics: Topic[] = [], messages: Message[] = [], receipts: Receipt[] = [], more = false;
+			if (!model.channel) { model.channel = generalOr(state); loadDraft(); }
+			const channel = model.channel, threadTopic = model.threadTopic;
+			let topics: Topic[] = [], messages: Message[] = [], receipts: Receipt[] = [], thread: Message[] = [], more = false;
 			const open = current();
 			if (open && (open.member || !open.private)) {
 				topics = (await client.Topics({ channelId: channel })) ?? [];
-				const page = await client.History({ channelId: channel, topicId: topic || undefined, limit: historyLimit });
-				messages = page.messages ?? [];
-				more = page.more;
+				if (open.topics !== "required") {
+					const page = await client.History({ channelId: channel, limit: historyLimit });
+					messages = page.messages ?? [];
+					more = page.more;
+				}
+				if (threadTopic) thread = (await client.History({ channelId: channel, topicId: threadTopic, limit: historyLimit }).catch(() => ({ messages: [] }))).messages ?? [];
 				receipts = (await client.Receipts(channel).catch(() => [])) ?? [];
-				for (const m of messages) model.seen.set(m.id, m);
 			}
-			if (channel === model.channel && topic === model.topic) {
-				model.topics = topics; model.messages = messages; model.more = more; model.receipts = receipts;
+			if (channel === model.channel) {
+				// the older messages scrolled up to stay
+				const first = messages[0]?.seq;
+				const older = first === undefined ? [] : model.messages.filter((m) => m.channelId === channel && m.seq < first);
+				model.topics = topics; model.messages = [...older, ...messages]; model.more = older.length ? model.more : more; model.receipts = receipts;
+				if (threadTopic && threadTopic === model.threadTopic) model.threadMessages = thread;
 			}
-			// A thread or a topic being started: open it once it exists.
+			for (const m of [...messages, ...thread]) model.seen.set(m.id, m);
 			for (const t of model.topics) {
-				if ((model.threadOf && t.rootId === model.threadOf) || (model.newTopic && !t.rootId && t.title.toLowerCase() === model.newTopic.toLowerCase())) {
-					// The topic now exists: show it, its messages once read (those held are the channel's).
-					model.topic = t.id; model.threadOf = ""; model.newTopic = ""; model.messages = []; again = true;
+				if (model.threadOf && !model.threadTopic && t.rootId === model.threadOf) {
+					// The thread now exists: its replies once read.
+					model.threadTopic = t.id; again = true;
+				}
+				if (model.newTopic && !t.rootId && t.title.toLowerCase() === model.newTopic.toLowerCase()) {
+					// The topic now exists: the panel shows it, its messages once read.
+					model.threadOf = ""; model.threadTopic = t.id; model.newTopic = ""; again = true;
 				}
 			}
 			draw();
@@ -167,29 +324,48 @@ async function reload(): Promise<void> {
 	return reloading;
 }
 
-function firstChannel(state: State): string {
-	// The first the user is in, in the sidebar's order: the top level before the groups.
+// until reads the state again until ready holds (ten seconds at most),
+// then runs then: a channel or topic just made, joined or moved reaches the
+// client daemon by the server's event, a moment after the call returned.
+async function until(ready: () => boolean, then: () => void): Promise<void> {
+	const deadline = Date.now() + 10_000;
+	for (;;) {
+		await reload().catch(() => undefined);
+		if (ready() || Date.now() > deadline) break;
+		await pause(60);
+	}
+	then();
+}
+const known = (id: string, member: boolean) => () => { const c = channelIn(id); return !!c && (!member || c.member); };
+
+// generalOr is #general, where the page goes first and when the channel
+// open is deleted, else the first channel of the sidebar.
+function generalOr(state: State): string {
+	const general = (state.channels ?? []).find((c) => c.name === "general" && !c.direct && c.member);
+	if (general) return general.id;
 	const member = (state.channels ?? []).filter((c) => c.member)
-		.sort((a, b) => (a.groupId ? 1 : 0) - (b.groupId ? 1 : 0) || a.name.localeCompare(b.name));
-	return member[0]?.id ?? state.channels?.[0]?.id ?? "";
+		.sort((a, b) => (a.direct ? 1 : 0) - (b.direct ? 1 : 0) || (a.groupId ? 1 : 0) - (b.groupId ? 1 : 0) || a.name.localeCompare(b.name));
+	return member[0]?.id ?? "";
 }
 
 // take is told each update, in order: the page redraws after a burst of
 // them, and tells a notification as it comes (not one kept while away).
 function take(update: Update): void {
 	if (update.kind === Notify && update.notify && Date.now() - Date.parse(update.at) < 60_000) {
-		notify(update.notify.title, update.notify.body, update.notify.message.channelId, update.notify.message.topicId ?? "");
+		notify(update.notify.title, update.notify.body, update.notify.message);
 	}
 	schedule();
 }
 
 // notify shows a browser notification, once the person allowed them; a
 // click on it opens the conversation.
-function notify(title: string, body: string, channel: string, topic: string): void {
+function notify(title: string, body: string, message: Message): void {
 	if (!("Notification" in window) || Notification.permission !== "granted") return;
-	if (document.hasFocus() && channel === model.channel && (!model.topic || model.topic === topic)) return; // on the screen
-	const note = new Notification(title, { body, tag: channel });
-	note.onclick = () => { window.focus(); open(channel, topic); note.close(); };
+	const shown = message.channelId === model.channel && model.view === "chat" && (!message.topicId || !topicById(message.topicId)?.rootId)
+		|| (!!model.threadTopic && message.topicId === model.threadTopic);
+	if (document.hasFocus() && shown) return; // on the screen
+	const note = new Notification(title, { body, tag: message.channelId });
+	note.onclick = () => { window.focus(); openMessage(message); note.close(); };
 }
 
 let scheduled = 0;
@@ -205,12 +381,13 @@ function schedule(): void {
 
 async function loadOlder(): Promise<void> {
 	if (!model.more || !model.messages.length) return;
-	const channel = model.channel, topic = model.topic, before = model.messages[0].seq;
-	const page = await client.History({ channelId: channel, topicId: topic || undefined, beforeSeq: before, limit: historyLimit });
-	if (channel !== model.channel || topic !== model.topic || model.messages[0]?.seq !== before) return;
+	const channel = model.channel, before = model.messages[0].seq;
+	const page = await client.History({ channelId: channel, beforeSeq: before, limit: historyLimit });
+	if (channel !== model.channel || model.messages[0]?.seq !== before) return;
 	const list = $("messages");
 	const fromBottom = list.scrollHeight - list.scrollTop;
 	model.messages = [...(page.messages ?? []), ...model.messages];
+	for (const m of page.messages ?? []) model.seen.set(m.id, m);
 	model.more = page.more;
 	drawMessages();
 	list.scrollTop = list.scrollHeight - fromBottom;
@@ -223,7 +400,7 @@ function atBottom(): boolean {
 
 function markRead(): void {
 	const channel = current();
-	if (!channel || !channel.member || channel.unread === 0 || !atBottom() || document.visibilityState !== "visible") return;
+	if (!channel || !channel.member || channel.unread === 0 || model.view !== "chat" || !atBottom() || document.visibilityState !== "visible") return;
 	if ((model.marked.get(channel.id) ?? 0) >= channel.lastSeq) return;
 	model.marked.set(channel.id, channel.lastSeq);
 	void client.MarkRead({ channelId: channel.id, seq: channel.lastSeq });
@@ -231,87 +408,192 @@ function markRead(): void {
 
 // --- opening conversations
 
-function open(channel: string, topic = "", threadOf = "", newTopic = ""): void {
-	if (channel === model.channel && topic === model.topic && threadOf === model.threadOf && newTopic === model.newTopic) return;
+// openChannel shows a channel's conversation (its topic list when it keeps
+// every message in a topic).
+function openChannel(id: string): void {
+	if (id === model.channel && model.view === "chat") return;
 	saveDraft();
-	if (channel !== model.channel) {
-		const target = channels().find((c) => c.id === channel);
+	if (id !== model.channel) {
+		const target = channelIn(id);
 		model.firstUnread = target && target.unread > 0 ? target.lastSeq - target.unread + 1 : 0;
-		model.topics = [];
+		model.topics = []; model.messages = []; model.pending = [];
+		closeThread();
+		if (model.panel === "thread") model.panel = "";
+		model.memberSelected = "";
 	}
-	model.channel = channel; model.topic = topic; model.threadOf = threadOf; model.newTopic = newTopic;
-	if (!threadOf) model.messages = [];
+	model.view = "chat"; model.channel = id; model.newTopic = "";
 	draw();
+	drawPending();
 	loadDraft();
+	scrollToBottom();
 	focusComposer();
 	void reload();
 }
 
-function openThread(message: Message): void {
-	if (message.topicId) return open(model.channel, message.topicId);
-	const thread = model.topics.find((t) => t.rootId === message.id);
-	if (thread) return open(model.channel, thread.id);
-	open(model.channel, "", message.id);
+// openTopic shows a topic (or a thread) of the channel open in the details
+// panel, to the right of the conversation.
+function openTopic(id: string): void {
+	const t = topicById(id);
+	if (!t) return;
+	model.view = "chat";
+	model.threadOf = t.rootId ?? ""; model.threadTopic = id; model.threadMessages = []; model.newTopic = "";
+	showPanel("thread");
+	focusThreadComposer();
+	void reload();
 }
 
+// openThread opens a message's thread: its topic for a named topic's
+// message, else its thread, in the details panel.
+function openThread(messageId: string): void {
+	const m = model.seen.get(messageId);
+	if (!m) return;
+	const t = topicById(m.topicId);
+	if (t && !t.rootId) { openTopic(t.id); return; }
+	openThreadPanel(messageId);
+}
+
+function openThreadPanel(rootId: string): void {
+	model.threadOf = rootId; model.threadTopic = model.topics.find((t) => t.rootId === rootId)?.id ?? ""; model.threadMessages = []; model.newTopic = "";
+	showPanel("thread");
+	focusThreadComposer();
+	void reload();
+}
+
+function closeThread(): void { model.threadOf = ""; model.threadTopic = ""; model.threadMessages = []; }
+
+// openMessage opens the conversation a message is in: its channel, and its
+// topic or thread in the panel.
+function openMessage(m: Message): void {
+	openChannel(m.channelId);
+	if (m.topicId) void until(() => model.channel === m.channelId && !!topicById(m.topicId), () => { if (topicById(m.topicId)) openTopic(m.topicId!); });
+}
+
+// showPanel opens the details panel on p, or closes it for "".
+function showPanel(p: Panel): void {
+	model.panel = p;
+	if (p !== "thread") closeThread();
+	if (p === "members") model.memberSelected = "";
+	draw();
+}
+
+// togglePanel opens the details panel on p, or closes it when it shows p.
+function togglePanel(p: Panel): void {
+	if (!current()) return;
+	if (model.panel === p) { showPanel(""); focusComposer(); return; }
+	showPanel(p);
+}
+
+function showView(v: View): void {
+	model.view = v;
+	draw();
+}
+
+// back takes one step back, as Escape does: a popover, the details panel,
+// search results or Browse.
+function back(): boolean {
+	if (closePopover()) return true;
+	if (model.panel) { showPanel(""); focusComposer(); return true; }
+	if (model.view !== "chat") {
+		if (model.view === "search") { const field = document.getElementById("search-field") as HTMLInputElement | null; if (field) field.value = ""; }
+		showView("chat");
+		focusComposer();
+		return true;
+	}
+	return false;
+}
+
+// step opens the next or previous conversation of the sidebar, or the next
+// with unread messages.
 function step(direction: number, unreadOnly: boolean): void {
-	const list = sidebarOrder();
+	const list = sidebarRows().filter((c) => c.member || c.id === model.channel);
+	if (!list.length) return;
 	const at = list.findIndex((c) => c.id === model.channel);
 	for (let i = 1; i <= list.length; i++) {
 		const next = list[(((at + direction * i) % list.length) + list.length) % list.length];
-		if (!unreadOnly || next.unread > 0) return open(next.id);
+		if (!unreadOnly || next.unread > 0) return openChannel(next.id);
 	}
 }
 
 // --- drafts
 
-function draftText(): string { return ($("composer") as HTMLTextAreaElement | null)?.value ?? ""; }
+function draftText(): string { return (document.getElementById("composer") as HTMLTextAreaElement | null)?.value ?? ""; }
 
 function saveDraft(): void {
-	if (!model.channel || model.threadOf || model.newTopic) return;
+	if (!model.channel || !document.getElementById("composer")) return;
 	const text = draftText();
-	const saved = model.state?.drafts?.find((d) => d.channelId === model.channel && (d.topicId ?? "") === model.topic)?.text ?? "";
-	if (text !== saved) void client.SetDraft({ channelId: model.channel, topicId: model.topic || undefined, text, saved: new Date().toISOString() });
+	const saved = model.state?.drafts?.find((d) => d.channelId === model.channel && !d.topicId)?.text ?? "";
+	if (text !== saved) void client.SetDraft({ channelId: model.channel, text, saved: new Date().toISOString() });
 }
 
 function loadDraft(): void {
 	const composer = document.getElementById("composer") as HTMLTextAreaElement | null;
 	if (!composer) return;
-	const draft = model.threadOf || model.newTopic ? undefined : model.state?.drafts?.find((d) => d.channelId === model.channel && (d.topicId ?? "") === model.topic);
-	composer.value = draft?.text ?? "";
+	composer.value = model.state?.drafts?.find((d) => d.channelId === model.channel && !d.topicId)?.text ?? "";
 	fitComposer(composer);
 }
 
 // --- sending
 
-async function send(text: string): Promise<void> {
+function topicListShown(): boolean { return current()?.topics === "required"; }
+
+async function send(): Promise<void> {
+	const composer = document.getElementById("composer") as HTMLTextAreaElement | null;
 	const channel = current();
-	if (!channel || (!text.trim() && !model.pending.length)) return;
-	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
+	if (!composer || !channel) return;
+	const text = composer.value;
+	if (!text.trim() && !model.pending.length) return;
+	if (!channel.member) { toast(`Join #${channel.name} first (Ctrl+J).`); return; }
 	const out: Outgoing = { channelId: channel.id, text, files: model.pending.map((f) => f.id) };
 	if (channel.bridge) out.public = isPublic(channel);
-	if (model.topic) out.topicId = model.topic;
-	else if (model.threadOf) out.threadOf = model.threadOf;
-	else if (model.newTopic) out.topicTitle = model.newTopic;
-	else if (channel.topics === "required") {
-		const title = await ask("Topic", "The topic this message starts");
-		if (!title) return;
-		model.newTopic = title;
+	if (topicListShown()) {
+		const field = $("topic-field") as HTMLInputElement;
+		const title = field.value.trim();
+		if (!title) { toast("Give the topic a title first."); field.focus(); return; }
 		out.topicTitle = title;
+		closeThread();
+		model.newTopic = title;
+		const existing = model.topics.find((t) => !t.rootId && t.title.toLowerCase() === title.toLowerCase());
+		if (existing) { out.topicTitle = undefined; out.topicId = existing.id; model.threadTopic = existing.id; model.newTopic = ""; }
+		field.value = "";
+		model.panel = "thread"; // the topic opens on the right
 	}
-	const composer = $("composer") as HTMLTextAreaElement;
 	composer.value = "";
 	fitComposer(composer);
 	model.pending = [];
 	drawPending();
+	draw();
+	scrollToBottom();
 	try {
 		await client.Send(out);
-		void client.SetDraft({ channelId: channel.id, topicId: model.topic || undefined, text: "", saved: new Date().toISOString() });
+		void client.SetDraft({ channelId: channel.id, text: "", saved: new Date().toISOString() });
 	} catch (error) {
 		toast("Not sent: " + reason(error));
 	}
-	scrollToBottom();
 	void reload();
+}
+
+// sendThread sends the panel's reply: into its topic, its thread, or the
+// topic on its way.
+async function sendThread(): Promise<void> {
+	const composer = document.getElementById("thread-composer") as HTMLTextAreaElement | null;
+	const channel = current();
+	if (!composer || !channel || !composer.value.trim() || (!model.threadOf && !model.threadTopic && !model.newTopic)) return;
+	const out: Outgoing = { channelId: channel.id, text: composer.value };
+	if (model.threadTopic) out.topicId = model.threadTopic;
+	else if (model.threadOf) out.threadOf = model.threadOf;
+	else out.topicTitle = model.newTopic;
+	if (channel.bridge) out.public = isPublic(channel);
+	composer.value = "";
+	fitComposer(composer);
+	try { await client.Send(out); } catch (error) { toast("Not sent: " + reason(error)); }
+	void reload();
+}
+
+// outbox retries or discards messages the server refused: those named, or
+// every one of the channel open (Alt+R, Alt+X).
+function outbox(retry: boolean, ...ids: string[]): void {
+	if (!ids.length) ids = (model.state?.outbox ?? []).filter((o) => o.state === "failed" && o.message.channelId === model.channel).map((o) => o.clientMsgId);
+	for (const id of ids) void (retry ? client.Retry(id) : client.Discard(id)).catch((error) => toast((retry ? "Not sent again: " : "Not dropped: ") + reason(error)));
 }
 
 // --- drawing
@@ -321,163 +603,359 @@ function draw(): void {
 	const state = model.state;
 	if (!state) return;
 	if (state.connection.state === "offline" || state.connection.state === "signed-out") {
+		closePopover();
 		drawSignIn(state);
 		return;
 	}
 	if (model.admin) {
-		if (state.known && state.me.role !== "owner" && state.me.role !== "admin") closeAdmin();
+		if (state.known && !isAdmin()) closeAdmin();
 		else { drawAdmin(false); return; }
 	}
-	if (!state.known && model.channel) {
-		// Signed out, or another user signed in: nothing of the one before stays.
-		model.channel = ""; model.topic = ""; model.threadOf = ""; model.newTopic = ""; model.messages = []; model.topics = []; model.receipts = [];
-		model.seen.clear(); model.marked.clear();
-	}
-	if (!root.querySelector(".app")) {
-		root.replaceChildren(h("div", { class: "app" },
-			h("nav", { class: "side" }, h("div", { class: "org", id: "org" }),
-				h("input", { class: "find", type: "search", placeholder: "Search (Ctrl+F)", onkeydown: (e: KeyboardEvent) => {
-					if (e.key === "Enter") { const field = e.target as HTMLInputElement; search(field.value); field.value = ""; }
-				} }),
-				h("div", { class: "channels", id: "channels" }),
-				h("button", { class: "add", onclick: () => void newChannel() }, "+ New channel"),
-				h("div", { class: "status", id: "status" })),
-			h("main", { class: "main" }, h("div", { class: "header", id: "header" }),
-				h("div", { class: "messages", id: "messages", onscroll: onScroll }),
-				h("div", { class: "composer", ondragover: (e: DragEvent) => e.preventDefault(), ondrop: onDrop },
-					h("div", { class: "typing", id: "typing", "aria-live": "polite" }),
-					h("div", { class: "pending", id: "pending" }),
-					h("textarea", { id: "composer", rows: 1, onkeydown: onComposerKey, oninput: (e: Event) => { fitComposer(e.target as HTMLTextAreaElement); typed((e.target as HTMLTextAreaElement).value); } }),
-					h("input", { type: "file", id: "attach", multiple: true, hidden: true, onchange: (e: Event) => { const input = e.target as HTMLInputElement; void uploadAll(input.files); input.value = ""; } }),
-					h("button", { class: "clip", title: "Attach files (or drop them here)", onclick: () => ($("attach") as HTMLInputElement).click() }, "📎"),
-					h("div", { class: "hint" }, "Enter sends · Shift+Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Esc leaves a thread"))),
-			h("aside", { class: "panel", id: "panel" })));
-		loadDraft();
-	}
+	if (!root.querySelector(".app")) buildShell();
+	drawTop();
+	drawProblem();
+	drawRail();
 	drawSidebar();
-	drawHeader();
-	drawMessages();
+	drawPlace();
 	drawPanel();
-	drawTyping();
-	drawStatus();
+	drawLayout();
+	drawTitle();
 }
 
-function sidebarOrder(): ClientapiChannel[] {
-	const byName = (a: ClientapiChannel, b: ClientapiChannel) => a.name.localeCompare(b.name);
-	const top = channels().filter((c) => !c.groupId && !c.direct).sort(byName);
-	const grouped: ClientapiChannel[] = [];
-	for (const group of [...(model.state?.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
-		grouped.push(...channels().filter((c) => c.groupId === group.id).sort(byName));
+// buildShell makes the page's frame once: what is drawn later fills it.
+function buildShell(): void {
+	const railButton = (pane: Pane, glyph: string, label: string) =>
+		h("button", { class: "rail-button", id: "rail-" + pane, "data-pane": pane, title: label, "aria-label": label, onclick: () => showPane(pane) },
+			h("span", { class: "glyph", "aria-hidden": "true" }, glyph), h("span", { class: "badge", hidden: true }));
+	const searchField = h("input", { type: "search", id: "search-field", placeholder: "Search", "aria-label": "Search", autocomplete: "off",
+		onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); runSearch((e.target as HTMLInputElement).value); } } });
+	$("root").replaceChildren(h("div", { class: "app" },
+		h("header", { class: "topbar", id: "topbar" },
+			h("div", { class: "org", id: "org" }),
+			h("div", { class: "grow" }),
+			h("button", { class: "me", id: "account", onclick: (e: Event) => accountPopover(e.currentTarget as HTMLElement) }),
+			h("button", { class: "top-button", id: "admin", hidden: true, title: "Admin: people, invites, groups, channels, bridges, imports, agents, the server", onclick: () => openAdmin("people") },
+				h("span", { "aria-hidden": "true" }, "🛡"), " Admin"),
+			h("button", { class: "top-button", id: "settings", title: "Settings (Ctrl+,)", "aria-label": "Settings (Ctrl+,)", onclick: () => openSettings("") }, h("span", { "aria-hidden": "true" }, "⚙"))),
+		h("div", { class: "problem", id: "problem", role: "status", hidden: true }),
+		h("div", { class: "body" },
+			h("nav", { class: "rail", id: "rail", "aria-label": "Panes" }, railButton("direct", "@", "Direct messages"), railButton("channels", "#", "Channels"), railButton("search", "⌕", "Search (Ctrl+F)")),
+			h("nav", { class: "side", id: "side" },
+				h("div", { class: "pane", id: "pane-direct", "aria-label": "Direct messages" }, h("div", { id: "directs" })),
+				h("div", { class: "pane", id: "pane-channels", "aria-label": "Channels" }, h("div", { id: "channels" })),
+				h("div", { class: "pane search-pane", id: "pane-search", "aria-label": "Search" }, searchField,
+					h("p", { class: "help" }, "Words, and from:@handle, in:#channel, topic:title, before:2026-11-03, after:2026-11-01."),
+					h("div", { class: "section-title" }, "RECENT"),
+					h("div", { class: "recent", id: "recent-searches", "aria-label": "Recent searches" }))),
+			h("div", { class: "work", id: "work" },
+				h("div", { class: "place", id: "place" }, buildChat(), buildExplore(), buildResults()),
+				h("div", { class: "divider", id: "divider", role: "separator", "aria-orientation": "vertical", "aria-label": "The details panel's width", tabindex: 0, hidden: true }),
+				buildPanel()))));
+	wireDivider();
+	loadDraft();
+}
+
+// drawTitle names the page after the org, its mentions counted.
+function drawTitle(): void {
+	const state = model.state!;
+	const mentions = channels().reduce((sum, ch) => sum + (ch.member ? ch.mentions : 0), 0);
+	document.title = (mentions ? `(${mentions}) ` : "") + (state.known ? state.org.name + " · " : "") + "comms-chat-team";
+}
+
+// --- the top bar: the org, the user's avatar, Admin, Settings
+
+function quietWords(): string {
+	const dnd = model.state?.prefs?.doNotDisturb;
+	if (!dnd?.on) return "";
+	if (!dnd.until) return "do not disturb";
+	const until = new Date(dnd.until);
+	if (until.getTime() <= Date.now()) return "";
+	return "do not disturb until " + until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function presenceWords(state: string | undefined): string {
+	return state === "online" ? "online" : state === "away" ? "away" : state === "busy" ? "do not disturb" : "offline";
+}
+
+function myStatus(): string {
+	const quiet = quietWords();
+	if (quiet) return capital(quiet);
+	return capital(presenceWords(model.presence.get(model.state?.me.id ?? "") ?? "online"));
+}
+
+function drawTop(): void {
+	const state = model.state!;
+	const org = state.known && state.org.name ? state.org.name : "comms-chat-team";
+	$("org").textContent = org;
+	const field = document.getElementById("search-field") as HTMLInputElement | null;
+	if (field) field.placeholder = "Search " + org;
+	const me = $("account");
+	me.hidden = !state.known;
+	if (state.known) {
+		const busy = !!quietWords();
+		const face = avatar(state.me.id);
+		face.append(h("span", { class: "presence " + (busy ? "busy" : model.presence.get(state.me.id) ?? "online") }));
+		me.replaceChildren(face);
+		const words = (state.me.name || state.me.handle) + " · " + myStatus();
+		me.title = words + ": your status and account";
+		me.setAttribute("aria-label", "Your status and account: " + words);
 	}
-	const direct = channels().filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b)));
-	return [...top, ...grouped, ...direct];
+	$("admin").hidden = !(state.known && isAdmin());
+	$("settings").hidden = !state.known;
 }
 
-function channelButton(channel: ClientapiChannel, indent: boolean): HTMLElement {
+// accountPopover is the user's status and account, under their avatar: who
+// they are; notifications paused for how long, or until when with Turn it
+// off; Account and security; Sign out.
+function accountPopover(anchor: HTMLElement): void {
+	const me = model.state?.me;
+	if (!me) return;
+	if (closePopover()) return;
+	const set = async (on: boolean, minutes: number, said: string) => {
+		closePopover();
+		await background(() => client.SetDoNotDisturb(on ? { on, until: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined } : { on: false }), "Not changed", said);
+	};
+	const quiet = quietWords();
+	const lengths: [number, string][] = [[30, "30 min"], [60, "1 hour"], [480, "8 hours"], [0, "Until I turn it off"]];
+	const dnd = quiet
+		? [h("p", { class: "muted" }, capital(quiet) + ": no notifications; others see you busy."),
+			h("div", { class: "row" }, h("button", { class: "action primary", id: "dnd-off", onclick: () => void set(false, 0, "Notifications are back.") }, "Turn it off"))]
+		: [h("p", { class: "muted" }, "Pause notifications on every device of yours:"),
+			h("div", { class: "row wrap" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", "data-dnd": String(minutes), onclick: () => void set(true, minutes, "Do not disturb: no notifications.") }, words)))];
+	popover(anchor, [
+		h("div", { class: "who" }, h("strong", {}, me.name || me.handle), h("div", { class: "muted" }, `@${me.handle} · ${capital(me.role) || "Member"}`)),
+		h("hr"),
+		h("div", { class: "title" }, "Do not disturb"), ...dnd,
+		h("hr"),
+		h("div", { class: "column" },
+			h("button", { class: "action", id: "me-security", onclick: () => { closePopover(); openSettings("security"); } }, "Account and security…"),
+			h("button", { class: "action", id: "me-signout", onclick: () => { closePopover(); void signOutDevice(); } }, "Sign out of this device…")),
+	], "me-popover", "me-popover");
+}
+
+// --- the problem strip: what is wrong now, in a sentence, the worst first
+
+function problem(): string {
+	const state = model.state!;
+	const c = state.connection;
+	const waiting = (state.outbox ?? []).filter((o) => o.state === "pending").length;
+	const server = (c.server ?? "").replace(/^wss?:\/\//, "").replace(/\/clients$/, "");
+	if (model.daemonLost) return "Reconnecting to comms-chat-teamd…";
+	if (c.state === "connecting" && waiting > 0) return `Offline. ${waiting} ${plural(waiting, "message", "messages")} will send when ${server} is back.`;
+	if (c.state === "connecting") return "Can't reach " + server + " · trying again" + (c.error ? ` (${c.error})` : "");
+	if (c.state === "syncing" && Date.now() - Date.parse(c.since) > 2000) return "Catching up…";
+	return "";
+}
+
+let syncingTimer = 0;
+function drawProblem(): void {
+	const strip = document.getElementById("problem");
+	if (!strip || !model.state) return;
+	const text = problem();
+	if (model.state.connection.state === "syncing" && !text && !syncingTimer) {
+		syncingTimer = window.setTimeout(() => { syncingTimer = 0; drawProblem(); }, 2100); // said if it lasts
+	}
+	strip.hidden = text === "";
+	strip.textContent = text;
+}
+
+// --- the rail: direct messages, channels, search
+
+function showPane(pane: Pane): void {
+	model.pane = pane;
+	kept.set("pane", pane);
+	drawRail();
+}
+
+// focusSearch shows the search pane and puts the keyboard in its field (Ctrl+F).
+function focusSearch(): void {
+	showPane("search");
+	const field = document.getElementById("search-field") as HTMLInputElement | null;
+	field?.focus();
+	field?.select();
+}
+
+function drawRail(): void {
+	if (!document.getElementById("rail")) return;
+	let direct = 0, mentions = 0, unread = 0;
+	for (const c of channels()) {
+		if (!c.member) continue;
+		if (c.direct) direct += c.unread;
+		else { mentions += c.mentions; if (c.unread > 0) unread++; }
+	}
+	const label: Record<Pane, string> = {
+		direct: direct ? `Direct messages (${direct} unread)` : "Direct messages",
+		channels: mentions || unread ? `Channels (${mentions} mentions, ${unread} with unread)` : "Channels",
+		search: "Search (Ctrl+F)",
+	};
+	const count: Record<Pane, number> = { direct, channels: mentions, search: 0 };
+	for (const pane of ["direct", "channels", "search"] as Pane[]) {
+		const button = $("rail-" + pane);
+		button.classList.toggle("active", model.pane === pane);
+		button.setAttribute("aria-pressed", String(model.pane === pane));
+		button.title = label[pane];
+		button.setAttribute("aria-label", label[pane]);
+		const badge = button.querySelector(".badge") as HTMLElement;
+		badge.hidden = count[pane] === 0;
+		badge.textContent = String(count[pane]);
+		$("pane-" + pane).hidden = model.pane !== pane;
+	}
+	drawRecent();
+}
+
+// --- the sidebar: the channels at the top level, each group's, the direct
+// conversations; a channel not joined only while it is open (Browse finds
+// the others)
+
+function levelOf(channelId: string): string { return model.state?.prefs?.notify?.[channelId] ?? ""; }
+
+function inSidebar(c: ClientapiChannel): boolean { return c.member || c.id === model.channel; }
+
+function sidebarRows(): ClientapiChannel[] {
+	const byName = (a: ClientapiChannel, b: ClientapiChannel) => a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+	const shown = channels().filter(inSidebar);
+	const out = shown.filter((c) => !c.groupId && !c.direct).sort(byName);
+	for (const group of [...(model.state?.groups ?? [])].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))) {
+		out.push(...shown.filter((c) => !c.direct && c.groupId === group.id).sort(byName));
+	}
+	out.push(...shown.filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b))));
+	return out;
+}
+
+function sectionHead(title: string, ...buttons: Child[]): HTMLElement {
+	return h("div", { class: "section" }, h("span", { class: "section-title" }, title.toUpperCase()), h("span", { class: "section-buttons" }, ...buttons));
+}
+
+function sideRow(channel: ClientapiChannel): HTMLElement {
 	const muted = levelOf(channel.id) === "none";
-	const classes = ["channel", indent && "indent", channel.member && "member", channel.unread > 0 && channel.member && !muted && "unread", channel.id === model.channel && "active", muted && "muted"];
-	const others = (channel.members ?? []).filter((id) => id !== model.state?.me.id);
-	const dot = channel.direct && others.length === 1 ? presenceDot(others[0]) : null;
-	return h("button", { class: classes.filter(Boolean).join(" "), onclick: () => open(channel.id), title: channel.purpose ?? "" },
-		dot, h("span", { class: "name" }, title(channel) + (muted ? " (muted)" : "")),
-		channel.mentions > 0 && channel.member ? h("span", { class: "badge mention" }, "@" + channel.mentions)
-			: channel.unread > 0 && channel.member && !muted ? h("span", { class: "badge" }, String(channel.unread)) : null);
+	const unread = channel.member && channel.unread > 0 && !muted;
+	const classes = ["channel", channel.member && "member", unread && "unread", channel.id === model.channel && model.view === "chat" && "active", muted && "muted", !channel.member && "not-joined"];
+	const peers = others(channel);
+	const mark = channel.direct
+		? h("span", { class: "mark" }, avatar(peers[0] ?? model.state?.me.id ?? "", "small", peers.length === 1))
+		: h("span", { class: "mark glyph", "aria-hidden": "true" }, channel.private ? "🔒" : "#");
+	const name = channel.direct ? directName(channel) : channel.name + (channel.bridge ? "  ⇄" : "");
+	let words = (channel.direct ? directName(channel) : (channel.private ? "🔒 " : "# ") + channel.name);
+	if (channel.direct && peers.length === 1) words += ", " + presenceWords(model.presence.get(peers[0]));
+	if (channel.bridge) words += ", bridged to " + platformName(channel.bridge);
+	if (!channel.member) words += ", not joined";
+	else if (channel.mentions > 0) words += `, @${channel.mentions}`;
+	else if (channel.unread > 0) words += `, ${channel.unread} unread`;
+	if (muted) words += ", muted";
+	const label = channel.direct ? directName(channel) : "#" + channel.name;
+	const bell = channel.member ? h("button", { class: "bell", title: muted ? "Unmute " + label : "Mute " + label + ": no notifications, dimmed in the list",
+		"aria-label": muted ? "Unmute " + label : "Mute " + label, onclick: () => void background(() => client.SetNotify({ channelId: channel.id, level: muted ? "" : "none" }), "Not changed") }, muted ? "🔕" : "🔔") : null;
+	return h("div", { class: "side-row", "data-channel-id": channel.id },
+		h("button", { class: classes.filter(Boolean).join(" "), onclick: () => openChannel(channel.id), title: channel.purpose ?? "", "aria-label": words, "aria-current": channel.id === model.channel ? "page" : false },
+			mark, h("span", { class: "name" }, name),
+			channel.mentions > 0 && channel.member ? h("span", { class: "badge mention" }, "@" + channel.mentions)
+				: unread && levelOf(channel.id) === "all" ? h("span", { class: "badge" }, String(channel.unread)) : null),
+		bell);
 }
 
 function drawSidebar(): void {
 	const state = model.state!;
-	$("org").replaceChildren(state.known ? state.org.name : "comms-chat-team",
-		h("span", { class: "me" }, h("span", { class: "dot " + state.connection.state }), state.known ? "@" + state.me.handle : state.connection.state,
-			state.known ? h("button", { class: "receipts", title: "Read receipts: who saw what. Click to switch.", onclick: () => void toggleReceipts() },
-				state.me.noReceipts ? "receipts off" : "receipts on") : null,
-			state.known ? h("button", { class: "receipts", title: "Add a passkey: sign in with this device's lock, or a security key", onclick: () => void addPasskey() },
-				"+ passkey") : null,
-			state.known ? h("button", { class: "receipts", id: "account", title: "Your profile, how you sign in, your devices, do not disturb", onclick: () => void account() },
-				"Account") : null,
-			state.known && (state.me.role === "owner" || state.me.role === "admin") ? h("button", { class: "receipts", id: "admin", title: "People, invites, channels, bridges, the org", onclick: () => openAdmin("people") },
-				"Admin") : null));
-	const list: Child[] = [h("div", { class: "section" }, "Channels")];
-	for (const channel of channels().filter((c) => !c.groupId && !c.direct).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, false));
-	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.localeCompare(b.name))) {
-		list.push(h("div", { class: "section" }, "▾ " + group.name));
-		for (const channel of channels().filter((c) => c.groupId === group.id).sort((a, b) => a.name.localeCompare(b.name))) list.push(channelButton(channel, true));
+	const byName = (a: ClientapiChannel, b: ClientapiChannel) => a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+	const shown = channels().filter(inSidebar);
+	const list: Node[] = [sectionHead("Channels",
+		h("button", { class: "plus", id: "new-channel", title: "New channel", "aria-label": "New channel", onclick: () => newChannel("") }, "+"),
+		h("button", { class: "plus", id: "browse", title: "Browse channels (Ctrl+Shift+J)", "aria-label": "Browse channels (Ctrl+Shift+J)", onclick: openExplore }, "🧭"))];
+	for (const c of shown.filter((c) => !c.groupId && !c.direct).sort(byName)) list.push(sideRow(c));
+	for (const group of [...(state.groups ?? [])].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))) {
+		list.push(sectionHead(group.name, h("button", { class: "plus", "data-group": group.id, title: "New channel in " + group.name, "aria-label": "New channel in " + group.name, onclick: () => newChannel(group.id) }, "+")));
+		for (const c of shown.filter((c) => !c.direct && c.groupId === group.id).sort(byName)) list.push(sideRow(c));
 	}
-	list.push(h("div", { class: "section" }, "Direct messages", h("button", { class: "plus", title: "New direct message (Ctrl+O)", onclick: () => void newDirect() }, "+")));
-	for (const channel of channels().filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b)))) list.push(channelButton(channel, false));
-	$("channels").replaceChildren(...list.filter((c): c is Node => c instanceof Node));
+	$("channels").replaceChildren(...list);
+	const direct = shown.filter((c) => c.direct).sort((a, b) => directName(a).localeCompare(directName(b)));
+	$("directs").replaceChildren(sectionHead("Direct messages",
+		h("button", { class: "plus", id: "new-direct", title: "New direct message (Ctrl+O)", "aria-label": "New direct message (Ctrl+O)", onclick: newDirect }, "+")),
+		...direct.map(sideRow), ...(direct.length ? [] : [h("p", { class: "hint" }, "Start a conversation with +")]));
+}
+
+// --- the conversation's place
+
+function drawPlace(): void {
+	$("chat").hidden = model.view !== "chat";
+	$("explore").hidden = model.view !== "explore";
+	$("results").hidden = model.view !== "search";
+	if (model.view === "chat") drawConversation();
+	if (model.view === "explore") drawExplore();
+	if (model.view === "search") drawResults();
+}
+
+function buildChat(): HTMLElement {
+	const topicField = h("input", { type: "text", id: "topic-field", placeholder: "Topic: what is it about?", "aria-label": "Topic", hidden: true,
+		onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); focusComposer(); } } });
+	const publicBar = h("div", { class: "public-bar", id: "public-bar", role: "group", "aria-label": "Send as (Ctrl+P)", hidden: true },
+		h("button", { "data-public": "0", onclick: () => { const c = current(); if (c) { model.public.set(c.id, false); drawComposer(); } } }, "Internal note"),
+		h("button", { "data-public": "1", onclick: () => { const c = current(); if (c) { model.public.set(c.id, true); drawComposer(); } } }, "Public"));
+	const emoji: HTMLElement = h("button", { class: "tool", id: "composer-emoji", title: "Insert an emoji", "aria-label": "Insert an emoji", onclick: () => emojiPicker(emoji, insertEmoji) }, "☺");
+	return h("section", { class: "chat", id: "chat" },
+		h("div", { class: "header", id: "header" }),
+		h("div", { class: "messages", id: "messages", onscroll: onScroll, onclick: onMessagesClick }),
+		h("div", { class: "topic-list", id: "topic-list", hidden: true }),
+		h("div", { class: "typing", id: "typing", "aria-live": "polite" }),
+		h("div", { class: "composer", id: "composing", ondragover: (e: DragEvent) => e.preventDefault(), ondrop: onDrop },
+			topicField,
+			h("div", { class: "pending", id: "pending" }),
+			h("div", { class: "write" },
+				h("input", { type: "file", id: "attach", multiple: true, hidden: true, onchange: (e: Event) => { const input = e.target as HTMLInputElement; void uploadAll(input.files); input.value = ""; } }),
+				h("button", { class: "tool clip", title: "Attach a file (Ctrl+U), or drop it here", "aria-label": "Attach a file (Ctrl+U)", onclick: attachFile }, "📎"),
+				publicBar,
+				h("textarea", { id: "composer", rows: 1, "aria-label": "Message", onkeydown: onComposerKey, oninput: (e: Event) => { fitComposer(e.target as HTMLTextAreaElement); typed((e.target as HTMLTextAreaElement).value); } }),
+				emoji,
+				h("button", { class: "tool send", id: "send", title: "Send (Shift+Enter)", "aria-label": "Send (Shift+Enter)", onclick: () => void send() }, "➤")),
+			h("div", { class: "public-line", id: "public-line", hidden: true }),
+			h("div", { class: "hint" }, "Shift+Enter sends · Enter starts a line · Ctrl+K switches · Ctrl+F searches · Alt+↑↓ channels · Ctrl+U attaches · Esc steps back")),
+		h("div", { class: "bar", id: "preview", hidden: true }, h("span", { class: "grow", id: "preview-text" }),
+			h("button", { class: "action primary", id: "join", title: "Join (Ctrl+J)", onclick: () => void join() }, "Join channel")),
+		h("div", { class: "bar", id: "archived", hidden: true }, h("span", { class: "grow muted" }, "Archived · read-only"),
+			h("button", { class: "action", id: "unarchive", onclick: () => void setArchived(false) }, "Unarchive")));
+}
+
+function drawConversation(): void {
+	drawHeader();
+	const list = topicListShown();
+	$("messages").hidden = list;
+	$("topic-list").hidden = !list;
+	if (list) drawTopicList(); else drawMessages();
+	drawTyping();
+	drawComposer();
 }
 
 function drawHeader(): void {
 	const channel = current();
 	const header = $("header");
-	if (!channel) { header.replaceChildren(h("h1", {}, model.state?.known ? "No channel yet" : "Waiting for the server…")); return; }
-	let heading = title(channel);
-	const topic = topicById(model.topic);
-	if (topic) heading += " › " + topic.title + (topic.resolved ? " ✔" : "");
-	else if (model.threadOf) heading += " › new thread";
-	else if (model.newTopic) heading += " › " + model.newTopic + " (new)";
-	const bridged = !!channel.bridge, publicMode = bridged && isPublic(channel);
-	header.replaceChildren(h("h1", {}, heading), h("span", { class: "purpose" }, channel.purpose ?? ""),
-		h("span", { class: "actions" },
-			bridged ? h("button", { class: "mode" + (publicMode ? " public" : ""), onclick: togglePublic, title: "Ctrl+P" },
-				publicMode ? `⇄ Public replies on ${platformOf(channel)}` : "Internal notes") : null,
-			!channel.member && !channel.private ? h("button", { onclick: () => void join() }, "Join") : null,
-			h("button", { id: "channel-settings", title: "Name, purpose, notifications, members", onclick: () => channelSettings() }, "Settings"),
-			topic ? h("button", { onclick: () => void client.UpdateTopic({ id: topic.id, resolved: !topic.resolved }) }, topic.resolved ? "Reopen" : "Resolve") : null,
-			!whole() ? h("button", { onclick: () => open(model.channel) }, "Back to #" + channel.name) : null));
-	const composer = $("composer") as HTMLTextAreaElement;
-	composer.closest(".composer")?.classList.toggle("public", publicMode);
-	composer.closest(".composer")?.setAttribute("data-mode", bridged ? (publicMode ? `Public on ${platformOf(channel)}: everyone there sees this` : "Internal note: the team only") : "");
-	composer.placeholder = topic ? `Reply in ${topic.rootId ? "the thread" : "the topic"} ${topic.title}`
-		: model.threadOf ? "Reply in a new thread" : model.newTopic ? `First message of ${model.newTopic}`
-			: channel.direct ? `Message ${directName(channel)}`
-				: channel.topics === "required" ? `Message #${channel.name} (asks for a topic)` : `Message #${channel.name}`;
-}
-
-function drawMessages(): void {
-	const list = $("messages");
-	const follow = atBottom();
-	const channel = current();
-	if (!channel) { list.replaceChildren(h("div", { class: "empty" }, "Make a channel to start: + New channel.")); return; }
-	if (!channel.member && channel.private) { list.replaceChildren(h("div", { class: "empty" }, "This channel is private.")); return; }
-	const threads = new Map(model.topics.filter((t) => t.rootId).map((t) => [t.rootId!, t]));
-	const rows: Node[] = [];
-	if (model.more && whole()) rows.push(h("div", { class: "empty" }, "Older messages load as you scroll up."));
-	const thread = topicById(model.topic);
-	const root = thread?.rootId ? model.seen.get(thread.rootId) : undefined;
-	if (root) rows.push(messageRow(root, false, "", undefined, true));
-	let previous: Message | undefined;
-	let newLineDrawn = false;
-	for (const message of model.messages) {
-		let tag = "";
-		if (whole() && message.topicId) {
-			const topic = topicById(message.topicId);
-			if (topic?.rootId) continue; // a thread's reply: under its root, as a count
-			if (topic) tag = topic.title;
-		}
-		if (model.threadOf && message.id !== model.threadOf) continue;
-		if (whole() && !newLineDrawn && model.firstUnread > 0 && message.seq >= model.firstUnread) {
-			rows.push(h("div", { class: "newline" }, h("span", {}, "new")));
-			newLineDrawn = true;
-			previous = undefined;
-		}
-		const grouped = previous && previous.authorId === message.authorId && !tag
-			&& new Date(message.created).getTime() - new Date(previous.created).getTime() < 5 * 60_000;
-		rows.push(messageRow(message, !!grouped, tag, whole() ? threads.get(message.id) : undefined));
-		previous = message;
+	const state = model.state!;
+	let title = "", purpose = "";
+	if (!channel && state.known) { title = "Welcome to " + state.org.name; purpose = "Create a channel with + in the sidebar, or browse the channels with explore."; }
+	else if (!channel) title = "Waiting for the server…";
+	else if (channel.direct) {
+		title = directName(channel);
+		const peers = others(channel);
+		purpose = peers.length === 1 ? "@" + handleOf(peers[0]) + " · " + presenceWords(model.presence.get(peers[0])) : `${(channel.members ?? []).length} people`;
+	} else {
+		title = channelTitle(channel);
+		purpose = (channel.bridge ? "⇄ " + platformName(channel.bridge) + "   " : "") + (channel.purpose ?? "");
 	}
-	// Who saw the newest message.
-	const last = model.messages[model.messages.length - 1];
-	if (last && previous === last) {
-		const who = seenBy(last);
-		if (who.length) rows.push(h("div", { class: "seen" }, "✓ Seen by " + who.map(nameOf).join(", ")));
+	const buttons: Child[] = [];
+	if (channel) {
+		if (topicListShown() && channel.member) buttons.push(h("button", { class: "action", id: "new-topic", title: "Start a topic", onclick: newTopic }, "+ New topic"));
+		const members = (channel.members ?? []).length;
+		const required = channel.topics === "required";
+		const threads = model.topics.filter((t) => t.rootId || required);
+		const unread = threads.filter(topicUnread).length;
+		const what = required ? "Topics" : "Threads";
+		const headButton = (id: string, panel: Panel, label: string, glyph: string, badge: string, hidden = false) =>
+			h("button", { class: "head-button" + (model.panel === panel ? " active" : ""), id, title: label, "aria-label": label, "aria-pressed": String(model.panel === panel), hidden, onclick: () => togglePanel(panel) },
+				h("span", { "aria-hidden": "true" }, glyph), badge ? h("span", { class: "count" }, badge) : null);
+		buttons.push(
+			headButton("header-members", "members", `Members (${members})`, "👥", members ? String(members) : ""),
+			headButton("header-threads", "threads", `${what} (${threads.length})`, "🧵", unread ? String(unread) : "", !!channel.direct || topicListShown()),
+			headButton("header-files", "files", "Files", "📎", ""),
+			headButton("header-about", "about", channel.direct ? "About this conversation (Ctrl+I)" : "About this channel (Ctrl+I)", "ⓘ", ""));
 	}
-	for (const out of model.state?.outbox ?? []) {
-		if (out.message.channelId === channel.id && inView(out)) rows.push(outboxRow(out));
-	}
-	if (!rows.length) rows.push(h("div", { class: "empty" }, channel.member ? "No messages yet." : `You are not in #${channel.name}: Join to post.`));
-	list.replaceChildren(...rows);
-	if (follow) scrollToBottom();
+	header.replaceChildren(h("h1", {}, title), h("span", { class: "purpose", title: purpose }, purpose), h("span", { class: "actions" }, ...buttons));
 }
 
 // topicUnread reports whether a topic has messages after the user's read
@@ -492,6 +970,61 @@ function topicUnread(topic: Topic): boolean {
 	return topic.lastSeq > read;
 }
 
+function hasThread(messageId: string): boolean { return model.topics.some((t) => t.rootId === messageId); }
+
+function drawMessages(): void {
+	const list = $("messages");
+	const follow = atBottom();
+	const channel = current();
+	if (!channel) { list.replaceChildren(); return; }
+	if (!channel.member && channel.private) { list.replaceChildren(h("div", { class: "empty" }, "This channel is private.")); return; }
+	const threads = new Map(model.topics.filter((t) => t.rootId).map((t) => [t.rootId!, t]));
+	const rows: Node[] = [];
+	if (model.more) rows.push(h("div", { class: "empty" }, "Older messages are read as they come into sight…"));
+	let previous: Message | undefined;
+	let newLineDrawn = false;
+	model.messages.forEach((message, i) => {
+		let tag = "";
+		if (message.topicId) {
+			const topic = topicById(message.topicId);
+			if (topic?.rootId) return; // a reply in a thread: under its first message's count
+			if (topic) tag = topic.title;
+		}
+		const thread = threads.get(message.id);
+		if (message.deleted && !thread) return; // a deleted message leaves nothing behind
+		if (!newLineDrawn && model.firstUnread > 0 && message.seq >= model.firstUnread) {
+			rows.push(h("div", { class: "newline" }, h("span", {}, "new")));
+			newLineDrawn = true;
+			previous = undefined;
+		}
+		const grouped = !!previous && previous.authorId === message.authorId && !tag && !previous.deleted
+			&& new Date(message.created).getTime() - new Date(previous.created).getTime() < 5 * 60_000;
+		const row = messageRow(message, { grouped, tag, thread, inThread: false });
+		rows.push(row);
+		if (i === model.messages.length - 1) {
+			const who = seenBy(message);
+			if (who.length) rows.push(h("div", { class: "seen" }, "✓ Seen by " + who.map(nameOf).join(", ")));
+		}
+		previous = message;
+	});
+	rows.push(...outboxRows(channel, (o) => !o.threadOf && !o.topicId && !o.topicTitle));
+	if (!rows.length) {
+		rows.push(h("div", { class: "empty" }, channel.direct ? `This is the start of your conversation with ${directName(channel)}.`
+			: `This is the start of #${channel.name}.` + (channel.purpose ? " " + channel.purpose : "")));
+	}
+	keepingEditor(() => list.replaceChildren(...rows));
+	if (follow) scrollToBottom();
+}
+
+// keepingEditor runs a redraw that moves the editor of a message edited in
+// place, the keyboard kept in it.
+function keepingEditor(run: () => void): void {
+	const area = editing?.box.querySelector("textarea");
+	const had = !!area && document.activeElement === area;
+	run();
+	if (had && area?.isConnected) area.focus();
+}
+
 // seenBy returns who, besides its author and the user, read as far as a
 // message, as the receipts tell.
 function seenBy(message: Message): string[] {
@@ -503,14 +1036,1532 @@ function seenBy(message: Message): string[] {
 	return who;
 }
 
-// toggleReceipts switches the user's read receipts: off, they send none and are shown none.
-async function toggleReceipts(): Promise<void> {
-	const send = !!model.state?.me.noReceipts;
-	try {
-		await client.SendReceipts(send);
-		toast(send ? "Read receipts on: people see what you read, you see what they read." : "Read receipts off: you send none, and see none.");
-	} catch (error) { toast("Not switched: " + reason(error)); }
+// --- a topics channel's topic list: each topic's title, its messages and
+// when it was last active, a ✓ once resolved, bold while unread; Open,
+// Resolved or All; New topic in the header. A topic opens on the right.
+
+function topicsOf(show: number, threads: boolean): Topic[] {
+	return model.topics.filter((t) => !!t.rootId === threads && !(show === 0 && t.resolved) && !(show === 1 && !t.resolved))
+		.sort((a, b) => Date.parse(b.lastActive) - Date.parse(a.lastActive));
 }
+
+function drawTopicList(): void {
+	const shown = topicsOf(model.topicShow, false);
+	const bar = h("div", { class: "segmented", id: "topic-show", role: "group", "aria-label": "Show topics" },
+		...["Open", "Resolved", "All"].map((words, i) => h("button", { "data-show": String(i), "aria-pressed": String(model.topicShow === i), class: model.topicShow === i ? "active" : "",
+			onclick: () => { model.topicShow = i; drawTopicList(); } }, words)));
+	const empty = ["No open topics. Start one with New topic.", "No resolved topics yet.", "No topics yet. Start one with New topic."][model.topicShow];
+	const rows = shown.map((t) => {
+		const unread = topicUnread(t);
+		const open = model.panel === "thread" && model.threadTopic === t.id;
+		return h("button", { class: "topic-row" + (unread ? " unread" : "") + (t.resolved ? " resolved" : "") + (open ? " active" : ""), "data-topic": t.id, onclick: () => openTopic(t.id) },
+			h("span", { class: "title" }, t.resolved ? h("span", { class: "check" }, "✓ ") : null, t.title),
+			unread ? h("span", { class: "badge mention" }, "new") : null,
+			h("span", { class: "line" }, `${t.replies} ${plural(t.replies, "message", "messages")} · active ${ago(t.lastActive)} · started by ${nameOf(t.createdBy)}`));
+	});
+	$("topic-list").replaceChildren(bar, ...(rows.length ? rows : [h("p", { class: "empty" }, empty)]));
+}
+
+// newTopic starts a topic: the topic field's title, then its first message.
+function newTopic(): void {
+	const c = current();
+	if (!c || !c.member || c.direct) return;
+	model.view = "chat";
+	const field = document.getElementById("topic-field") as HTMLInputElement | null;
+	if (field) { field.hidden = false; field.value = ""; field.focus(); }
+}
+
+// --- the composer
+
+function drawComposer(): void {
+	const channel = current();
+	const joined = !!channel && channel.member && !channel.archived;
+	$("composing").hidden = !joined;
+	$("preview").hidden = !(channel && !channel.member && !channel.private);
+	$("archived").hidden = !(channel && channel.member && channel.archived);
+	if (!channel) return;
+	if (!channel.member) {
+		const n = (channel.members ?? []).length;
+		$("preview-text").textContent = "You're previewing #" + channel.name + (n ? ` · ${n} ${plural(n, "member", "members")}` : "");
+	}
+	const wantsTopic = topicListShown();
+	const field = $("topic-field") as HTMLInputElement;
+	if (field.hidden === wantsTopic) { field.hidden = !wantsTopic; if (!wantsTopic) field.value = ""; }
+	const composer = $("composer") as HTMLTextAreaElement;
+	let placeholder = channel.direct ? "Message " + directName(channel) : "Message #" + channel.name;
+	if (wantsTopic) placeholder = "The topic's first message";
+	const bridged = !!channel.bridge;
+	const bar = $("public-bar"), line = $("public-line");
+	bar.hidden = !bridged; line.hidden = !bridged;
+	const box = $("composing");
+	box.classList.toggle("public", bridged && isPublic(channel));
+	if (bridged) {
+		const platform = platformName(channel.bridge);
+		const publicMode = isPublic(channel);
+		const [internal, outward] = Array.from(bar.querySelectorAll("button"));
+		outward.textContent = "Public on " + platform;
+		internal.classList.toggle("active", !publicMode); internal.setAttribute("aria-pressed", String(!publicMode));
+		outward.classList.toggle("active", publicMode); outward.setAttribute("aria-pressed", String(publicMode));
+		line.classList.toggle("warning", publicMode);
+		line.textContent = publicMode ? "Replying publicly on " + platform + ": everyone there sees it." : "Internal note: the team sees it, " + platform + " does not.";
+		placeholder = publicMode ? "Public reply on " + platform : "Internal note";
+	}
+	composer.placeholder = placeholder;
+}
+
+function fitComposer(composer: HTMLTextAreaElement): void {
+	composer.style.height = "auto";
+	composer.style.height = Math.min(composer.scrollHeight, window.innerHeight * 0.4) + "px";
+}
+
+function focusComposer(): void {
+	const composer = document.getElementById("composer") as HTMLTextAreaElement | null;
+	if (composer && !composer.closest("[hidden]")) composer.focus();
+}
+
+function focusThreadComposer(): void { setTimeout(() => (document.getElementById("thread-composer") as HTMLTextAreaElement | null)?.focus(), 0); }
+
+// The composer's keys (the owner's GUI decision): Shift+Enter sends, Enter
+// starts a line; Up in an empty composer edits the user's last message.
+function onComposerKey(event: KeyboardEvent): void {
+	const composer = event.target as HTMLTextAreaElement;
+	if (event.key === "ArrowUp" && !event.altKey && !event.ctrlKey && composer.value === "" && editLast()) { event.preventDefault(); return; }
+	if (event.key === "Enter" && event.shiftKey && !event.ctrlKey && !event.altKey && !event.isComposing) {
+		event.preventDefault();
+		void send();
+	}
+}
+
+function insertEmoji(emoji: string): void {
+	const composer = $("composer") as HTMLTextAreaElement;
+	const at = composer.selectionStart ?? composer.value.length, end = composer.selectionEnd ?? at;
+	composer.value = composer.value.slice(0, at) + emoji + composer.value.slice(end);
+	composer.focus();
+	composer.selectionStart = composer.selectionEnd = at + emoji.length;
+	fitComposer(composer);
+}
+
+function scrollToBottom(): void {
+	const list = document.getElementById("messages");
+	if (list) list.scrollTop = list.scrollHeight;
+}
+
+function onScroll(): void {
+	const list = $("messages");
+	if (list.scrollTop < 60) void loadOlder();
+	if (atBottom()) markRead();
+}
+
+// drawTyping says who is typing in the conversation open.
+function drawTyping(): void {
+	const line = document.getElementById("typing");
+	if (!line) return;
+	const who: string[] = [];
+	for (const t of model.typing) {
+		if (t.channelId !== model.channel) continue;
+		const name = nameOf(t.userId ?? "");
+		if (!who.includes(name)) who.push(name);
+	}
+	line.textContent = who.length === 0 ? "" : who.length === 1 ? `${who[0]} is typing…` : who.length === 2 ? `${who[0]} and ${who[1]} are typing…`
+		: who.length === 3 ? `${who[0]}, ${who[1]} and ${who[2]} are typing…` : `${who.length} people are typing…`;
+}
+
+// typed tells the daemon the user is typing, every 3 seconds at most
+// (half of chatapi.TypingFor).
+let lastTyping = 0;
+function typed(text: string, topicId = ""): void {
+	const channel = current();
+	if (!text || !channel?.member || Date.now() - lastTyping < 3000) return;
+	lastTyping = Date.now();
+	void client.Typing({ channelId: channel.id, topicId: topicId || undefined }).catch(() => undefined);
+}
+
+async function join(): Promise<void> {
+	const channel = current();
+	if (!channel || channel.member) return;
+	if (await background(() => client.JoinChannel(channel.id), "Not joined", `You joined #${channel.name}.`)) void reload();
+}
+
+async function setArchived(archived: boolean): Promise<void> {
+	const c = current();
+	if (!c || c.direct) return;
+	await background(() => client.UpdateChannel({ id: c.id, archived }), "Not changed", archived ? `#${c.name} is archived: read-only.` : `#${c.name} is back.`);
+}
+
+// --- a message: its row, its hover bar, its thread's line
+
+interface RowOptions { grouped: boolean; tag: string; thread: Topic | undefined; inThread: boolean; root?: boolean }
+
+// editing is the message edited in place, its editor kept across redraws.
+let editing: { id: string; box: HTMLElement } | null = null;
+
+// richText is a message's Markdown as the client daemon rendered it (safe:
+// no raw HTML, no unsafe links), its links opening a tab of their own;
+// "(edited)" shows the earlier texts.
+function messageText(message: Message): HTMLElement {
+	const edited = message.edited ? h("button", { class: "edited", title: "Edited: click for the earlier texts", onclick: (e: Event) => editHistory(message.id, e.currentTarget as HTMLElement) }, " (edited)") : null;
+	if (!message.html) return h("div", { class: "text" }, message.text, edited);
+	const box = h("div", { class: "text rich" });
+	box.innerHTML = message.html;
+	for (const a of box.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
+	if (edited) {
+		const last = box.lastElementChild;
+		(last?.tagName === "P" ? last : box).append(edited);
+	}
+	return box;
+}
+
+function messageRow(message: Message, options: RowOptions): HTMLElement {
+	const me = model.state?.me.id ?? "";
+	const deleted = !!message.deleted;
+	const gutter = options.grouped
+		? h("div", { class: "time-gutter" }, clockTime(message.created))
+		: h("div", { class: "avatar-cell" }, avatar(message.authorId, "large"));
+	const mentionsMe = (message.mentions ?? []).includes(me);
+	let body: Node;
+	if (deleted) body = h("div", { class: "text" }, "Deleted; its thread stays.");
+	else if (editing?.id === message.id) body = editing.box;
+	else body = messageText(message);
+	const thread = options.thread;
+	return h("div", { class: "message" + (deleted ? " deleted" : "") + (options.root ? " root" : "") + (mentionsMe ? " mention" : ""), "data-id": message.id },
+		gutter,
+		h("div", { class: "content" },
+			options.grouped ? null : h("div", { class: "byline" }, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
+				options.tag ? h("span", { class: "tag" }, "‹" + options.tag + "›") : null,
+				message.public ? (message.externalUrl
+					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
+					: h("span", { class: "public-badge" }, "⇄ public")) : null),
+			body,
+			!deleted && message.awaitingApproval ? h("div", { class: "note warning" }, "⧗ Awaiting approval · ",
+				h("button", { "data-action": "approve", title: "Send the agent's message publicly", onclick: (e: Event) => void approve(message, e.currentTarget as HTMLElement) }, "Approve")) : null,
+			!deleted && (message.files ?? []).length ? h("div", { class: "files" }, ...(message.files ?? []).map(fileView)) : null,
+			!deleted && (message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
+				const users = r.users ?? [];
+				const mine = users.includes(me);
+				const who = [...users.filter((u) => u !== me).map(nameOf), ...(mine ? ["you"] : [])].join(", ") + " reacted with " + r.emoji + (mine ? " · click to take yours back" : " · click to add yours");
+				return h("button", { class: "chip" + (mine ? " mine" : ""), title: who, onclick: () => void react(message, r.emoji) }, `${r.emoji} ${users.length}`);
+			})) : null,
+			thread ? threadNote(message.id, thread) : null),
+		deleted || editing?.id === message.id ? null : tools(message, options.inThread));
+}
+
+// threadNote is a thread's line under its first message: "3 replies · last
+// 5 minutes ago · new".
+function threadNote(rootId: string, t: Topic): HTMLElement {
+	return h("div", { class: "note thread-note" },
+		h("button", { "data-action": "thread", title: "Open the thread", onclick: () => openThreadPanel(rootId) }, `${t.replies} ${plural(t.replies, "reply", "replies")}`),
+		t.lastActive && !t.lastActive.startsWith("0001-") ? h("span", { class: "muted" }, " · last " + ago(t.lastActive)) : null,
+		topicUnread(t) ? h("span", { class: "new" }, " · new") : null);
+}
+
+// quickReactions are the hover bar's reactions (the owner, 2026-11-15).
+const quickReactions: [string, string][] = [["👍", "thumbs up"], ["👀", "eyes"], ["✅", "check mark"], ["🔥", "fire"]];
+
+// tools is a message's hover bar: only what applies to it. The thread
+// panel's has no reply and no move.
+function tools(m: Message, inThread: boolean): HTMLElement | null {
+	const me = model.state?.me;
+	const c = current();
+	if (!me || !c) return null;
+	const member = c.member && !c.archived;
+	const button = (action: string, title: string, glyph: string, run: (anchor: HTMLElement) => void, extra: Record<string, unknown> = {}) =>
+		h("button", { "data-action": action, title, "aria-label": extra["aria-label"] ?? title, ...extra, onclick: (e: Event) => { e.stopPropagation(); run(e.currentTarget as HTMLElement); } }, glyph);
+	const out: Node[] = [];
+	if (member) {
+		for (const [emoji, name] of quickReactions) out.push(button("react", "React with " + emoji, emoji, () => void react(m, emoji), { "data-emoji": emoji, "aria-label": "React with " + name, class: "quick" }));
+		out.push(button("more", "More reactions…", "☺+", (anchor) => emojiPicker(anchor, (emoji) => void react(m, emoji))));
+	}
+	const t = topicById(m.topicId);
+	if (!inThread && (!m.topicId || t?.rootId === m.id) && c.topics !== "required") out.push(button("reply", "Reply in thread", "↳", () => openThread(m.id)));
+	if (m.authorId === me.id && member) out.push(button("edit", "Edit", "✎", () => editMessage(m.id)));
+	if (member && !inThread && c.topics !== "required" && !c.direct && !m.topicId) out.push(button("move", "Move to topic…: the message and its thread", "⇢", () => moveToTopic(m.id)));
+	if ((m.authorId === me.id || isAdmin()) && member) out.push(button("delete", "Delete", "🗑", (anchor) => void confirmDelete(m, anchor)));
+	if ((m.files ?? []).length) out.push(button("save", "Save its files", "⤓", () => { for (const f of m.files ?? []) void saveFile(f); }));
+	if (m.awaitingApproval && member) out.push(button("approve", "Approve: send it publicly", "✓", (anchor) => void approve(m, anchor)));
+	return out.length ? h("div", { class: "tools", role: "toolbar", "aria-label": "Message actions" }, ...out) : null;
+}
+
+// onMessagesClick opens a message's thread on the right: a click on the
+// message, not on a link, a button, a chip or the hover bar.
+function onMessagesClick(event: MouseEvent): void {
+	const target = event.target as HTMLElement;
+	if (target.closest("a, button, input, textarea, img, .tools, .chip") || (window.getSelection()?.toString() ?? "") !== "") return;
+	const row = target.closest(".message[data-id]") as HTMLElement | null;
+	const id = row?.dataset.id;
+	if (!id) return;
+	const m = model.seen.get(id);
+	if (m && (!m.deleted || hasThread(id))) openThread(id);
+}
+
+// react adds an emoji to a message, or takes the user's away.
+async function react(message: Message, emoji: string): Promise<void> {
+	const mine = (message.reactions ?? []).some((r) => r.emoji === emoji && (r.users ?? []).includes(model.state?.me.id ?? ""));
+	noteRecentEmoji(emoji);
+	try { await client.React({ messageId: message.id, emoji, remove: mine }); } catch (error) { toast("No reaction: " + reason(error)); }
+}
+
+// approve sends an agent's message awaiting approval to the platform, once asked.
+async function approve(message: Message, anchor: HTMLElement): Promise<void> {
+	const where = current()?.bridge ? platformName(current()!.bridge) : "the platform";
+	if (!await confirmAt(anchor, `Send publicly to ${where}?`, `“${excerptOf(message.text)}”: an agent wrote it; everyone there sees it.`, "Approve")) return;
+	try { await client.Approve(message.id); } catch (error) { toast("Not approved: " + reason(error)); }
+}
+
+async function confirmDelete(message: Message, anchor: HTMLElement): Promise<void> {
+	const me = model.state!.me;
+	if (message.authorId !== me.id && !isAdmin()) { toast("Only your own messages can be deleted."); return; }
+	if (!await confirmAt(anchor, "Delete for everyone?", `“${excerptOf(message.text)}” goes, its reactions too.`, "Delete")) return;
+	try { await client.Delete(message.id); } catch (error) { toast("Not deleted: " + reason(error)); }
+}
+
+// editMessage edits a message of the user's in place: an editor over it,
+// Shift+Enter saves, Escape leaves it as it was.
+function editMessage(id: string): void {
+	const m = model.seen.get(id);
+	if (!m) return;
+	if (m.authorId !== model.state?.me.id) { toast("Only your own messages can be edited."); return; }
+	const area = h("textarea", { class: "edit-text", "aria-label": "Edit message", rows: 3 });
+	area.value = m.text;
+	const done = () => { editing = null; draw(); };
+	const save = async () => {
+		const text = area.value.trim();
+		done();
+		if (!text || text === m.text) return;
+		try { await client.Edit({ id, text }); } catch (error) { toast("Not edited: " + reason(error)); }
+	};
+	area.addEventListener("keydown", (e) => {
+		if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); void save(); }
+		else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(); focusComposer(); }
+	});
+	editing = { id, box: h("div", { class: "editor" }, area, h("div", { class: "row" }, h("span", { class: "grow muted" }, "Shift+Enter saves · Escape cancels"),
+		h("button", { class: "action", onclick: () => { done(); focusComposer(); } }, "Cancel"), h("button", { class: "action primary", onclick: () => void save() }, "Save"))) };
+	draw();
+	area.focus();
+	area.selectionStart = area.selectionEnd = area.value.length;
+}
+
+// editLast edits the user's last message in the conversation open (Up in
+// an empty composer).
+function editLast(): boolean {
+	const me = model.state?.me.id;
+	for (let i = model.messages.length - 1; i >= 0; i--) {
+		const m = model.messages[i];
+		if (m.topicId && topicById(m.topicId)?.rootId) continue;
+		if (m.authorId === me && !m.deleted) { editMessage(m.id); return true; }
+	}
+	return false;
+}
+
+// editHistory shows a message's earlier texts, newest first.
+async function editHistory(id: string, anchor: HTMLElement): Promise<void> {
+	try {
+		const revisions = (await client.EditHistory(id)) ?? [];
+		const rows = [...revisions].reverse().map((r) => h("div", { class: "revision" },
+			h("div", { class: "muted small" }, "Until " + new Date(r.replaced).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })), h("div", { class: "text" }, r.text)));
+		popover(anchor, [h("div", { class: "title" }, "Earlier texts"), ...(rows.length ? rows : [h("p", {}, "No earlier text kept.")])], "history");
+	} catch (error) { toast("Edit history: " + reason(error)); }
+}
+
+// --- files
+
+function sizeText(n: number): string {
+	if (n < 1000) return `${n} B`;
+	const units = ["kB", "MB", "GB"];
+	let value = n, unit = -1;
+	while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
+	return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+// blobURL reads a file through the client daemon, once, as an object URL.
+async function blobURL(file: File): Promise<string> {
+	const known = model.blobs.get(file.id);
+	if (known) return known;
+	const stream = await client.Download(file.id);
+	const bytes = await stream.readAll();
+	const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: file.contentType }));
+	model.blobs.set(file.id, url);
+	return url;
+}
+
+async function saveFile(file: File): Promise<void> {
+	try {
+		const link = h("a", { href: await blobURL(file), download: file.name });
+		document.body.append(link);
+		link.click();
+		link.remove();
+	} catch (error) { toast("Not saved: " + reason(error)); }
+}
+
+function fileView(file: File): HTMLElement {
+	if (file.contentType.startsWith("image/") && file.size < 8_000_000) {
+		const image = h("img", { class: "preview", alt: file.name, title: file.name + " — click to save", onclick: () => void saveFile(file) });
+		void blobURL(file).then((url) => { image.src = url; }).catch(() => image.replaceWith(fileChip(file)));
+		return image;
+	}
+	return fileChip(file);
+}
+
+function fileChip(file: File): HTMLElement {
+	return h("button", { class: "file", title: "Save", onclick: () => void saveFile(file) }, `📎 ${file.name}`, h("span", { class: "size" }, sizeText(file.size)));
+}
+
+function attachFile(): void {
+	const c = current();
+	if (!c || !c.member) return;
+	($("attach") as HTMLInputElement).click();
+}
+
+async function uploadAll(files: FileList | null | undefined): Promise<void> {
+	const channel = current();
+	if (!channel || !files) return;
+	if (!channel.member) { toast(`Join #${channel.name} first (Ctrl+J).`); return; }
+	for (const f of Array.from(files)) {
+		try {
+			const kept = await client.Upload({ channelId: channel.id, name: f.name, contentType: f.type || undefined }, f.stream() as ReadableStream<Uint8Array>);
+			if (channel.id !== model.channel) return;
+			model.pending.push(kept);
+			drawPending();
+		} catch (error) { toast(`${f.name} not attached: ${reason(error)}`); }
+	}
+	focusComposer();
+}
+
+function onDrop(event: DragEvent): void {
+	event.preventDefault();
+	void uploadAll(event.dataTransfer?.files);
+}
+
+function drawPending(): void {
+	const area = document.getElementById("pending");
+	if (!area) return;
+	area.replaceChildren(...model.pending.map((f, i) => h("span", { class: "file", title: "Sent with the message; × takes it off" }, `📎 ${f.name}`, h("span", { class: "size" }, sizeText(f.size)),
+		h("button", { class: "remove", title: "Leave out", "aria-label": "Leave out " + f.name, onclick: () => { model.pending.splice(i, 1); drawPending(); } }, "×"))));
+}
+
+// outboxRows are the user's messages on their way, or refused (Retry,
+// Discard; Alt+R, Alt+X for all of the channel's).
+function outboxRows(channel: ClientapiChannel, inView: (o: Outgoing) => boolean): HTMLElement[] {
+	const me = model.state!.me;
+	return (model.state?.outbox ?? []).filter((o) => o.message.channelId === channel.id && inView(o.message) && o.state !== "sent" && o.state !== "discarded").map((out: OutboxItem) => {
+		const failed = out.state === "failed";
+		return h("div", { class: "message pending", "data-outbox": out.clientMsgId },
+			h("div", { class: "avatar-cell" }, avatar(me.id, "large")),
+			h("div", { class: "content" }, h("div", { class: "byline" }, h("span", { class: "who" }, me.name || me.handle), h("span", { class: "when" }, "@" + me.handle)),
+				h("div", { class: "text" }, out.message.text),
+				failed
+					? h("div", { class: "note bad" }, "Not sent: " + (out.error ?? "") + " · ",
+						h("button", { "data-action": "retry", title: "Send it again (Alt+R)", onclick: () => outbox(true, out.clientMsgId) }, "Retry"), " · ",
+						h("button", { "data-action": "discard", title: "Drop it (Alt+X)", onclick: () => outbox(false, out.clientMsgId) }, "Discard"))
+					: h("div", { class: "note muted" }, "sending…")));
+	});
+}
+
+// --- the details panel: a message's thread with its own composer, the
+// channel's threads (or topics), its members, its files, About. Its ×,
+// Escape or the same header button closes it.
+
+let aboutKey = "";
+
+function buildPanel(): HTMLElement {
+	const threadComposer = h("textarea", { id: "thread-composer", rows: 1, "aria-label": "Reply", placeholder: "Reply…",
+		onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter" && e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing) { e.preventDefault(); void sendThread(); } },
+		oninput: (e: Event) => { fitComposer(e.target as HTMLTextAreaElement); typed((e.target as HTMLTextAreaElement).value, model.threadTopic); } });
+	const memberFind = h("input", { type: "search", id: "member-find", placeholder: "Find a member", "aria-label": "Find a member", oninput: () => drawMembers() });
+	return h("aside", { class: "panel", id: "panel", hidden: true, "aria-label": "Details" },
+		h("div", { class: "panel-head" },
+			h("h2", { id: "panel-title" }), h("span", { class: "sub", id: "panel-sub" }),
+			h("button", { class: "flat", id: "panel-rename", title: "Rename the topic", "aria-label": "Rename the topic", hidden: true, onclick: renameTopic }, "✎"),
+			h("button", { class: "flat", id: "panel-resolve", title: "Resolve the topic", "aria-label": "Resolve the topic", hidden: true, onclick: () => void toggleResolved() }, "✓"),
+			h("button", { class: "flat", id: "panel-delete", title: "Delete the topic…", "aria-label": "Delete the topic…", hidden: true, onclick: () => void deleteTopic() }, "🗑"),
+			h("button", { class: "flat", id: "panel-close", title: "Close (Escape)", "aria-label": "Close (Escape)", onclick: () => { showPanel(""); focusComposer(); } }, "×")),
+		h("div", { class: "panel-page thread-page", id: "page-thread", "data-page": "thread" },
+			h("div", { class: "messages thread", id: "thread-messages" }),
+			h("div", { class: "composer thread-reply", id: "thread-reply" },
+				h("div", { class: "write" }, threadComposer,
+					h("button", { class: "tool send", title: "Send the reply (Shift+Enter)", "aria-label": "Send the reply (Shift+Enter)", onclick: () => void sendThread() }, "➤")))),
+		h("div", { class: "panel-page", id: "page-threads", "data-page": "threads" }, h("div", { class: "rows", id: "threads-list" })),
+		h("div", { class: "panel-page", id: "page-members", "data-page": "members" },
+			h("div", { class: "panel-tools" }, memberFind,
+				h("div", { class: "row" },
+					h("button", { class: "action", id: "member-add", onclick: addMembers }, "+ Add people…"),
+					h("button", { class: "action", id: "member-remove", title: "Take the member selected out of the channel", onclick: (e: Event) => void removeSelectedMember(e.currentTarget as HTMLElement) }, "Remove from channel"))),
+			h("div", { class: "rows", id: "members-list", role: "listbox", "aria-label": "Members" })),
+		h("div", { class: "panel-page", id: "page-files", "data-page": "files" },
+			h("p", { class: "muted pad" }, "Newest first. A click saves one."), h("div", { class: "rows", id: "files-list" })),
+		h("div", { class: "panel-page about", id: "page-about", "data-page": "about" }));
+}
+
+function threadTitle(): string {
+	const t = topicById(model.threadTopic);
+	if (t && !t.rootId) return t.title;
+	if (model.newTopic && !model.threadTopic) return model.newTopic;
+	return "Thread";
+}
+
+// drawPanel fills the details panel for what it shows.
+function drawPanel(): void {
+	const panel = document.getElementById("panel");
+	if (!panel) return;
+	const c = current();
+	if (model.panel && (!c || model.view !== "chat")) model.panel = "";
+	panel.hidden = !model.panel;
+	if (!model.panel || !c) return;
+	for (const page of panel.querySelectorAll<HTMLElement>(".panel-page")) page.hidden = page.dataset.page !== model.panel;
+	const where = c.direct ? directName(c) : "# " + c.name;
+	const set = (title: string, sub: string) => { $("panel-title").textContent = title; $("panel-sub").textContent = sub; };
+	const t = topicById(model.threadTopic);
+	const me = model.state!.me;
+	$("panel-rename").hidden = !(model.panel === "thread" && t && !t.rootId && c.member);
+	$("panel-resolve").hidden = !(model.panel === "thread" && t && c.member);
+	$("panel-delete").hidden = !(model.panel === "thread" && t && !t.rootId && c.member && !c.bridge && (isAdmin() || t.createdBy === me.id || c.createdBy === me.id));
+	const resolveWords = t?.resolved ? "Reopen the topic" : "Resolve the topic";
+	$("panel-resolve").title = resolveWords; $("panel-resolve").setAttribute("aria-label", resolveWords);
+	switch (model.panel) {
+	case "thread": set(threadTitle(), where); drawThread(c); break;
+	case "threads": set(c.topics === "required" ? "Topics" : "Threads", where); drawThreads(c); break;
+	case "members": set(`Members · ${(c.members ?? []).length}`, ""); drawMembers(); break;
+	case "files": set("Files", where); drawFiles(c); break;
+	case "about": set("About", ""); drawAbout(c); break;
+	}
+}
+
+function drawThread(c: ClientapiChannel): void {
+	const list = $("thread-messages");
+	const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+	const rows: Node[] = [];
+	const root = model.seen.get(model.threadOf);
+	if (root) rows.push(messageRow(root, { grouped: false, tag: "", thread: undefined, inThread: true, root: true }));
+	let previous: Message | undefined;
+	for (const m of model.threadMessages) {
+		if (m.id === model.threadOf || m.deleted) continue;
+		const grouped = !!previous && previous.authorId === m.authorId && Date.parse(m.created) - Date.parse(previous.created) < 5 * 60_000;
+		rows.push(messageRow(m, { grouped, tag: "", thread: undefined, inThread: true }));
+		previous = m;
+	}
+	const title = threadTitle();
+	rows.push(...outboxRows(c, (o) => (!!model.threadOf && o.threadOf === model.threadOf) || (!!o.topicId && o.topicId === model.threadTopic)
+		|| (!!o.topicTitle && o.topicTitle.toLowerCase() === title.toLowerCase())));
+	keepingEditor(() => list.replaceChildren(...rows));
+	if (follow) list.scrollTop = list.scrollHeight;
+	$("thread-reply").hidden = !(c.member && !c.archived);
+	const composer = $("thread-composer") as HTMLTextAreaElement;
+	const topic = topicById(model.threadTopic);
+	composer.placeholder = (topic && !topic.rootId) || model.newTopic ? "Reply in " + title : "Reply…";
+}
+
+function drawThreads(c: ClientapiChannel): void {
+	const required = c.topics === "required";
+	const shown = topicsOf(2, !required);
+	const rows = shown.map((t) => {
+		const root = t.rootId ? model.seen.get(t.rootId) : undefined;
+		return h("button", { class: "panel-row" + (topicUnread(t) ? " unread" : ""), "data-topic": t.id, onclick: () => t.rootId ? openThreadPanel(t.rootId) : openTopic(t.id) },
+			h("span", { class: "title" }, root ? excerptOf(root.text) : t.title),
+			h("span", { class: "line" }, (t.resolved ? "✓ " : "") + `${t.replies} ${plural(t.replies, "reply", "replies")} · last ${ago(t.lastActive)}`));
+	});
+	$("threads-list").replaceChildren(...(rows.length ? rows : [h("p", { class: "muted pad" }, "Replies to a message show here: “Reply in thread” on its bar.")]));
+}
+
+function roleWords(role: string): string {
+	return ({ owner: "Owner", admin: "Admin", guest: "Guest", bot: "Bot" } as Record<string, string>)[role] ?? "";
+}
+
+// personRow is a person in a list: avatar with presence, name, @handle, a
+// role's badge.
+function personRow(u: User, attributes: Record<string, unknown> = {}): HTMLElement {
+	const state = model.presence.get(u.id) ?? "offline";
+	const role = roleWords(u.role);
+	return h("button", { class: "person", "data-user-id": u.id, ...attributes },
+		avatar(u.id, "", true),
+		h("span", { class: "words" }, h("span", { class: "title" }, (u.name || u.handle) + (u.id === model.state?.me.id ? " (you)" : "")), h("span", { class: "line" }, "@" + u.handle + " · " + presenceWords(state))),
+		role ? h("span", { class: "role" }, role) : null);
+}
+
+function drawMembers(): void {
+	const c = current();
+	const list = document.getElementById("members-list");
+	if (!c || !list) return;
+	const query = ($("member-find") as HTMLInputElement).value.trim().replace(/^@/, "").toLowerCase();
+	const order: Record<string, number> = { online: 0, busy: 1, away: 2 };
+	const rank = (u: User) => order[model.presence.get(u.id) ?? ""] ?? 3;
+	const rows = (c.members ?? []).map(userOf).filter((u): u is User => !!u && (!query || ((u.name || "") + " " + u.handle).toLowerCase().includes(query)))
+		.sort((a, b) => rank(a) - rank(b) || (a.name || a.handle).toLowerCase().localeCompare((b.name || b.handle).toLowerCase()));
+	const me = model.state!.me;
+	$("member-remove").hidden = !!c.direct || !(isAdmin() || c.createdBy === me.id);
+	$("member-add").hidden = !!c.direct || !c.member;
+	list.replaceChildren(...rows.map((u) => personRow(u, {
+		role: "option", "aria-selected": String(model.memberSelected === u.id), class: "person" + (model.memberSelected === u.id ? " selected" : ""),
+		title: u.id === me.id ? "" : "Double-click: a direct message",
+		onclick: () => { model.memberSelected = u.id; drawMembers(); },
+		ondblclick: () => { if (u.id !== me.id) void openDirect([u.id]); },
+	})));
+}
+
+// addMembers asks whom to add to the channel open: their handles, the
+// people of the org shown as typed.
+function addMembers(): void {
+	const c = current();
+	if (!c || c.direct || !c.member) return;
+	pickPeople(`Add people to #${c.name}`, "Add", (u) => !(c.members ?? []).includes(u.id), (ids) =>
+		void background(() => client.AddMembers({ channelId: c.id, userIds: ids }), "Not added", `Added ${ids.length} to #${c.name}.`));
+}
+
+// removeSelectedMember takes the member selected out of the channel open,
+// once asked.
+async function removeSelectedMember(anchor: HTMLElement): Promise<void> {
+	const c = current();
+	const u = userOf(model.memberSelected);
+	if (!c || !u || !(c.members ?? []).includes(u.id)) { toast("Select a member first."); return; }
+	const name = u.name || u.handle;
+	if (!await confirmAt(anchor, `Remove ${name} from #${c.name}?`, "They can be added again.", "Remove")) return;
+	await background(() => client.RemoveMembers({ channelId: c.id, userIds: [u.id] }), "Not removed", `${name} is out of #${c.name}.`);
+}
+
+function drawFiles(c: ClientapiChannel): void {
+	const key = c.id + ":" + c.lastSeq;
+	const list = $("files-list");
+	const show = () => {
+		const rows = model.files.map((f) => h("button", { class: "panel-row file-row", "data-file": f.file.id, title: "Save", onclick: () => void saveFile(f.file) },
+			h("span", { class: "tile", "aria-hidden": "true" }, f.file.contentType.startsWith("image/") ? "🖼" : "📄"),
+			h("span", { class: "words" }, h("span", { class: "title" }, f.file.name),
+				h("span", { class: "line" }, `${sizeText(f.file.size)} · ${nameOf(f.authorId)} · ${timeWords(model.seen.get(f.messageId)?.created ?? f.file.created)}`))));
+		list.replaceChildren(...(rows.length ? rows : [h("p", { class: "muted pad" }, "No files yet.")]));
+	};
+	if (key === model.filesKey) { show(); return; }
+	model.filesKey = key;
+	void client.ChannelFiles({ channelId: c.id, limit: 200 }).then((page) => {
+		if (c.id !== model.channel) return;
+		model.files = page.files ?? [];
+		show();
+	}, () => {
+		// the files of the messages read, when the server's listing cannot be had
+		model.files = [];
+		for (const m of [...model.messages].reverse()) {
+			if (m.deleted) continue;
+			for (const f of m.files ?? []) model.files.push({ file: f, messageId: m.id, topicId: m.topicId, seq: m.seq, authorId: m.authorId });
+		}
+		show();
+	});
+}
+
+// drawAbout fills About for the channel open: its name and purpose (edited
+// in place), how the user hears of it, its first members, More (group,
+// conversations, read receipts, bridge), Leave, Archive and Delete.
+function drawAbout(c: ClientapiChannel): void {
+	const level = levelOf(c.id);
+	const me = model.state!.me;
+	const key = JSON.stringify([c.id, c.name, c.purpose, c.groupId, c.topics, c.archived, c.noReceipts, c.member, c.bridge, level, c.members,
+		(c.members ?? []).map((id) => model.presence.get(id)), model.state?.groups?.map((g) => g.name), me.role]);
+	const page = $("page-about");
+	if (key === aboutKey && page.childElementCount) return;
+	aboutKey = key;
+	const editable = c.member && !c.direct && (isAdmin() || c.createdBy === me.id || !c.private);
+	const section = (title: string) => h("div", { class: "section-title" }, title.toUpperCase());
+	const parts: Node[] = [];
+	if (!c.direct) {
+		const name = h("h3", { class: "grow" }, "# " + c.name);
+		const purpose = h("p", { class: "grow muted" }, c.purpose || "No purpose yet.");
+		parts.push(h("div", { class: "about-head" },
+			h("div", { class: "row" }, name, editable ? h("button", { class: "flat", id: "about-rename", title: "Rename the channel", "aria-label": "Rename the channel",
+				onclick: () => editInPlace(name, "Channel name", c.name, (typed) => void background(() => client.UpdateChannel({ id: c.id, name: channelSlug(typed) }), "Not renamed")) }, "✎") : null),
+			h("div", { class: "row top" }, purpose, editable ? h("button", { class: "flat", id: "about-purpose", title: "Edit the purpose", "aria-label": "Edit the purpose",
+				onclick: () => editInPlace(purpose, "Purpose", c.purpose ?? "", (typed) => void background(() => client.UpdateChannel({ id: c.id, purpose: typed }), "Not saved"), true) }, "✎") : null)),
+			h("hr"));
+	}
+	if (c.member) {
+		const levels: [string, string, string][] = [["", "Default", "Default: direct messages and mentions."], ["all", "All", "Every message notifies."],
+			["mentions", "Mentions", "Only mentions of you notify."], ["none", "Mute", "Muted: nothing notifies, dimmed in the list."]];
+		const at = Math.max(0, levels.findIndex(([value]) => value === level));
+		parts.push(h("div", { class: "about-part" }, section("Notifications"),
+			h("div", { class: "segmented", id: "about-levels", role: "group", "aria-label": "Notifications" }, ...levels.map(([value, words], i) => h("button", {
+				"data-level": value || "default", class: i === at ? "active" : "", "aria-pressed": String(i === at),
+				onclick: () => void background(() => client.SetNotify({ channelId: c.id, level: value }), "Not changed") }, words))),
+			h("p", { class: "muted small" }, levels[at][2])));
+	}
+	const members = [...(c.members ?? [])].sort((a, b) => nameOf(a).toLowerCase().localeCompare(nameOf(b).toLowerCase()));
+	parts.push(h("div", { class: "about-part" }, section(`Members · ${members.length}`),
+		...members.slice(0, 5).map(userOf).filter((u): u is User => !!u).map((u) => personRow(u, { tabindex: -1, class: "person static" })),
+		h("div", { class: "row" }, h("button", { class: "action", id: "about-see-all", onclick: () => showPanel("members") }, "See all"))));
+	if (!c.direct && c.member) {
+		const groups = model.state?.groups ?? [];
+		const group = h("select", { id: "about-group", "aria-label": "Group", onchange: (e: Event) =>
+			void background(() => client.UpdateChannel({ id: c.id, groupId: (e.target as HTMLSelectElement).value }), "Not moved") },
+		h("option", { value: "" }, "No group"), ...groups.map((g) => h("option", { value: g.id, selected: g.id === c.groupId }, g.name)));
+		const mode = h("div", { class: "segmented", id: "about-mode", role: "group", "aria-label": "Conversations" },
+			...[["optional", "Threads"], ["required", "Topics"]].map(([value, words]) => h("button", { "data-mode": value, class: c.topics === value ? "active" : "", "aria-pressed": String(c.topics === value),
+				onclick: () => { if (c.topics !== value) void background(() => client.UpdateChannel({ id: c.id, topics: value }), "Not changed"); } }, words)));
+		const more = h("details", { class: "more", id: "about-more" }, h("summary", {}, "More"),
+			h("label", {}, "Group", group),
+			h("div", { class: "about-part" }, h("div", {}, "Conversations"), mode,
+				h("p", { class: "muted small" }, "Threads: messages flow, any can start a thread. Topics: every message in a named topic, like a ticket.")),
+			isAdmin() ? h("label", { class: "switch" }, h("input", { type: "checkbox", id: "about-receipts", checked: !c.noReceipts,
+				onchange: (e: Event) => void background(() => client.UpdateChannel({ id: c.id, noReceipts: !(e.target as HTMLInputElement).checked }), "Not changed") }), " Read receipts in this channel") : null,
+			c.bridge ? h("p", { class: "muted" }, `Bridged to ${platformName(c.bridge)}. Replies are internal notes unless sent publicly (Ctrl+P). Bridges are set up in Admin › Bridges.`) : null);
+		parts.push(more);
+		const foot: Node[] = [
+			h("button", { class: "action", id: "about-leave", onclick: async (e: Event) => {
+				if (!await confirmAt(e.currentTarget as HTMLElement, `Leave #${c.name}?`, "You can join again from Browse channels.", "Leave")) return;
+				showPanel("");
+				await background(() => client.LeaveChannel(c.id), "Not left", `You left #${c.name}.`);
+			} }, "Leave channel")];
+		if (!c.archived) foot.push(h("button", { class: "action", id: "about-archive", onclick: async (e: Event) => {
+			if (await confirmAt(e.currentTarget as HTMLElement, `Archive #${c.name}?`, "It is kept with its history, read-only; it can be unarchived.", "Archive")) void setArchived(true);
+		} }, "Archive channel"));
+		if ((isAdmin() || c.createdBy === me.id) && c.name !== "general") {
+			// #general stays (the server refuses it); a bridged channel goes once its bridge does
+			foot.push(c.bridge ? h("p", { class: "muted", id: "about-bridged" }, "A bridged channel is deleted once its bridge is removed (Admin › Bridges).")
+				: h("button", { class: "action danger", id: "about-delete", title: `Delete #${c.name} and everything in it, for everyone`, onclick: () => deleteChannelAsked(c) }, "Delete channel…"));
+		}
+		parts.push(h("hr"), h("div", { class: "column foot" }, ...foot));
+	}
+	const open = (page.querySelector("#about-more") as HTMLDetailsElement | null)?.open;
+	page.replaceChildren(...parts);
+	if (open) (page.querySelector("#about-more") as HTMLDetailsElement | null)?.setAttribute("open", "");
+}
+
+// deleteChannelAsked deletes a channel and everything in it, for everyone,
+// once its name is typed back and the password asked again (the server's
+// DeleteChannel wants a grant, as Admin's changes); then #general.
+function deleteChannelAsked(c: ClientapiChannel): void {
+	const id = c.id, name = c.name;
+	const files = model.filesKey.startsWith(id + ":") ? model.files.length : 0;
+	const typed = h("input", { type: "text", id: "delete-name", placeholder: name, "aria-label": "Type the channel's name to confirm", autocomplete: "off" });
+	const matches = () => typed.value.trim().replace(/^#/, "") === name;
+	const remove = async () => {
+		if (!matches()) return;
+		box.close();
+		await sensitive(async (reauth) => {
+			await client.DeleteChannel({ id, reauth });
+			showPanel("");
+			model.channel = "";
+			void until(() => !channelIn(id), () => { const general = model.state ? generalOr(model.state) : ""; if (general) openChannel(general); });
+		}, "Not deleted", `#${name} is deleted.`);
+	};
+	typed.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void remove(); } });
+	const box = dialog(`Delete #${name}?`, [h("p", { class: "danger" }, `Every message, topic, thread, reaction and file of #${name} goes from the server for everyone. It can't be undone; Archive keeps it read-only instead.`
+		+ (files ? ` (${files} files at least.)` : "")),
+	h("label", {}, `Type “${name}” to confirm`, typed)], [{ label: "Cancel", run: () => box.close() }, { label: `Delete #${name}`, primary: true, run: () => void remove() }]);
+	box.classList.add("settings", "danger", "delete-channel");
+	const primary = box.querySelector(".buttons .primary") as HTMLButtonElement;
+	primary.disabled = true;
+	typed.addEventListener("input", () => { primary.disabled = !matches(); });
+	typed.focus();
+}
+
+// --- the topic open in the panel: rename, resolve or reopen, delete
+
+function renameTopic(): void {
+	const t = topicById(model.threadTopic);
+	if (!t) return;
+	editInPlace($("panel-title"), "Topic", t.title, (title) => void background(() => client.UpdateTopic({ id: t.id, title }), "Not renamed"));
+}
+
+async function toggleResolved(): Promise<void> {
+	const t = topicById(model.threadTopic);
+	if (!t) return;
+	await background(() => client.UpdateTopic({ id: t.id, resolved: !t.resolved }), "Not changed", t.resolved ? "Reopened." : "Resolved.");
+}
+
+async function deleteTopic(): Promise<void> {
+	const t = topicById(model.threadTopic);
+	if (!t) return;
+	const n = t.replies;
+	if (!await confirmAt($("panel-delete"), `Delete “${t.title}”?`, `Its ${n} ${plural(n, "message", "messages")} and their files go from the server for everyone; it can't be undone.`, "Delete")) return;
+	await background(async () => { await client.DeleteTopic(t.id); showPanel(""); }, "Not deleted", `“${t.title}” is deleted.`);
+}
+
+// --- the divider between the conversation and the panel: dragged, or
+// Left and Right on it; its place kept
+
+function drawLayout(): void {
+	const work = document.getElementById("work");
+	if (!work) return;
+	const open = !!model.panel && model.view === "chat";
+	work.classList.toggle("with-panel", open);
+	work.style.setProperty("--a", `${model.ratio}fr`);
+	work.style.setProperty("--b", `${1 - model.ratio}fr`);
+	const divider = $("divider");
+	divider.hidden = !open;
+	divider.setAttribute("aria-valuenow", String(Math.round(model.ratio * 100)));
+}
+
+function setRatio(ratio: number): void {
+	model.ratio = Math.min(0.85, Math.max(0.15, ratio));
+	drawLayout();
+}
+
+function wireDivider(): void {
+	const divider = $("divider");
+	divider.setAttribute("aria-valuemin", "15");
+	divider.setAttribute("aria-valuemax", "85");
+	divider.addEventListener("pointerdown", (e) => {
+		e.preventDefault();
+		divider.setPointerCapture(e.pointerId);
+		divider.classList.add("dragging");
+	});
+	divider.addEventListener("pointermove", (e) => {
+		if (!divider.hasPointerCapture(e.pointerId)) return;
+		const box = $("work").getBoundingClientRect();
+		setRatio((e.clientX - box.left) / box.width);
+	});
+	const end = (e: PointerEvent) => {
+		if (!divider.hasPointerCapture(e.pointerId)) return;
+		divider.releasePointerCapture(e.pointerId);
+		divider.classList.remove("dragging");
+		kept.set("ratio", String(model.ratio));
+	};
+	divider.addEventListener("pointerup", end);
+	divider.addEventListener("pointercancel", end);
+	divider.addEventListener("dblclick", () => { setRatio(0.5); kept.set("ratio", "0.5"); });
+	divider.addEventListener("keydown", (e) => {
+		if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+		e.preventDefault();
+		setRatio(model.ratio + (e.key === "ArrowLeft" ? -0.02 : 0.02));
+		kept.set("ratio", String(model.ratio));
+	});
+}
+
+// --- popovers: content beside what was pressed; Escape or a press outside
+// takes it down
+
+let pop: HTMLElement | null = null;
+let popAnchor: Element | null = null; // a press on it closes the popover by its own click
+let popClosed: (() => void) | null = null;
+
+function popover(anchor: Element, content: Node[], kind = "", id = ""): HTMLElement {
+	closePopover();
+	const r = anchor.getBoundingClientRect();
+	const box = h("div", { class: "popover" + (kind ? " " + kind : ""), id: id || undefined, role: "dialog" }, ...content);
+	(anchor.closest("dialog[open]") ?? document.body).append(box); // over a modal dialog, inside it
+	const w = box.offsetWidth, height = box.offsetHeight;
+	const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+	let top = r.bottom + 6;
+	if (top + height > window.innerHeight - 8) top = Math.max(8, r.top - height - 6);
+	box.style.left = left + "px";
+	box.style.top = top + "px";
+	pop = box;
+	popAnchor = anchor;
+	setTimeout(() => document.addEventListener("mousedown", outside), 0);
+	(box.querySelector<HTMLElement>("input, textarea") ?? box.querySelector<HTMLElement>(".primary") ?? box.querySelector<HTMLElement>("button"))?.focus();
+	return box;
+}
+
+function outside(event: MouseEvent): void {
+	if (pop && !pop.contains(event.target as Node) && !popAnchor?.contains(event.target as Node)) closePopover();
+}
+
+function closePopover(): boolean {
+	if (!pop) return false;
+	pop.remove();
+	pop = null;
+	popAnchor = null;
+	document.removeEventListener("mousedown", outside);
+	const closed = popClosed;
+	popClosed = null;
+	closed?.();
+	return true;
+}
+
+// confirmAt is a question beside anchor, with Cancel and the action.
+function confirmAt(anchor: Element, question: string, detail: string, action: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		let answered = false;
+		const answer = (yes: boolean) => { if (answered) return; answered = true; resolve(yes); };
+		popover(anchor, [h("div", { class: "title" }, question), h("p", { class: "muted" }, detail),
+			h("div", { class: "buttons" }, h("button", { class: "action", onclick: () => { answer(false); closePopover(); } }, "Cancel"),
+				h("button", { class: "action primary", onclick: () => { answer(true); closePopover(); } }, action))], "confirm");
+		popClosed = () => answer(false);
+	});
+}
+
+// editInPlace is a field over anchor holding text: Enter keeps what is
+// typed (when it changed), Escape leaves it.
+function editInPlace(anchor: Element, name: string, text: string, then: (typed: string) => void, allowEmpty = false): void {
+	const field = h("input", { type: "text", class: "in-place", value: text, "aria-label": name, placeholder: name });
+	field.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") {
+			e.preventDefault();
+			const typed = field.value.trim();
+			closePopover();
+			if (typed !== text && (typed !== "" || allowEmpty)) then(typed);
+		} else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePopover(); }
+	});
+	popover(anchor, [field, h("div", { class: "muted small" }, "Enter keeps it · Escape cancels")], "in-place-box");
+	field.select();
+}
+
+// --- the emoji picker: goframework's emoji (desktop-ui-widgets/emoji, the
+// desktop UI's picker's table), served by comms-chat-team-wui at
+// /emoji.json and read the first time a picker opens: the recently used
+// first (the quick reactions until the user has their own), then Unicode's
+// groups under their names; found by name as typed.
+
+type EmojiGroup = { name: string; emoji: [string, string][] };
+let emojiGroups: Promise<EmojiGroup[]> | null = null;
+let recentEmoji: string[] = [];
+
+function emojiTable(): Promise<EmojiGroup[]> {
+	if (!emojiGroups) {
+		emojiGroups = fetch("emoji.json").then((r) => (r.ok ? r.json() as Promise<EmojiGroup[]> : [])).catch(() => []);
+		void emojiGroups.then((groups) => { if (!groups.length) emojiGroups = null; }); // asked again next time
+	}
+	return emojiGroups;
+}
+
+function noteRecentEmoji(emoji: string): void {
+	recentEmoji = [emoji, ...recentEmoji.filter((e) => e !== emoji)].slice(0, 24);
+}
+
+function emojiPicker(anchor: Element, then: (emoji: string) => void): void {
+	const filter = h("input", { type: "search", class: "emoji-filter", placeholder: "Find an emoji", "aria-label": "Find an emoji", autocomplete: "off" });
+	const grid = h("div", { class: "emoji-grid", role: "listbox", "aria-label": "Emoji" });
+	let groups: EmojiGroup[] = [];
+	let shown: [string, string][] = [];
+	const pick = (emoji: string) => { closePopover(); noteRecentEmoji(emoji); then(emoji); };
+	const nameOf = (emoji: string): string => {
+		for (const g of groups) for (const [e, name] of g.emoji) if (e === emoji || e.replace(/\uFE0F/g, "") === emoji.replace(/\uFE0F/g, "")) return name;
+		return "";
+	};
+	const fill = () => {
+		const words = filter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+		const button = ([emoji, name]: [string, string]) => h("button", { class: "emoji", role: "option", title: name || emoji, "aria-label": name || emoji, onclick: () => pick(emoji) }, emoji);
+		const recent: [string, string][] = (recentEmoji.length ? recentEmoji : quickReactions.map(([e]) => e)).map((e) => [e, nameOf(e)]);
+		if (words.length) {
+			shown = [];
+			for (const g of groups) for (const each of g.emoji) if (words.every((w) => each[1].toLowerCase().includes(w))) shown.push(each);
+			grid.replaceChildren(...shown.slice(0, 400).map(button), ...(shown.length ? [] : [h("p", { class: "muted small" }, groups.length ? "No emoji by that name." : "Reading the emoji…")]));
+			return;
+		}
+		shown = [...recent];
+		const nodes: Node[] = [h("div", { class: "emoji-group" }, "Recently used"), ...recent.map(button)];
+		for (const g of groups) {
+			nodes.push(h("div", { class: "emoji-group" }, g.name), ...g.emoji.map(button));
+			shown.push(...g.emoji);
+		}
+		grid.replaceChildren(...nodes);
+	};
+	filter.addEventListener("input", fill);
+	filter.addEventListener("keydown", (e) => {
+		if (e.key === "Enter") { e.preventDefault(); if (shown[0]) pick(shown[0][0]); }
+		else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePopover(); }
+	});
+	fill();
+	popover(anchor, [filter, grid], "emoji-picker", "emoji-picker");
+	filter.focus();
+	void emojiTable().then((table) => { groups = table; if (grid.isConnected) fill(); });
+}
+
+// --- Move to topic: a message outside any topic (with its thread) into a
+// topic of a channel that keeps every message in one, or of a new channel
+
+function moveToTopic(id: string): void {
+	const m = model.seen.get(id);
+	const c = current();
+	if (!m || !c) return;
+	const targets = channels().filter((x) => x.member && !x.direct && !x.archived && x.topics === "required").sort((a, b) => a.name.localeCompare(b.name));
+	const target = h("select", { id: "move-target", "aria-label": "Move to" }, ...targets.map((x) => h("option", { value: x.id }, "#" + x.name)), h("option", { value: "" }, "A new channel…"));
+	const newName = h("input", { type: "text", id: "move-new-channel", placeholder: "the new channel's name", "aria-label": "New channel", hidden: targets.length > 0 });
+	target.addEventListener("change", () => { newName.hidden = target.value !== ""; if (!newName.hidden) newName.focus(); });
+	const title = h("input", { type: "text", id: "move-title", value: topicTitleFrom(m.text), placeholder: "the topic's title", "aria-label": "Topic title" });
+	const replies = model.topics.find((t) => t.rootId === id)?.replies ?? 0;
+	const what = replies > 0 ? `The message and its ${replies} ${plural(replies, "reply", "replies")} move` : "The message moves";
+	const move = () => {
+		const topic = title.value.trim();
+		if (!topic) { title.focus(); return; }
+		let channelId = target.value, name = "";
+		if (!channelId && !(name = channelSlug(newName.value))) { newName.focus(); return; }
+		box.close();
+		void runMove(id, channelId, name, topic);
+	};
+	title.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); move(); } });
+	newName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); title.focus(); } });
+	const box = dialog("Move to a topic", [h("label", {}, "To the channel", target, newName), h("label", {}, "As the topic", title),
+		h("p", { class: "muted" }, `${what} out of #${c.name} into a topic of the channel chosen, which keeps every message in a topic.`)],
+	[{ label: "Cancel", run: () => box.close() }, { label: "Move", primary: true, run: move }]);
+	box.classList.add("settings", "move");
+	title.focus();
+	title.select();
+}
+
+// runMove moves a message (and its thread) into a topic of channelId, or
+// of a new channel named name (topics required), titled title; the topic
+// opens on the right in its channel once moved.
+async function runMove(messageId: string, channelId: string, name: string, title: string): Promise<void> {
+	const c = current();
+	if (!c) return;
+	try {
+		const topic = await client.MoveToTopic({ channelId: c.id, messageId, targetId: channelId || undefined, newChannel: channelId ? undefined : { name, topics: "required" }, title });
+		await until(known(topic.channelId, true), () => {
+			openChannel(topic.channelId);
+			void until(() => !!topicById(topic.id), () => {
+				openTopic(topic.id);
+				told(`Moved to #${channelIn(topic.channelId)?.name ?? name} › ${topic.title}.`);
+			});
+		});
+	} catch (error) { toast("Not moved: " + reason(error)); }
+}
+
+// --- dialogs
+function dialog(title: string, body: Node[], buttons: { label: string; primary?: boolean; run: () => void }[]): HTMLDialogElement {
+	const element = h("dialog", {}, h("h3", {}, title), ...body,
+		h("div", { class: "buttons" }, ...buttons.map((b) => h("button", { class: b.primary ? "primary" : "", onclick: b.run }, b.label))));
+	element.addEventListener("close", () => { element.remove(); focusComposer(); });
+	document.body.append(element);
+	element.showModal();
+	return element;
+}
+
+function ask(title: string, placeholder: string, value = ""): Promise<string> {
+	return new Promise((resolve) => {
+		const input = h("input", { type: "text", placeholder, value });
+		let answered = false;
+		const done = (value: string) => { if (!answered) { answered = true; resolve(value.trim()); } box.close(); };
+		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
+		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Start", primary: true, run: () => done(input.value) }]);
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
+		input.focus();
+	});
+}
+
+// askSecret asks for a password, as typed (not trimmed); "" when cancelled.
+function askSecret(title: string, placeholder: string): Promise<string> {
+	return new Promise((resolve) => {
+		const input = h("input", { type: "password", placeholder, autocomplete: "current-password" });
+		let answered = false;
+		const done = (value: string) => { if (!answered) { answered = true; resolve(value); } box.close(); };
+		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
+		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Continue", primary: true, run: () => done(input.value) }]);
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
+		input.focus();
+	});
+}
+
+// handlesToIDs finds people by their handles ("@bob", "bob"), saying the
+// handles no one has.
+function handlesToIDs(typed: string): { ids: string[]; unknown: string[] } {
+	const ids: string[] = [], unknown: string[] = [];
+	for (const word of typed.split(/[\s,]+/).filter(Boolean)) {
+		const handle = word.replace(/^@/, "").toLowerCase();
+		const user = model.state?.users?.find((u) => u.handle.toLowerCase() === handle);
+		if (!user) unknown.push("@" + handle);
+		else if (!ids.includes(user.id)) ids.push(user.id);
+	}
+	return { ids, unknown };
+}
+
+// peopleField is a field of handles with the org's people suggested as
+// typed (the browser's own list).
+function peopleField(id: string, keep: ((u: User) => boolean) | null): { field: HTMLInputElement; list: HTMLDataListElement } {
+	const list = h("datalist", { id: id + "-people" }, ...people().filter((u) => !keep || keep(u)).map((u) => h("option", { value: "@" + u.handle }, (u.name || u.handle) + " · " + presenceWords(model.presence.get(u.id)))));
+	const field = h("input", { type: "text", id, placeholder: "@handle, @handle", "aria-label": "People", list: list.id, autocomplete: "off" });
+	return { field, list };
+}
+
+// newChannel asks for a channel: its name (made a slug as typed, an
+// existing one said), what it is for, who can find it, how conversations
+// work, its group (the section whose + was pressed), people to add.
+function newChannel(groupId: string): void {
+	if (!model.state?.known) return;
+	const name = h("input", { type: "text", id: "new-channel-name", placeholder: "e.g. #customer-feedback", "aria-label": "Channel name", autocomplete: "off" });
+	const slug = h("div", { class: "muted small", id: "new-channel-slug" });
+	const exists = h("div", { class: "warning small", id: "new-channel-exists", hidden: true });
+	name.addEventListener("input", () => {
+		const s = channelSlug(name.value);
+		slug.textContent = s ? "#" + s : "";
+		exists.textContent = `#${s} exists: Browse channels opens it.`;
+		exists.hidden = !s || !channels().some((c) => !c.direct && c.name === s);
+	});
+	const purpose = h("input", { type: "text", id: "new-channel-purpose", placeholder: "What it's for (optional)", "aria-label": "Purpose" });
+	const whoLines = ["Public: anyone in the org can browse and join it.", "Private: only the people added see it."];
+	const whoLine = h("div", { class: "muted small" }, whoLines[0]);
+	let isPrivate = false;
+	const who = h("div", { class: "segmented", id: "new-channel-who", role: "group", "aria-label": "Who can find it" },
+		...["Public", "Private"].map((words, i) => h("button", { type: "button", "data-private": String(i === 1), class: i === 0 ? "active" : "", "aria-pressed": String(i === 0), onclick: () => {
+			isPrivate = i === 1;
+			for (const b of who.querySelectorAll("button")) { const on = b.dataset.private === String(isPrivate); b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }
+			whoLine.textContent = whoLines[i];
+		} }, words)));
+	const mode = h("div", { class: "choices", id: "new-channel-mode", role: "radiogroup", "aria-label": "How conversations work" },
+		...[["optional", "Threads", "Messages flow; any message can start a thread."], ["required", "Topics", "Every message belongs to a named topic, like a ticket."]].map(([value, title, line], i) =>
+			h("label", { class: "choice" }, h("input", { type: "radio", name: "new-channel-mode", value, checked: i === 0 }), h("strong", {}, title), h("span", { class: "muted small" }, line))));
+	const group = h("select", { id: "new-channel-group", "aria-label": "Group" }, h("option", { value: "" }, "No group"),
+		...(model.state.groups ?? []).map((g) => h("option", { value: g.id, selected: g.id === groupId }, g.name)));
+	const { field: peopleInput, list } = peopleField("new-channel-people", null);
+	const create = async () => {
+		const channelName = channelSlug(name.value);
+		if (!channelName) { name.focus(); return; }
+		const { ids, unknown } = handlesToIDs(peopleInput.value);
+		if (unknown.length) { toast("No one is " + unknown.join(", ")); return; }
+		box.close();
+		let madeId = "";
+		try {
+			const made = await client.CreateChannel({ name: channelName, purpose: purpose.value.trim() || undefined, private: isPrivate,
+				topics: (mode.querySelector("input:checked") as HTMLInputElement | null)?.value ?? "optional", groupId: group.value || undefined });
+			madeId = made.id;
+			if (ids.length) await client.AddMembers({ channelId: made.id, userIds: ids });
+		} catch (error) {
+			toast("Not made: " + reason(error));
+			if (!madeId) return;
+		}
+		void until(known(madeId, true), () => openChannel(madeId));
+	};
+	name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } });
+	const box = dialog("New channel", [
+		h("label", {}, "Name", name, slug, exists),
+		h("label", {}, "What it's for", purpose),
+		h("div", { class: "field" }, h("div", {}, "Who can find it"), who, whoLine),
+		h("div", { class: "field" }, h("div", {}, "How conversations work"), mode),
+		h("label", {}, "Group", group),
+		h("label", {}, "Add people (optional)", peopleInput, list),
+	], [{ label: "Cancel", run: () => box.close() }, { label: "Create", primary: true, run: () => void create() }]);
+	box.classList.add("settings", "new-channel");
+	name.focus();
+}
+
+// pickPeople asks for people: a field of handles, and the org's people
+// (those keep says, all when null) under it, filtered as typed; a click on
+// one adds them. then is given their IDs.
+function pickPeople(title: string, action: string, keep: ((u: User) => boolean) | null, then: (ids: string[]) => void): void {
+	const { field, list } = peopleField("people-field", keep);
+	const shown = h("div", { class: "rows people-list", id: "people-list", "aria-label": "People of the org" });
+	const fill = () => {
+		const words = field.value.split(/[\s,]+/);
+		const typed = (words[words.length - 1] ?? "").replace(/^@/, "").toLowerCase();
+		const chosen = new Set(words.slice(0, -1).map((w) => w.replace(/^@/, "").toLowerCase()));
+		shown.replaceChildren(...people().filter((u) => (!keep || keep(u)) && !chosen.has(u.handle.toLowerCase()) && (!typed || ((u.name || "") + " " + u.handle).toLowerCase().includes(typed)))
+			.map((u) => personRow(u, { onclick: () => {
+				const kept = field.value.split(/[\s,]+/).slice(0, -1).filter(Boolean);
+				field.value = [...kept, "@" + u.handle].join(", ") + ", ";
+				field.focus();
+				fill();
+			} })));
+	};
+	const start = () => {
+		const { ids, unknown } = handlesToIDs(field.value);
+		if (unknown.length) { toast("No one is " + unknown.join(", ")); return; }
+		if (!ids.length) return;
+		box.close();
+		then(ids);
+	};
+	field.addEventListener("input", fill);
+	field.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); start(); } });
+	const box = dialog(title, [field, list, h("p", { class: "muted small" }, "Type a name or handle; Return opens."), shown],
+		[{ label: "Cancel", run: () => box.close() }, { label: action, primary: true, run: start }]);
+	box.classList.add("settings", "people");
+	fill();
+	field.focus();
+}
+
+// newDirect opens New message: the people to write to; Open goes to the
+// conversation with them, made when it is new.
+function newDirect(): void {
+	if (!model.state?.known) return;
+	pickPeople("New message", "Open", null, (ids) => void openDirect(ids));
+}
+
+async function openDirect(ids: string[]): Promise<void> {
+	try {
+		const channel = await client.OpenDirect(ids);
+		await until(known(channel.id, false), () => openChannel(channel.id));
+	} catch (error) { toast("Not opened: " + reason(error)); }
+}
+
+// --- Browse channels, in the conversation's place: found by name or
+// purpose; All, Not joined, Joined, Archived; Join or Open on each
+
+function buildExplore(): HTMLElement {
+	const find = h("input", { type: "search", id: "explore-find", placeholder: "Find a channel by its name or purpose", "aria-label": "Find a channel", autocomplete: "off",
+		oninput: () => drawExplore(),
+		onkeydown: (e: KeyboardEvent) => { if (e.key === "Enter") { e.preventDefault(); (document.querySelector("#explore-list .explore-row") as HTMLElement | null)?.click(); } } });
+	return h("section", { class: "view explore", id: "explore", hidden: true },
+		h("div", { class: "view-head" }, h("h1", {}, "Browse channels"),
+			h("button", { class: "flat", title: "Back to the conversation (Escape)", "aria-label": "Back to the conversation (Escape)", onclick: () => back() }, "×")),
+		h("div", { class: "view-tools" }, find,
+			h("div", { class: "segmented", id: "explore-show", role: "group", "aria-label": "Show" },
+				...["All", "Not joined", "Joined", "Archived"].map((words, i) => h("button", { "data-show": String(i), onclick: () => { model.exploreShow = i; drawExplore(); } }, words))),
+			h("p", { class: "muted", id: "explore-none", hidden: true })),
+		h("div", { class: "rows explore-list", id: "explore-list" }));
+}
+
+function openExplore(): void {
+	if (!model.state?.known) return;
+	saveDraft();
+	closePopover();
+	model.panel = "";
+	closeThread();
+	model.view = "explore";
+	($("explore-find") as HTMLInputElement).value = "";
+	draw();
+	$("explore-find").focus();
+	void client.Directory({ archived: true, limit: 1000 }).then((entries) => {
+		model.directory = new Map((entries ?? []).map((e) => [e.channel.id, e]));
+		if (model.view === "explore") drawExplore();
+	}, () => undefined);
+}
+
+function drawExplore(): void {
+	const query = ($("explore-find") as HTMLInputElement).value.trim().replace(/^#/, "").toLowerCase();
+	const show = model.exploreShow;
+	for (const b of $("explore-show").querySelectorAll<HTMLElement>("button")) { const on = b.dataset.show === String(show); b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); }
+	const rows = channels().filter((c) => !c.direct && !(c.private && !c.member))
+		.filter((c) => !(show === 0 && c.archived || show === 1 && (c.member || c.archived) || show === 2 && (!c.member || c.archived) || show === 3 && !c.archived))
+		.filter((c) => !query || (c.name + " " + (c.purpose ?? "")).toLowerCase().includes(query))
+		.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+	const none = $("explore-none");
+	none.hidden = rows.length > 0;
+	none.textContent = query ? `No channels match “${query}”. New channel (+ in the sidebar) makes #${channelSlug(query)}.` : "No channels here.";
+	$("explore-list").replaceChildren(...rows.map((c) => {
+		const entry = model.directory.get(c.id);
+		const n = entry?.members ?? (c.members ?? []).length;
+		const group = model.state?.groups?.find((g) => g.id === c.groupId)?.name;
+		const line = [c.purpose, n > 0 && `${n} ${plural(n, "member", "members")}`, entry?.lastActive && "active " + ago(entry.lastActive), group, c.topics === "required" && "topics", c.bridge && "⇄ " + platformName(c.bridge)].filter(Boolean).join(" · ");
+		return h("div", { class: "explore-row", "data-explore": c.name, onclick: (e: Event) => { if (!(e.target as HTMLElement).closest("button")) { openChannel(c.id); } } },
+			h("span", { class: "words" }, h("span", { class: "title" }, channelTitle(c)), h("span", { class: "line" }, line)),
+			c.member ? h("span", { class: "joined" }, "Joined ✓") : null,
+			h("button", { class: "action" + (c.member ? "" : " primary") + " explore-join", title: (c.member ? "Open #" : "Join #") + c.name, onclick: () => c.member ? openChannel(c.id) : void joinFromExplore(c) }, c.member ? "Open" : "Join"));
+	}));
+}
+
+async function joinFromExplore(c: ClientapiChannel): Promise<void> {
+	try {
+		await client.JoinChannel(c.id);
+		await until(known(c.id, true), () => { openChannel(c.id); told(`You joined #${c.name}.`); });
+	} catch (error) { toast("Not joined: " + reason(error)); }
+}
+
+// --- search: the search pane's field (Ctrl+F); Return shows the results in
+// the conversation's place, newest first; a click opens the message where
+// it is; Escape, or ×, goes back. The last 12 searches are kept.
+
+function buildResults(): HTMLElement {
+	return h("section", { class: "view results", id: "results", hidden: true },
+		h("div", { class: "view-head" }, h("h1", { id: "results-title" }, "Search"),
+			h("button", { class: "flat", title: "Back to the conversation (Escape)", "aria-label": "Back to the conversation (Escape)", onclick: () => back() }, "×")),
+		h("div", { class: "view-tools" }, h("p", { class: "muted", id: "results-note", role: "status" }),
+			h("p", { class: "muted small" }, "Words, and from:@handle, in:#channel, topic:title, before:2026-11-03, after:2026-11-01.")),
+		h("div", { class: "rows search-list", id: "results-list", "aria-label": "Messages found" }));
+}
+
+function noteSearch(query: string): void {
+	model.searches = [query, ...model.searches.filter((q) => q !== query)].slice(0, 12);
+	kept.set("searches", JSON.stringify(model.searches));
+	drawRecent();
+}
+
+function drawRecent(): void {
+	const list = document.getElementById("recent-searches");
+	if (!list) return;
+	list.replaceChildren(...model.searches.map((q) => h("button", { class: "recent-search", onclick: () => { ($("search-field") as HTMLInputElement).value = q; runSearch(q); } }, q)));
+}
+
+async function runSearch(typed: string): Promise<void> {
+	const query = typed.trim();
+	if (!query || !model.state?.known) return;
+	saveDraft();
+	noteSearch(query);
+	model.searchQuery = query;
+	model.searchHits = [];
+	model.searchNote = "Searching…";
+	model.panel = "";
+	closeThread();
+	model.view = "search";
+	draw();
+	try {
+		const results = await client.Search({ query, limit: 100 });
+		if (query !== model.searchQuery) return;
+		model.searchHits = results.hits ?? [];
+		model.searchNote = !model.searchHits.length ? `Nothing found for “${query}”.` : results.more ? `The newest ${model.searchHits.length} found; other words find the rest.` : `${model.searchHits.length} found.`;
+	} catch (error) {
+		if (query !== model.searchQuery) return;
+		model.searchNote = "Not searched: " + reason(error);
+	}
+	if (model.view === "search") drawResults();
+}
+
+// snippetNodes draws a search hit's snippet, its words found marked.
+function snippetNodes(snippet: string): Node[] {
+	const nodes: Node[] = [];
+	snippet.replace(/\n/g, " ").split("\x02").forEach((part, i) => {
+		const end = part.indexOf("\x03");
+		if (i === 0 || end < 0) { nodes.push(document.createTextNode(part)); return; }
+		nodes.push(h("mark", {}, part.slice(0, end)), document.createTextNode(part.slice(end + 1)));
+	});
+	return nodes;
+}
+
+function hitWhere(hit: SearchHit): string {
+	const c = channelIn(hit.message.channelId);
+	let where = c?.direct ? directName(c) : "#" + (c?.name ?? "");
+	const t = hit.message.channelId === model.channel ? topicById(hit.message.topicId) : undefined;
+	if (t) where += " › " + t.title;
+	return where;
+}
+
+function drawResults(): void {
+	$("results-title").textContent = model.searchQuery ? `Results for “${model.searchQuery}”` : "Search";
+	$("results-note").textContent = model.searchNote;
+	$("results-list").replaceChildren(...model.searchHits.map((hit) => h("button", { class: "hit", "data-message": hit.message.id,
+		onclick: () => { ($("search-field") as HTMLInputElement).value = ""; openMessage(hit.message); } },
+	h("span", { class: "where" }, hitWhere(hit) + " · " + nameOf(hit.message.authorId) + " · " + timeWords(hit.message.created)),
+	h("span", { class: "snippet" }, ...snippetNodes(hit.snippet)))));
+}
+
+// --- Ctrl+K: every conversation and every person, found as typed; a
+// person opens the direct conversation with them
+
+function switcher(): void {
+	interface Item { title: string; detail: string; count: string; run: () => void }
+	const items: Item[] = [];
+	const direct = new Set<string>();
+	for (const c of sidebarRows()) {
+		const count = c.mentions > 0 ? `@${c.mentions}` : c.unread > 0 ? String(c.unread) : "";
+		if (c.direct) {
+			const peers = others(c);
+			if (peers.length === 1) direct.add(peers[0]);
+			items.push({ title: directName(c), detail: "Direct message", count, run: () => openChannel(c.id) });
+		} else items.push({ title: channelTitle(c), detail: c.purpose ?? "", count, run: () => openChannel(c.id) });
+	}
+	for (const u of people()) {
+		if (!direct.has(u.id)) items.push({ title: u.name || u.handle, detail: "@" + u.handle + " · new direct message", count: "", run: () => void openDirect([u.id]) });
+	}
+	const filter = h("input", { type: "text", id: "switcher-find", placeholder: "Jump to a channel or a person", "aria-label": "Jump to a channel or a person", autocomplete: "off" });
+	const list = h("div", { class: "switch-list", role: "listbox" });
+	let shown: Item[] = [];
+	let chosen = 0;
+	const fill = () => {
+		const typed = filter.value.replace(/^[#@]/, "").toLowerCase();
+		shown = items.filter((i) => (i.title + " " + i.detail).toLowerCase().includes(typed)).slice(0, 12);
+		chosen = Math.min(chosen, Math.max(shown.length - 1, 0));
+		list.replaceChildren(...shown.map((item, i) => h("button", { class: i === chosen ? "chosen" : "", role: "option", "aria-selected": String(i === chosen), onclick: () => go(i) },
+			h("span", { class: "title" }, item.title), h("span", { class: "detail" }, item.detail), item.count ? h("span", { class: "badge" }, item.count) : null)));
+	};
+	const go = (index: number) => { const target = shown[index]; box.close(); target?.run(); };
+	filter.addEventListener("input", () => { chosen = 0; fill(); });
+	filter.addEventListener("keydown", (e) => {
+		if (e.key === "ArrowDown") { chosen = Math.min(chosen + 1, shown.length - 1); fill(); e.preventDefault(); }
+		if (e.key === "ArrowUp") { chosen = Math.max(chosen - 1, 0); fill(); e.preventDefault(); }
+		if (e.key === "Enter") { e.preventDefault(); go(chosen); }
+	});
+	const box = dialog("Switch to", [filter, list], []);
+	box.classList.add("switcher");
+	fill();
+	filter.focus();
+}
+
+// --- the page's keys: those of the desktop UI a browser lets a page have
+// (Ctrl+N, Ctrl+T and Ctrl+R stay the browser's; the page has no selected
+// message for Ctrl+Shift+Y/R/E/D/A/S). Escape steps back.
+
+document.addEventListener("keydown", (event) => {
+	if (ended || document.querySelector("dialog[open]")) return;
+	if (model.admin) { if (event.key === "Escape") { event.preventDefault(); closeAdmin(); } return; }
+	if (!document.querySelector(".app") || !model.state?.known) return;
+	const ctrl = event.ctrlKey || event.metaKey;
+	const key = event.key.toLowerCase();
+	let done = true;
+	if (ctrl && !event.shiftKey && !event.altKey && key === "k") switcher();
+	else if (ctrl && !event.shiftKey && key === "f") focusSearch();
+	else if (ctrl && !event.shiftKey && key === "o") newDirect();
+	else if (ctrl && !event.shiftKey && key === "p") togglePublic();
+	else if (ctrl && !event.shiftKey && key === ",") openSettings("");
+	else if (ctrl && !event.shiftKey && key === "i") togglePanel("about");
+	else if (ctrl && event.shiftKey && key === "j") openExplore();
+	else if (ctrl && !event.shiftKey && key === "j") void join();
+	else if (ctrl && !event.shiftKey && key === "u") attachFile();
+	else if (event.altKey && !ctrl && key === "r") outbox(true);
+	else if (event.altKey && !ctrl && key === "x") outbox(false);
+	else if (event.altKey && event.key === "ArrowDown") step(1, false);
+	else if (event.altKey && event.key === "ArrowUp") step(-1, false);
+	else if (event.altKey && !ctrl && key === "a") step(1, true);
+	else if (event.key === "Escape" && !event.shiftKey && !ctrl && !event.altKey) done = back();
+	else done = false;
+	if (done) event.preventDefault();
+});
+document.addEventListener("visibilitychange", () => { if (!ended) markRead(); });
+
+// presenceChanged draws again what shows who is there.
+function presenceChanged(): void {
+	if (model.admin || !document.querySelector(".app")) return;
+	drawTop();
+	drawSidebar();
+	if (model.view === "chat") drawHeader();
+	if (model.panel === "members" || model.panel === "about") drawPanel();
+}
+
+// --- Settings: Profile, Sign-in and security, Devices, Notifications,
+// Privacy, Appearance, About; Sign out at the foot
+
+const settingsSections: [string, string][] = [["profile", "Profile"], ["security", "Sign-in and security"], ["devices", "Devices"], ["notifications", "Notifications"],
+	["privacy", "Privacy"], ["appearance", "Appearance"], ["about", "About"]];
+let settingsBox: HTMLDialogElement | null = null;
+let settingsSection = "profile";
+
+function openSettings(section: string): void {
+	if (!model.state?.known) return;
+	closePopover();
+	settingsSection = settingsSections.some(([key]) => key === section) ? section : "profile";
+	settingsBox?.close();
+	const nav = h("nav", { class: "settings-nav", id: "settings-nav", "aria-label": "Settings" },
+		...settingsSections.map(([key, title]) => h("button", { "data-settings": key, onclick: () => { settingsSection = key; fillSettings(); } }, title)),
+		h("div", { class: "grow" }),
+		h("button", { class: "action", id: "settings-signout", title: "Sign out of this device", onclick: () => void signOutDevice() }, "Sign out…"));
+	const page = h("section", { class: "settings-page", id: "settings-page", "aria-live": "polite" });
+	const box = dialog("Settings", [h("div", { class: "settings-body" }, nav, page)], [{ label: "Close", primary: true, run: () => box.close() }]);
+	box.classList.add("settings-window");
+	box.id = "settings-dialog";
+	box.addEventListener("close", () => { if (settingsBox === box) settingsBox = null; });
+	settingsBox = box;
+	fillSettings();
+	(nav.querySelector(`[data-settings=${settingsSection}]`) as HTMLElement | null)?.focus();
+}
+
+function refreshSettings(): void { if (settingsBox) fillSettings(); }
+
+function settingRow(name: string, line: string, ...controls: Child[]): HTMLElement {
+	return h("div", { class: "setting" }, h("div", { class: "grow" }, h("div", { class: "title" }, name), line ? h("div", { class: "muted small" }, line) : null), ...controls);
+}
+
+function fillSettings(): void {
+	if (!settingsBox) return;
+	for (const b of settingsBox.querySelectorAll<HTMLElement>("[data-settings]")) {
+		const on = b.dataset.settings === settingsSection;
+		b.classList.toggle("active", on);
+		b.setAttribute("aria-current", on ? "page" : "false");
+	}
+	const page = settingsBox.querySelector("#settings-page") as HTMLElement;
+	page.dataset.section = settingsSection;
+	const title = settingsSections.find(([key]) => key === settingsSection)?.[1] ?? "";
+	page.replaceChildren(h("h2", {}, title));
+	const fill: Record<string, (into: HTMLElement) => void | Promise<void>> = { profile: profilePage, security: securityPage, devices: devicesPage,
+		notifications: notificationsPage, privacy: privacyPage, appearance: appearancePage, about: aboutAppPage };
+	const section = settingsSection;
+	void Promise.resolve(fill[section](page)).catch((error) => { if (section === settingsSection) page.append(h("p", { class: "muted" }, "Not read: " + reason(error))); });
+}
+
+function profilePage(page: HTMLElement): void {
+	const me = model.state!.me;
+	const name = h("input", { type: "text", id: "profile-name", value: me.name, "aria-label": "Your name", placeholder: "your name" });
+	const save = () => {
+		const typed = name.value.trim();
+		if (!typed || typed === me.name) return;
+		void background(() => client.UpdateProfile({ name: typed }), "Name not changed", "Name changed.");
+	};
+	name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
+	page.append(h("div", { class: "row" }, avatar(me.id, "huge")),
+		h("label", {}, "Name, as others see it", h("div", { class: "row" }, name, h("button", { class: "action", id: "profile-save", onclick: save }, "Save"))),
+		settingRow("@" + me.handle, "Your handle: people mention you with it. Set when you were added."),
+		settingRow(capital(me.role) || "Member", `Your role in ${model.state!.org.name}.`));
+}
+
+async function securityPage(page: HTMLElement): Promise<void> {
+	const loading = h("p", { class: "muted" }, "Reading how you sign in…");
+	page.append(loading);
+	const methods: SignInMethods = await client.SignInMethods();
+	loading.remove();
+	const then = (run: () => Promise<unknown>) => async () => { await run(); refreshSettings(); };
+	const button = (label: string, run: () => Promise<unknown>, id = "") => h("button", { class: "action", id: id || undefined, onclick: then(run) }, label);
+	page.append(settingRow("Password", methods.password ? "Set. Eight characters at least." : "No password: you sign in another way.",
+		button(methods.password ? "Change…" : "Set…", () => changePassword(methods), "password-change"),
+		methods.password && (methods.passkeys ?? []).length >= 2 ? button("Remove…", () => removePassword(), "password-remove") : null));
+	const twoStepSwitch = h("input", { type: "checkbox", id: "two-step", checked: !!methods.twoStep, "aria-label": "Two-step sign-in",
+		onchange: (e: Event) => { (e.target as HTMLInputElement).checked = !!methods.twoStep; void then(() => twoStep(methods))(); } });
+	page.append(settingRow("Two-step sign-in", methods.twoStep ? "On: signing in asks a code from your authenticator app, or a recovery code."
+		: "Off: a code from an authenticator app makes a stolen password useless.", h("label", { class: "switch" }, twoStepSwitch)));
+	const linked = new Set((methods.linked ?? []).map((a) => a.provider));
+	for (const provider of methods.providers ?? []) {
+		page.append(linked.has(provider)
+			? settingRow(provider, "Linked: it signs you in.", button("Unlink", () => background(() => client.UnlinkSignInWith(provider), "Not unlinked", `${provider} signs you in no more.`)))
+			: settingRow(provider, "Not linked.", button("Link…", () => linkProvider(provider))));
+	}
+	if (methods.passkeysOn) {
+		for (const passkey of methods.passkeys ?? []) {
+			page.append(settingRow("Passkey: " + passkey.name.trim(), `Added ${new Date(passkey.added).toLocaleDateString()} · used ${ago(passkey.lastUsed)}`,
+				button("Remove", () => background(() => client.RemovePasskey(passkey.id), "Not removed", "Passkey removed."))));
+		}
+		page.append(settingRow("Add a passkey", "This device's lock, or a security key, signs you in. Holding two, you may remove your password.",
+			button("Add a passkey…", () => addPasskey(), "add-passkey")));
+	}
+}
+
+async function devicesPage(page: HTMLElement): Promise<void> {
+	const loading = h("p", { class: "muted" }, "Reading your devices…");
+	page.append(loading);
+	const list: Device[] = (await client.Devices()) ?? [];
+	loading.remove();
+	for (const device of list) {
+		page.append(settingRow(device.name + (device.current ? " · this device" : ""), `Signed in ${new Date(device.created).toLocaleDateString()} · seen ${ago(device.lastSeen)}`,
+			h("button", { class: "action", "data-device": device.id, onclick: async (e: Event) => {
+				if (device.current) { void signOutDevice(); return; }
+				if (!await confirmAt(e.currentTarget as HTMLElement, `Sign ${device.name} out?`, "It needs to sign in again.", "Sign out")) return;
+				await background(() => client.RevokeDevice(device.id), "Not signed out", "That device is signed out.");
+				refreshSettings();
+			} }, "Sign out")));
+	}
+}
+
+function notificationsPage(page: HTMLElement): void {
+	const quiet = quietWords();
+	const set = async (on: boolean, minutes: number, said: string) => {
+		await background(() => client.SetDoNotDisturb(on ? { on, until: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined } : { on: false }), "Not changed", said);
+		setTimeout(refreshSettings, 300);
+	};
+	const lengths: [number, string][] = [[30, "30 min"], [60, "1 hour"], [480, "8 hours"], [0, "Until I turn it off"]];
+	page.append(settingRow("Do not disturb", quiet ? capital(quiet) + ": no notifications on any device of yours; others see you busy."
+		: "Off: you hear of mentions and direct messages, and every channel set to."),
+	h("div", { class: "row wrap", id: "settings-dnd" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", "data-dnd": String(minutes), onclick: () => void set(true, minutes, "Do not disturb: no notifications.") }, words)),
+		quiet ? h("button", { class: "action primary", id: "settings-dnd-off", onclick: () => void set(false, 0, "Notifications are back.") }, "Turn it off") : null));
+	if ("Notification" in window) {
+		const permission = Notification.permission;
+		page.append(settingRow("This browser's notifications", permission === "granted" ? "Allowed: this page tells you as messages come." : permission === "denied" ? "Blocked in the browser's settings for this page." : "Not allowed yet.",
+			permission === "default" ? h("button", { class: "action", id: "allow-notifications", onclick: () => void Notification.requestPermission().then(refreshSettings) }, "Allow…") : null));
+	}
+	const levels: [string, string][] = [["", "Default"], ["all", "All"], ["mentions", "Mentions"], ["none", "Mute"]];
+	const notify = model.state?.prefs?.notify ?? {};
+	const set2 = Object.keys(notify).filter((id) => notify[id] && channelIn(id)).sort((a, b) => (channelIn(a)!.name).localeCompare(channelIn(b)!.name));
+	if (!set2.length) page.append(h("p", { class: "muted" }, "Every channel notifies as by default: direct messages and mentions. A channel's own level is set in its About (ⓘ)."));
+	for (const id of set2) {
+		const c = channelIn(id)!;
+		const at = Math.max(0, levels.findIndex(([value]) => value === notify[id]));
+		const name = c.direct ? directName(c) : "# " + c.name;
+		page.append(settingRow(name, "", h("div", { class: "segmented", role: "group", "aria-label": "Notifications of " + name, "data-channel-id": id },
+			...levels.map(([value, words], i) => h("button", { class: i === at ? "active" : "", "aria-pressed": String(i === at), "data-level": value || "default",
+				onclick: async () => { await background(() => client.SetNotify({ channelId: id, level: value }), "Not changed"); setTimeout(refreshSettings, 300); } }, words)))));
+	}
+}
+
+function privacyPage(page: HTMLElement): void {
+	const receipts = h("input", { type: "checkbox", id: "receipts-switch", checked: !model.state?.me.noReceipts, "aria-label": "Read receipts",
+		onchange: (e: Event) => void background(() => client.SendReceipts((e.target as HTMLInputElement).checked), "Not switched") });
+	page.append(settingRow("Read receipts", "Send and see read receipts: people see how far you read, you see how far they read. Off, you send none and see none.",
+		h("label", { class: "switch" }, receipts)));
+}
+
+function appearancePage(page: HTMLElement): void {
+	page.append(h("p", { class: "muted" }, "The page follows the browser's light or dark. The desktop app (comms-chat-team) has the themes."));
+}
+
+function aboutAppPage(page: HTMLElement): void {
+	const c = model.state!.connection;
+	const state = ({ online: "online", syncing: "catching up", connecting: "connecting", offline: "no server set up", "signed-out": "signed out" } as Record<string, string>)[c.state] ?? c.state;
+	page.append(settingRow("comms-chat-team-wui", "The web UI: it talks to comms-chat-teamd, the client daemon on this machine, which talks to the team server."),
+		settingRow("Server", c.server + " · " + state),
+		settingRow(model.state!.org.name, "The org on this server."));
+}
+
+// signOutDevice signs this device out of the team server, once asked.
+async function signOutDevice(): Promise<void> {
+	const yes = await new Promise<boolean>((resolve) => {
+		let answered = false;
+		const answer = (value: boolean) => { if (!answered) { answered = true; resolve(value); } box.close(); };
+		const box = dialog("Sign this device out?", [h("p", { class: "muted" }, "Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")],
+			[{ label: "Cancel", run: () => answer(false) }, { label: "Sign out", primary: true, run: () => answer(true) }]);
+		box.classList.add("signout");
+		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(false); } });
+	});
+	if (!yes) return;
+	settingsBox?.close();
+	await background(() => client.SignOut(), "Not signed out", "Signed out.");
+}
+
 
 // proveItIsYou is what the server wants before a change to how the user
 // signs in: their password, or, when they have none, one of their passkeys
@@ -551,564 +2602,12 @@ async function addPasskey(): Promise<void> {
 	} catch (error) { toast("No passkey added: " + reason(error)); }
 }
 
-// richText is a message's Markdown as the client daemon rendered it (safe:
-// no raw HTML, no unsafe links), its links opening a tab of their own.
-function richText(message: Message): HTMLElement {
-	const box = h("div", { class: "text rich" });
-	box.innerHTML = message.html ?? "";
-	for (const a of box.querySelectorAll("a")) { a.target = "_blank"; a.rel = "noopener noreferrer"; }
-	if (message.edited) {
-		const last = box.lastElementChild;
-		(last?.tagName === "P" ? last : box).append(h("span", { class: "edited" }, " (edited)"));
-	}
-	return box;
-}
-
-function messageRow(message: Message, grouped: boolean, tag: string, thread: Topic | undefined, root = false): HTMLElement {
-	const text = message.deleted ? "(deleted)" : message.text + (message.edited ? " (edited)" : "");
-	const gutter = grouped
-		? h("div", { class: "time-gutter" }, clockTime(message.created))
-		: h("div", { class: "avatar", style: `background:${avatarColor(message.authorId)}` }, nameOf(message.authorId).slice(0, 1).toUpperCase());
-	const mentionsMe = (message.mentions ?? []).includes(model.state?.me.id ?? "");
-	return h("div", { class: "message" + (message.deleted ? " deleted" : "") + (root ? " root" : "") + (mentionsMe ? " mention" : ""), "data-id": message.id },
-		gutter,
-		h("div", {},
-			grouped ? null : h("div", {}, h("span", { class: "who" }, nameOf(message.authorId)), h("span", { class: "when" }, "@" + handleOf(message.authorId) + " · " + clockTime(message.created)),
-				tag ? h("span", { class: "tag" }, "‹" + tag + "›") : null,
-				message.public ? (message.externalUrl
-					? h("a", { class: "public-badge", href: message.externalUrl, target: "_blank", rel: "noopener" }, "⇄ public")
-					: h("span", { class: "public-badge" }, "⇄ public")) : null,
-				message.awaitingApproval ? h("button", { class: "public-badge awaiting", title: "Send the agent's message to the platform", onclick: () => void approve(message) }, "⧗ awaiting approval · Approve") : null),
-			message.html && !message.deleted ? richText(message) : text ? h("div", { class: "text" }, text) : null,
-			(message.files ?? []).length ? h("div", { class: "files" }, ...(message.files ?? []).map(fileView)) : null,
-			(message.reactions ?? []).length ? h("div", { class: "reactions" }, ...(message.reactions ?? []).map((r) => {
-				const users = r.users ?? [];
-				const mine = users.includes(model.state?.me.id ?? "");
-				return h("button", { class: "chip" + (mine ? " mine" : ""), title: users.map(nameOf).join(", "), onclick: () => void react(message, r.emoji) }, `${r.emoji} ${users.length}`);
-			})) : null,
-			thread ? h("div", { class: "note" }, h("button", { onclick: () => open(model.channel, thread.id) }, `↳ ${thread.replies} ${thread.replies === 1 ? "reply" : "replies"}`)) : null),
-		!message.deleted ? h("div", { class: "tools" },
-			h("button", { onclick: () => void react(message, "👍"), title: "React with 👍" }, "👍"),
-			h("button", { onclick: () => void reactWith(message), title: "React" }, "☺+"),
-			whole() ? h("button", { onclick: () => openThread(message), title: "Reply in thread" }, "↳ Reply") : null,
-			message.authorId === model.state?.me.id ? h("button", { onclick: () => void edit(message), title: "Edit" }, "Edit") : null,
-			message.authorId === model.state?.me.id || model.state?.me.role === "owner" || model.state?.me.role === "admin"
-				? h("button", { onclick: () => void remove(message), title: "Delete" }, "Delete") : null) : null);
-}
-
-// react adds an emoji to a message, or takes the user's away.
-async function react(message: Message, emoji: string): Promise<void> {
-	const mine = (message.reactions ?? []).some((r) => r.emoji === emoji && (r.users ?? []).includes(model.state?.me.id ?? ""));
-	try { await client.React({ messageId: message.id, emoji, remove: mine }); } catch (error) { toast("No reaction: " + reason(error)); }
-}
-
-// approve sends an agent's message awaiting approval to the platform.
-async function approve(message: Message): Promise<void> {
-	if (!confirm(`Send the agent's message to the platform, public?\n\n${message.text.slice(0, 200)}`)) return;
-	try { await client.Approve(message.id); } catch (error) { toast("Not approved: " + reason(error)); }
-}
-
-async function reactWith(message: Message): Promise<void> {
-	const emoji = await ask("React", "an emoji: 👍 🎉 ✅ 👀 ❤️ or :name:");
-	if (emoji) await react(message, emoji);
-}
-
-async function edit(message: Message): Promise<void> {
-	const text = await ask("Edit message", "the message", message.text);
-	if (!text || text === message.text) return;
-	try { await client.Edit({ id: message.id, text }); } catch (error) { toast("Not edited: " + reason(error)); }
-}
-
-async function remove(message: Message): Promise<void> {
-	if (!confirm(`Delete the message for everyone?\n\n${message.text.slice(0, 200)}`)) return;
-	try { await client.Delete(message.id); } catch (error) { toast("Not deleted: " + reason(error)); }
-}
-
-// editLast edits the user's last message on the screen.
-function editLast(): boolean {
-	const me = model.state?.me.id;
-	for (let i = model.messages.length - 1; i >= 0; i--) {
-		const m = model.messages[i];
-		if (whole() && m.topicId && topicById(m.topicId)?.rootId) continue;
-		if (m.authorId === me && !m.deleted) { void edit(m); return true; }
-	}
-	return false;
-}
-
-// --- files
-
-function sizeText(n: number): string {
-	if (n < 1000) return `${n} B`;
-	const units = ["kB", "MB", "GB"];
-	let value = n, unit = -1;
-	while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
-	return `${value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
-}
-
-// blobURL reads a file through the client daemon, once, as an object URL.
-async function blobURL(file: File): Promise<string> {
-	const known = model.blobs.get(file.id);
-	if (known) return known;
-	const stream = await client.Download(file.id);
-	const bytes = await stream.readAll();
-	const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: file.contentType }));
-	model.blobs.set(file.id, url);
-	return url;
-}
-
-async function saveFile(file: File): Promise<void> {
-	try {
-		const link = h("a", { href: await blobURL(file), download: file.name });
-		document.body.append(link);
-		link.click();
-		link.remove();
-	} catch (error) { toast("Not downloaded: " + reason(error)); }
-}
-
-function fileView(file: File): HTMLElement {
-	if (file.contentType.startsWith("image/") && file.size < 8_000_000) {
-		const image = h("img", { class: "preview", alt: file.name, title: file.name + " — click to download", onclick: () => void saveFile(file) });
-		void blobURL(file).then((url) => { image.src = url; }).catch(() => image.replaceWith(fileChip(file)));
-		return image;
-	}
-	return fileChip(file);
-}
-
-function fileChip(file: File): HTMLElement {
-	return h("button", { class: "file", title: "Download", onclick: () => void saveFile(file) }, `📎 ${file.name}`, h("span", { class: "size" }, sizeText(file.size)));
-}
-
-async function uploadAll(files: FileList | null | undefined): Promise<void> {
-	const channel = current();
-	if (!channel || !files) return;
-	if (!channel.member) { toast(`Join #${channel.name} first.`); return; }
-	for (const f of Array.from(files)) {
-		try {
-			const kept = await client.Upload({ channelId: channel.id, name: f.name, contentType: f.type || undefined }, f.stream() as ReadableStream<Uint8Array>);
-			model.pending.push(kept);
-			drawPending();
-		} catch (error) { toast(`${f.name} not attached: ${reason(error)}`); }
-	}
-	focusComposer();
-}
-
-function onDrop(event: DragEvent): void {
-	event.preventDefault();
-	void uploadAll(event.dataTransfer?.files);
-}
-
-function drawPending(): void {
-	const area = document.getElementById("pending");
-	if (!area) return;
-	area.replaceChildren(...model.pending.map((f, i) => h("span", { class: "file" }, `📎 ${f.name}`, h("span", { class: "size" }, sizeText(f.size)),
-		h("button", { class: "remove", title: "Leave out", onclick: () => { model.pending.splice(i, 1); drawPending(); } }, "×"))));
-}
-
-function outboxRow(out: OutboxItem): HTMLElement {
-	const me = model.state!.me;
-	const failed = out.state === "failed";
-	return h("div", { class: "message pending" },
-		h("div", { class: "avatar", style: `background:${avatarColor(me.id)};opacity:.5` }, (me.name || me.handle).slice(0, 1).toUpperCase()),
-		h("div", {}, h("div", {}, h("span", { class: "who" }, me.name || me.handle)),
-			h("div", { class: "text" }, out.message.text),
-			failed
-				? h("div", { class: "note bad" }, "✗ Not sent: " + (out.error ?? ""),
-					h("button", { onclick: () => void client.Retry(out.clientMsgId) }, "Retry"),
-					h("button", { onclick: () => void client.Discard(out.clientMsgId) }, "Discard"))
-				: h("div", { class: "note" }, "… sending")));
-}
-
-function inView(out: OutboxItem): boolean {
-	const m = out.message;
-	if (model.topic) {
-		const topic = topicById(model.topic);
-		return m.topicId === model.topic || !!topic && ((!!topic.rootId && m.threadOf === topic.rootId) || (m.topicTitle ?? "").toLowerCase() === topic.title.toLowerCase());
-	}
-	if (model.threadOf) return m.threadOf === model.threadOf;
-	if (model.newTopic) return (m.topicTitle ?? "").toLowerCase() === model.newTopic.toLowerCase();
-	return !m.threadOf;
-}
-
-function drawPanel(): void {
-	const channel = current();
-	const panel = $("panel");
-	if (!channel) { panel.replaceChildren(); return; }
-	const label = channel.topics === "required" ? "Topics" : "Threads";
-	const rows: Node[] = [h("button", { class: "topic" + (whole() ? " active" : ""), onclick: () => open(channel.id) }, h("span", { class: "title" }, channel.direct ? "All messages" : "All of #" + channel.name))];
-	for (const topic of model.topics) {
-		const unread = topicUnread(topic);
-		const mark = unread ? "● " : topic.resolved ? "✔ " : topic.rootId ? "↳ " : "• ";
-		rows.push(h("button", { class: "topic" + (topic.id === model.topic ? " active" : "") + (unread ? " unread" : ""), onclick: () => open(channel.id, topic.id) },
-			h("span", { class: "title" }, mark + topic.title), h("span", { class: "count" }, String(topic.replies))));
-	}
-	panel.replaceChildren(h("h2", {}, label, channel.member ? h("button", { class: "small", onclick: () => void newTopic() }, "+ Topic") : null),
-		h("div", { class: "topics" }, ...rows));
-}
-
-function drawStatus(): void {
-	const state = model.state!;
-	const c = state.connection;
-	const words: Record<string, string> = { online: "online", syncing: "catching up", offline: "offline: no server set up", connecting: "connecting", "signed-out": "signed out" };
-	let text = words[c.state] ?? c.state;
-	if (c.state === "connecting" && c.error) text += ` (${c.error})`;
-	if (c.state === "online") {
-		const mine = model.presence.get(state.me.id);
-		if (mine && mine !== "online") text += ` (${presenceWords(mine)})`;
-		const quiet = quietWords();
-		if (quiet) text += " · " + quiet;
-	}
-	const outbox = state.outbox ?? [];
-	const failed = outbox.filter((o) => o.state === "failed").length, pending = outbox.length - failed;
-	if (pending) text += ` · ${pending} sending`;
-	if (failed) text += ` · ${failed} not sent`;
-	const askNotify = "Notification" in window && Notification.permission === "default"
-		? h("button", { class: "allow", onclick: () => void Notification.requestPermission().then(() => drawStatus()) }, "Allow notifications") : null;
-	$("status").replaceChildren(h("span", { class: "dot " + c.state }), text, ...(askNotify ? [askNotify] : []));
-	const mentions = channels().reduce((sum, ch) => sum + (ch.member ? ch.mentions : 0), 0);
-	document.title = (mentions ? `(${mentions}) ` : "") + (state.known ? state.org.name + " · " : "") + "comms-chat-team";
-}
-
-function scrollToBottom(): void {
-	const list = document.getElementById("messages");
-	if (list) list.scrollTop = list.scrollHeight;
-}
-
-function onScroll(): void {
-	const list = $("messages");
-	if (list.scrollTop < 60) void loadOlder();
-	if (atBottom()) markRead();
-}
-
-function fitComposer(composer: HTMLTextAreaElement): void {
-	composer.style.height = "auto";
-	composer.style.height = composer.scrollHeight + "px";
-}
-
-function focusComposer(): void { (document.getElementById("composer") as HTMLTextAreaElement | null)?.focus(); }
-
-function onComposerKey(event: KeyboardEvent): void {
-	const composer = event.target as HTMLTextAreaElement;
-	if (event.key === "ArrowUp" && composer.value === "" && editLast()) { event.preventDefault(); return; }
-	if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
-		event.preventDefault();
-		void send((event.target as HTMLTextAreaElement).value);
-	}
-}
-
-// --- dialogs
-
-function dialog(title: string, body: Node[], buttons: { label: string; primary?: boolean; run: () => void }[]): HTMLDialogElement {
-	const element = h("dialog", {}, h("h3", {}, title), ...body,
-		h("div", { class: "buttons" }, ...buttons.map((b) => h("button", { class: b.primary ? "primary" : "", onclick: b.run }, b.label))));
-	element.addEventListener("close", () => { element.remove(); focusComposer(); });
-	document.body.append(element);
-	element.showModal();
-	return element;
-}
-
-function ask(title: string, placeholder: string, value = ""): Promise<string> {
-	return new Promise((resolve) => {
-		const input = h("input", { type: "text", placeholder, value });
-		let answered = false;
-		const done = (value: string) => { if (!answered) { answered = true; resolve(value.trim()); } box.close(); };
-		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
-		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Start", primary: true, run: () => done(input.value) }]);
-		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
-		input.focus();
-	});
-}
-
-// askSecret asks for a password, as typed (not trimmed); "" when cancelled.
-function askSecret(title: string, placeholder: string): Promise<string> {
-	return new Promise((resolve) => {
-		const input = h("input", { type: "password", placeholder, autocomplete: "current-password" });
-		let answered = false;
-		const done = (value: string) => { if (!answered) { answered = true; resolve(value); } box.close(); };
-		input.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); done(input.value); } });
-		const box = dialog(title, [input], [{ label: "Cancel", run: () => done("") }, { label: "Continue", primary: true, run: () => done(input.value) }]);
-		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(""); } });
-		input.focus();
-	});
-}
-
-async function newTopic(): Promise<void> {
-	const title = await ask("New topic", "Title");
-	if (!title) return;
-	const existing = model.topics.find((t) => !t.rootId && t.title.toLowerCase() === title.toLowerCase());
-	if (existing) open(model.channel, existing.id); else open(model.channel, "", "", title);
-}
-
-function newChannel(): void {
-	const name = h("input", { type: "text", placeholder: "name" });
-	const isPrivate = h("input", { type: "checkbox" });
-	const required = h("input", { type: "checkbox" });
-	const create = async () => {
-		const value = name.value.trim().replace(/^#/, "");
-		if (!value) return;
-		box.close();
-		try {
-			const made = await client.CreateChannel({ name: value, private: isPrivate.checked, topics: required.checked ? "required" : "optional", groupId: current()?.groupId || undefined });
-			await reload();
-			open(made.id);
-		} catch (error) { toast("Not made: " + reason(error)); }
-	};
-	name.addEventListener("keydown", (e) => { if (e.key === "Enter") void create(); });
-	const box = dialog("New channel", [name, h("label", {}, isPrivate, " Private: members only"), h("label", {}, required, " Every message in a topic")],
-		[{ label: "Cancel", run: () => box.close() }, { label: "Create", primary: true, run: () => void create() }]);
-	name.focus();
-}
-
-function newDirect(): void {
-	const people = h("input", { type: "text", placeholder: "@handle, @handle", list: "handles" });
-	const handles = h("datalist", { id: "handles" }, ...(model.state?.users ?? []).filter((u) => u.id !== model.state?.me.id).map((u) => h("option", { value: "@" + u.handle }, u.name)));
-	const start = async () => {
-		const ids: string[] = [], unknown: string[] = [];
-		for (const word of people.value.split(/[\s,]+/).filter(Boolean)) {
-			const user = model.state?.users?.find((u) => u.handle.toLowerCase() === word.replace(/^@/, "").toLowerCase());
-			if (user) ids.push(user.id); else unknown.push(word);
-		}
-		if (unknown.length) { toast("No one is " + unknown.join(", ")); return; }
-		if (!ids.length) return;
-		box.close();
-		try {
-			const channel = await client.OpenDirect(ids);
-			await reload();
-			open(channel.id);
-		} catch (error) { toast("Not opened: " + reason(error)); }
-	};
-	people.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void start(); } });
-	const box = dialog("New direct message", [people, handles], [{ label: "Cancel", run: () => box.close() }, { label: "Open", primary: true, run: () => void start() }]);
-	people.focus();
-}
-
-function switcher(): void {
-	const filter = h("input", { type: "text", placeholder: "Jump to a channel" });
-	const list = h("div", { class: "switch-list" });
-	let shown: ClientapiChannel[] = [];
-	let chosen = 0;
-	const fill = () => {
-		const typed = filter.value.replace(/^#/, "").toLowerCase();
-		shown = sidebarOrder().filter((c) => (c.direct ? directName(c) : c.name).toLowerCase().includes(typed.replace(/^@/, "")));
-		chosen = Math.min(chosen, Math.max(shown.length - 1, 0));
-		list.replaceChildren(...shown.map((c, i) => h("button", { class: i === chosen ? "chosen" : "", onclick: () => go(i) },
-			title(c) + (c.unread > 0 ? `  (${c.unread})` : ""))));
-	};
-	const go = (index: number) => { const target = shown[index]; box.close(); if (target) open(target.id); };
-	filter.addEventListener("input", () => { chosen = 0; fill(); });
-	filter.addEventListener("keydown", (e) => {
-		if (e.key === "ArrowDown") { chosen = Math.min(chosen + 1, shown.length - 1); fill(); e.preventDefault(); }
-		if (e.key === "ArrowUp") { chosen = Math.max(chosen - 1, 0); fill(); e.preventDefault(); }
-		if (e.key === "Enter") { e.preventDefault(); go(chosen); }
-	});
-	const box = dialog("Switch to", [filter, list], []);
-	fill();
-	filter.focus();
-}
-
-// snippetNodes draws a search hit's snippet, its words found marked.
-function snippetNodes(snippet: string): Node[] {
-	const nodes: Node[] = [];
-	snippet.replace(/\n/g, " ").split("\x02").forEach((part, i) => {
-		const end = part.indexOf("\x03");
-		if (i === 0 || end < 0) { nodes.push(document.createTextNode(part)); return; }
-		nodes.push(h("mark", {}, part.slice(0, end)), document.createTextNode(part.slice(end + 1)));
-	});
-	return nodes;
-}
-
-function search(initial = ""): void {
-	const query = h("input", { type: "text", placeholder: "words, from:@handle, in:#channel, before:2026-11-03", value: initial });
-	const note = h("div", { class: "search-note" }, "Enter searches.");
-	const list = h("div", { class: "search-list" });
-	const run = async () => {
-		note.textContent = "Searching…";
-		try {
-			const results = await client.Search({ query: query.value, limit: 100 });
-			const hits = results.hits ?? [];
-			note.textContent = hits.length === 0 ? "Nothing found." : results.more ? `The newest ${hits.length} found; more with other words.` : `${hits.length} found.`;
-			list.replaceChildren(...hits.map((hit) => h("button", {
-				onclick: () => { box.close(); open(hit.message.channelId, hit.message.topicId ?? ""); },
-			}, h("span", { class: "where" }, "#" + (channels().find((c) => c.id === hit.message.channelId)?.name ?? "") + " · " + nameOf(hit.message.authorId) + " · " + clockTime(hit.message.created)),
-				h("span", { class: "snippet" }, ...snippetNodes(hit.snippet)))));
-		} catch (error) { note.textContent = reason(error); }
-	};
-	query.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void run(); } });
-	const box = dialog("Search", [query, note, list], []);
-	box.classList.add("search");
-	query.focus();
-	if (initial) void run();
-}
-
-async function join(): Promise<void> {
-	const channel = current();
-	if (!channel) return;
-	try { await client.JoinChannel(channel.id); await reload(); } catch (error) { toast("Not joined: " + reason(error)); }
-}
-
-document.addEventListener("keydown", (event) => {
-	if (ended || document.querySelector("dialog[open]")) return;
-	if (model.admin) { if (event.key === "Escape") { event.preventDefault(); closeAdmin(); } return; }
-	if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); switcher(); }
-	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") { event.preventDefault(); search(); }
-	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") { event.preventDefault(); newDirect(); }
-	else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") { event.preventDefault(); togglePublic(); }
-	else if (event.altKey && event.key === "ArrowDown") { event.preventDefault(); step(1, false); }
-	else if (event.altKey && event.key === "ArrowUp") { event.preventDefault(); step(-1, false); }
-	else if (event.altKey && event.key.toLowerCase() === "a") { event.preventDefault(); step(1, true); }
-	else if (event.key === "Escape" && !whole()) { event.preventDefault(); open(model.channel); }
-});
-document.addEventListener("visibilitychange", () => { if (!ended) markRead(); });
-
-// --- presence, typing and notification levels
-
-function presenceWords(state: string | undefined): string {
-	return state === "online" ? "online" : state === "away" ? "away" : state === "busy" ? "do not disturb" : "offline";
-}
-
-// presenceDot is how a user is there: a dot, its words for screen readers.
-function presenceDot(userId: string): HTMLElement {
-	const state = model.presence.get(userId) ?? "offline";
-	return h("span", { class: "presence " + state, title: presenceWords(state), role: "img", "aria-label": presenceWords(state) });
-}
-
-function levelOf(channelId: string): string { return model.state?.prefs?.notify?.[channelId] ?? ""; }
-
-// quietWords says how do-not-disturb stands: "" when off.
-function quietWords(): string {
-	const dnd = model.state?.prefs?.doNotDisturb;
-	if (!dnd?.on) return "";
-	if (!dnd.until) return "do not disturb";
-	const until = new Date(dnd.until);
-	if (until.getTime() <= Date.now()) return "";
-	return "do not disturb until " + until.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-// drawTyping says who is typing in the conversation open.
-function drawTyping(): void {
-	const line = document.getElementById("typing");
-	if (!line) return;
-	const who: string[] = [];
-	for (const t of model.typing) {
-		if (t.channelId !== model.channel || (model.topic && t.topicId !== model.topic)) continue;
-		const name = "@" + handleOf(t.userId ?? "");
-		if (!who.includes(name)) who.push(name);
-	}
-	line.textContent = who.length === 0 ? "" : who.length === 1 ? `${who[0]} is typing…` : who.length === 2 ? `${who[0]} and ${who[1]} are typing…`
-		: who.length === 3 ? `${who[0]}, ${who[1]} and ${who[2]} are typing…` : `${who.length} people are typing…`;
-}
-
-// typed tells the daemon the user is typing, every 3 seconds at most
-// (half of chatapi.TypingFor).
-let lastTyping = 0;
-function typed(text: string): void {
-	const channel = current();
-	if (!text || !channel?.member || Date.now() - lastTyping < 3000) return;
-	lastTyping = Date.now();
-	void client.Typing({ channelId: channel.id, topicId: model.topic || undefined }).catch(() => undefined);
-}
-
-const levels: [string, string][] = [["", "Default: mentions and direct messages"], ["all", "Every message"], ["mentions", "Mentions only"], ["none", "Nothing (muted)"]];
-
-// channelSettings opens the channel open's settings: name, purpose,
-// notifications, archived, members (added by handle), leaving or joining.
-function channelSettings(): void {
-	const channel = current();
-	if (!channel) return;
-	const body: Node[] = [];
-	const name = h("input", { type: "text", value: channel.name, "aria-label": "Name" });
-	const purpose = h("input", { type: "text", value: channel.purpose ?? "", placeholder: "what the channel is for", "aria-label": "Purpose" });
-	if (!channel.direct) body.push(h("label", {}, "Name", name), h("label", {}, "Purpose", purpose));
-	const level = levelOf(channel.id);
-	const radios = levels.map(([value, words]) => h("input", { type: "radio", name: "notify", value, checked: value === level }));
-	body.push(h("fieldset", { class: "levels" }, h("legend", {}, "Notifications"), ...radios.map((radio, i) => h("label", {}, radio, " " + levels[i][1]))));
-	const archived = h("input", { type: "checkbox", checked: !!channel.archived });
-	if (!channel.direct) body.push(h("label", {}, archived, " Archived: kept, read-only"));
-	const members = (channel.members ?? []).map((id) => h("span", { class: "member" }, presenceDot(id), "@" + handleOf(id)));
-	body.push(h("div", { class: "members" }, `Members (${members.length}): `, ...members));
-	const add = h("input", { type: "text", placeholder: "Add: @handle, @handle", "aria-label": "Add members", list: "add-handles" });
-	const addHandles = h("datalist", { id: "add-handles" }, ...(model.state?.users ?? []).filter((u) => !(channel.members ?? []).includes(u.id)).map((u) => h("option", { value: "@" + u.handle }, u.name)));
-	if (channel.member && !channel.direct) body.push(add, addHandles);
-	const save = async () => {
-		box.close();
-		try {
-			const update: { id: string; name?: string; purpose?: string; archived?: boolean } = { id: channel.id };
-			const typedName = name.value.trim().replace(/^#/, ""), typedPurpose = purpose.value.trim();
-			if (!channel.direct && typedName && typedName !== channel.name) update.name = typedName;
-			if (!channel.direct && typedPurpose !== (channel.purpose ?? "")) update.purpose = typedPurpose;
-			if (!channel.direct && archived.checked !== !!channel.archived) update.archived = archived.checked;
-			if (Object.keys(update).length > 1) await client.UpdateChannel(update);
-			const chosen = radios.find((r) => r.checked)?.value ?? "";
-			if (chosen !== level) await client.SetNotify({ channelId: channel.id, level: chosen });
-			const ids: string[] = [], unknown: string[] = [];
-			for (const word of add.value.split(/[\s,]+/).filter(Boolean)) {
-				const user = model.state?.users?.find((u) => u.handle.toLowerCase() === word.replace(/^@/, "").toLowerCase());
-				if (user) ids.push(user.id); else unknown.push(word);
-			}
-			if (unknown.length) toast("No one is " + unknown.join(", "));
-			if (ids.length) await client.AddMembers({ channelId: channel.id, userIds: ids });
-		} catch (error) { toast("Not saved: " + reason(error)); }
-	};
-	const buttons: { label: string; primary?: boolean; run: () => void }[] = [];
-	if (channel.member && !channel.direct) {
-		buttons.push({ label: "Leave", run: () => { box.close(); void client.LeaveChannel(channel.id).then(() => toast(`You left #${channel.name}.`), (error) => toast("Not left: " + reason(error))); } });
-	}
-	if (!channel.member && !channel.private) buttons.push({ label: "Join", run: () => { box.close(); void join(); } });
-	buttons.push({ label: "Cancel", run: () => box.close() }, { label: "Save", primary: true, run: () => void save() });
-	const box = dialog(channel.direct ? directName(channel) : "#" + channel.name, body, buttons);
-	box.classList.add("settings");
-	(channel.direct ? radios[0] : name).focus();
-}
-
 // --- the account
 
 // codeNeeded reports a sign-in that wants the authenticator app's code.
 function codeNeeded(error: unknown): boolean {
 	const remote = error as { is?: (code: string) => boolean };
 	return (typeof remote?.is === "function" && remote.is("chat.code-needed")) || reason(error).includes("authenticator app is needed");
-}
-
-// account opens the account dialog: name, how the user signs in, devices,
-// do not disturb, signing this device out.
-async function account(): Promise<void> {
-	let methods: SignInMethods;
-	try { methods = await client.SignInMethods(); } catch (error) { toast("Account: " + reason(error)); return; }
-	const me = model.state!.me;
-	const name = h("input", { type: "text", value: me.name, "aria-label": "Your name" });
-	const linked = new Set((methods.linked ?? []).map((a) => a.provider));
-	const then = (run: () => unknown) => () => { box.close(); void run(); };
-	const button = (label: string, run: () => unknown) => h("button", { class: "action", onclick: then(run) }, label);
-	const lines: Node[] = [
-		h("label", {}, "Your name, as others see it", name),
-		h("p", {}, `@${me.handle} · `, presenceDot(me.id), " " + presenceWords(model.presence.get(me.id))),
-		h("h4", {}, "Signing in"),
-		h("p", {}, `Password: ${methods.password ? "set" : "none"} · two-step sign-in: ${methods.twoStep ? "on" : "off"}`),
-		h("div", { class: "row" }, button(methods.password ? "Change password…" : "Set a password…", () => changePassword(methods)),
-			methods.password && (methods.passkeys ?? []).length >= 2 ? button("Remove password…", () => removePassword()) : null,
-			button(methods.twoStep ? "Turn two-step off…" : "Turn two-step on…", () => twoStep(methods))),
-	];
-	if ((methods.providers ?? []).length) {
-		lines.push(h("h4", {}, "Providers"), ...(methods.providers ?? []).map((provider) => h("div", { class: "row" }, h("span", { class: "grow" }, provider + (linked.has(provider) ? " (linked)" : "")),
-			linked.has(provider) ? button("Unlink", () => client.UnlinkSignInWith(provider).then(() => toast(`${provider} signs you in no more.`), (error) => toast("Not unlinked: " + reason(error))))
-				: button("Link…", () => linkProvider(provider)))));
-	}
-	if (methods.passkeysOn) {
-		lines.push(h("h4", {}, "Passkeys"), ...(methods.passkeys ?? []).map((passkey) => h("div", { class: "row" },
-			h("span", { class: "grow" }, `${passkey.name} · added ${new Date(passkey.added).toLocaleDateString()} · ${passkey.lastUsed ? "used " + new Date(passkey.lastUsed).toLocaleDateString() : "never used"}`),
-			button("Remove", () => client.RemovePasskey(passkey.id).then(() => toast("Passkey removed."), (error) => toast("Not removed: " + reason(error)))))),
-		h("div", { class: "row" }, button("Add a passkey…", () => addPasskey())));
-	}
-	lines.push(h("h4", {}, "This device and others"),
-		h("div", { class: "row" }, button("Devices…", () => devices()), button("Do not disturb…", () => doNotDisturb()), button("Sign this device out…", () => signOutDevice())));
-	const saveName = async () => {
-		box.close();
-		const typed = name.value.trim();
-		if (typed === me.name) return;
-		try { await client.UpdateProfile({ name: typed }); toast("Name changed."); } catch (error) { toast("Name not changed: " + reason(error)); }
-	};
-	name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); void saveName(); } });
-	const box = dialog("Account", lines, [{ label: "Close", run: () => box.close() }, { label: "Save name", primary: true, run: () => void saveName() }]);
-	box.classList.add("settings");
-	name.focus();
 }
 
 // askSecrets asks for passwords, as typed; undefined when cancelled.
@@ -1213,40 +2712,6 @@ async function linkProvider(provider: string): Promise<void> {
 		await throughProvider(() => client.StartProvider({ provider, link: true, reauth }), askCode);
 		toast(`Linked: ${provider} signs you in.`);
 	} catch (error) { toast("Not linked: " + reason(error)); }
-}
-
-async function devices(): Promise<void> {
-	try {
-		const list = (await client.Devices()) ?? [];
-		const rows = list.map((device) => h("div", { class: "row" },
-			h("span", { class: "grow" }, `${device.name}${device.current ? " (this device)" : ""} · signed in ${new Date(device.created).toLocaleDateString()} · ${device.lastSeen ? "seen " + new Date(device.lastSeen).toLocaleString() : "never seen"}`),
-			h("button", { class: "action", onclick: () => {
-				box.close();
-				if (device.current) { void signOutDevice(); return; }
-				void client.RevokeDevice(device.id).then(() => toast("That device is signed out."), (error) => toast("Not signed out: " + reason(error)));
-			} }, "Sign out")));
-		const box = dialog("Devices signed in", rows, [{ label: "Close", primary: true, run: () => box.close() }]);
-		box.classList.add("settings");
-	} catch (error) { toast("Devices: " + reason(error)); }
-}
-
-function doNotDisturb(): void {
-	const lengths: [number, string][] = [[30, "For 30 minutes"], [60, "For an hour"], [480, "For 8 hours"], [0, "Until I turn it off"]];
-	const set = async (on: boolean, minutes: number) => {
-		box.close();
-		try {
-			await client.SetDoNotDisturb(on ? { on, until: minutes ? new Date(Date.now() + minutes * 60_000).toISOString() : undefined } : { on: false });
-			toast(on ? "Do not disturb: no notifications." : "Notifications are back.");
-		} catch (error) { toast("Not changed: " + reason(error)); }
-	};
-	const box = dialog("Do not disturb", [h("p", {}, "No notifications while it lasts, on every device of yours; others see you as busy."),
-		h("div", { class: "column" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", onclick: () => void set(true, minutes) }, words)),
-			h("button", { class: "action", onclick: () => void set(false, 0) }, "Off"))], [{ label: "Cancel", run: () => box.close() }]);
-}
-
-async function signOutDevice(): Promise<void> {
-	if (!confirm("Sign this device out of the team server? Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")) return;
-	try { await client.SignOut(); } catch (error) { toast("Not signed out: " + reason(error)); }
 }
 
 // --- the sign-in screen
@@ -1903,7 +3368,7 @@ function sessionEnded(): void {
 	stopConnecting.abort();
 	void live?.close().catch(() => {});
 	clearTimeout(scheduled);
-	for (const dialog of document.querySelectorAll("dialog")) dialog.remove();
+	for (const dialog of document.querySelectorAll("dialog, .popover")) dialog.remove();
 	const root = $("root");
 	root.replaceChildren();
 	root.hidden = true;
@@ -1949,10 +3414,15 @@ async function start(): Promise<void> {
 		// read first, and again when they were kept no longer.
 		connection = await connect({
 			url: clients, name: "web", version: "0.1.0", reconnect: true, signal: stopConnecting.signal,
-			onStatus: (status) => { if (status.phase === "waiting" || status.phase === "closed") void checkSession(); },
+			onStatus: (status) => {
+					if (status.phase === "waiting" || status.phase === "closed") {
+						void checkSession();
+						if (model.state && !model.daemonLost) { model.daemonLost = true; drawProblem(); }
+					}
+				},
 			events: clientEvents({ server: take, resynced: take, connection: take, outbox: take, draft: take, notify: take }),
 			states: clientStates({
-				presence: (list) => { model.presence = new Map((list ?? []).map((p: Presence) => [p.userId, p.state])); if (model.state && !ended) { drawSidebar(); drawStatus(); } },
+				presence: (list) => { model.presence = new Map((list ?? []).map((p: Presence) => [p.userId, p.state])); if (model.state && !ended) presenceChanged(); },
 				typing: (list) => { model.typing = list ?? []; if (model.state && !ended) drawTyping(); },
 			}),
 			onReload: async (connection) => {
