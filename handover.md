@@ -1322,3 +1322,12 @@ has not got. Table: the coordinator's scratchpad, parity/comms-chat-team.md
   (the view's text drops blank rows at its foot). desk's Chromium did not
   answer Page.captureScreenshot while the messages list held the focus
   (twice): the step shoots nothing; not chased further.
+
+## Parity round 3: the owner's answers, 2026-11-18
+The owner answered round 2's questions (coordinator's scratchpad, `parity/owner-answers-2026-11-18.md`; the table's "Round 3" part in `parity/comms-chat-team.md`).
+- **TUI:** no longer quits on Ctrl+C; terminal-ui's Ctrl+L redraw and Ctrl+Z suspend unbound too (`tui.TerminalKeys`, called by the program right after ui.New, so the starting and failed screens have it, and by bindKeys). **Alt+X is not bound to quit:** the GUI's Alt+X discards a message the server refused (outbox Discard), and the brief says a clash is reported, not bound. Until the owner settles it the TUI has no quit key, as the GUI (close the terminal). The failed screen no longer says "Ctrl+C quits".
+- **Page (answer 7):** Settings › Notifications has "Let this browser show notifications" (#allow-notifications, Notification.requestPermission), shown while the browser has not been asked (round 2's "This browser's notifications" row stays gone). Bundle rebuilt with web/build.sh (the committed one rebuilt byte for byte first).
+- **readme:** the TUI's keys table brought to the GUI's keys (it still listed round 1's).
+- **Tests:** internal/tui TestNoTerminalOnlyKeys (Ctrl+C, Ctrl+L, Alt+X do not quit; app.quit/redraw/suspend keyless; Alt+X still Discard); webui parity (the button there); e2e TestSmoke: Ctrl+C/Ctrl+L leave both TUIs running, then the terminals close; vm.py: the same for bob's TUI (then its window killed), the page's button checked.
+- **Checks:** vet ./... on linux, windows, darwin, freebsd; `go test -race` of internal/tui, internal/webui and e2e (e2e's dee step quit with Ctrl+C too: now its terminal closes). **The pre-try gate: tests ok, build ok, VM 50 of 50 steps ok → PASS** (the coordinator's scratchpad `parity/gates/team-r3`). TUI screenshots looked at (bob's #general after the delete, the last before the terminal closes).
+- **Question for the owner:** Alt+X (the suite's TUI quit) is the GUI's Discard here. Proposal: keep the GUI's Discard on Alt+X and give the TUI no quit key (as the GUI), or move Discard in the GUI to another key (a GUI change) and bind Alt+X to quit.

@@ -50,7 +50,7 @@ func (thisRef *Host) Starting(status string) {
 func (thisRef *Host) Failed(reason string, retry func()) {
 	message := widgets.NewLabel(reason)
 	message.SetWrap(true)
-	help := widgets.NewLabel("comms-chat-teamd runs the client side: it is started next to this program or from PATH, or as your user service. To set it up by hand: comms-chat-teamd setup --server <address> --handle <you>, then comms-chat-teamd serve. Ctrl+C quits.")
+	help := widgets.NewLabel("comms-chat-teamd runs the client side: it is started next to this program or from PATH, or as your user service. To set it up by hand: comms-chat-teamd setup --server <address> --handle <you>, then comms-chat-teamd serve.")
 	help.SetWrap(true)
 	screen := ui.Column(widgets.NewLabel("comms-chat-team cannot reach its client daemon"), message, help)
 	screen.SetGap(1)

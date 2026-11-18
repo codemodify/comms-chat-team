@@ -2603,6 +2603,13 @@ function notificationsPage(page: HTMLElement): void {
 		: "Off: you hear of mentions and direct messages, and every channel set to."),
 	h("div", { class: "row wrap", id: "settings-dnd" }, ...lengths.map(([minutes, words]) => h("button", { class: "action", "data-dnd": String(minutes), onclick: () => void set(true, minutes, "Do not disturb: no notifications.") }, words)),
 		quiet ? h("button", { class: "action primary", id: "settings-dnd-off", onclick: () => void set(false, 0, "Notifications are back.") }, "Turn it off") : null));
+	// The owner, 2026-11-18: the page asks the browser with a button of its
+	// own, there while the browser has not been asked (a page may ask only
+	// then; once answered, the browser's own settings change it).
+	if ("Notification" in window && Notification.permission === "default") {
+		page.append(h("div", { class: "row wrap" }, h("button", { class: "action", id: "allow-notifications",
+			onclick: () => void Notification.requestPermission().then(refreshSettings, refreshSettings) }, "Let this browser show notifications")));
+	}
 	const levels: [string, string][] = [["", "Default"], ["all", "All"], ["mentions", "Mentions"], ["none", "Mute"]];
 	const notify = model.state?.prefs?.notify ?? {};
 	const set2 = Object.keys(notify).filter((id) => notify[id] && channelIn(id)).sort((a, b) => (channelIn(a)!.name).localeCompare(channelIn(b)!.name));

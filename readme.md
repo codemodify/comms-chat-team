@@ -642,28 +642,35 @@ bin/comms-chat-team-tui
 
 (The screen internal/tui's test draws, its empty rows left out.)
 
+The GUI's keys, and only those (the owner, 2026-11-18):
+
 | Keys | Do |
 | --- | --- |
-| Enter, Alt+Enter | send; a new line |
+| Shift+Enter, Enter | send; a new line |
 | Ctrl+K | switch to a channel, filtered as typed |
-| Ctrl+F | search the messages: words, `from:@handle`, `in:#channel`, `topic:"title"`, `before:2026-11-03`, `after:` |
+| Ctrl+F | search: the rail's Search pane, the results in the conversation's place |
 | Alt+Up, Alt+Down, Alt+A | the channel before, after, the next with messages unread |
-| Tab | between the channels, the messages, the topics and the composer |
-| Up, Down, then Enter (in the messages) | select a message, open its thread |
-| Escape | from a topic or a thread back to the whole channel |
-| Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J | a direct message, a new channel, a new topic, join the channel open |
+| Tab | between the rail, the channels, the messages, the topics and the composer |
+| Up, Down (in the messages) | select a message: its hover bar under it |
+| Ctrl+R; Ctrl+Shift+Y, R, E, D, A, S | on the message selected: reply; 👍, react, edit, delete, approve, save its files |
+| Escape | from a topic, a thread, Browse or the results back to the conversation |
+| Ctrl+O, Ctrl+N, Ctrl+T, Ctrl+J, Ctrl+Shift+J | a direct message, a new channel, a new topic, join the channel open, Browse |
+| Ctrl+P | the channel open public or internal |
+| Ctrl+U, Ctrl+I, Ctrl+, | attach a file; the channel's About; Settings |
 | Alt+R, Alt+X | retry, discard the messages the server refused |
-| Alt+U, Alt+E | attach a file; read receipts on or off |
-| Alt+C | the channel open: name, purpose, notifications, archived, members, leave or join, resolve the topic open |
-| Alt+M | the account: name, password, two-step, providers, passkeys, devices, do not disturb, sign out |
-| +, r, e, Delete, s, a (on a message) | 👍, react, edit, delete, save its files, approve an agent's |
-| Ctrl+Q | quit |
+
+A terminal without the kitty keyboard protocol cannot send Shift+Enter,
+Ctrl+Shift+letter, Ctrl+, or Ctrl+I: there the same is on Alt+ that key,
+and a line at the bottom says so. The TUI has none of a terminal's own
+keys (no Ctrl+C quit, Ctrl+L redraw or Ctrl+Z suspend) and, as the GUI,
+no quit key: close the terminal (the suite's Alt+X quit is the GUI's
+Discard here, a question for the owner).
 
 A channel whose every message is in a topic asks for one when a message
 has none. What is typed is kept as a draft per conversation, in the client
 daemon, while another is open.
 
-**Admin in the terminal UI** (admins and owners): in Settings (Alt+M),
+**Admin in the terminal UI** (admins and owners): in Settings (Ctrl+,),
 after the account's buttons (the owner, 2026-11-16: no key of its own),
 Admin's pages, each a dialog of rows: People (Manage…: role, devices, a
 password or a bot's token, deactivate), Invites (Create invite…: the code

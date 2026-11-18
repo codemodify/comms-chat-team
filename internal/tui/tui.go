@@ -243,6 +243,7 @@ func New(app *ui.App, client clientapi.Client) *TUI {
 // bindKeys binds the GUI's keys as this terminal sends them, once the
 // terminal has told whether it speaks the kitty keyboard protocol (Start).
 func (thisRef *TUI) bindKeys() {
+	TerminalKeys(thisRef.app)
 	thisRef.keys = keyMap{kitty: thisRef.app.Terminal().Capabilities.KittyKeyboard}
 	k := thisRef.keys.of
 	if !thisRef.keys.kitty {

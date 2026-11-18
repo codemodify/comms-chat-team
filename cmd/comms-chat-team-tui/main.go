@@ -62,6 +62,7 @@ func run() {
 		stateFile = filepath.Join(places.Config, "comms-chat-team-tui-state.json")
 	}
 	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team", Theme: tui.StartTheme(stateFile)})
+	tui.TerminalKeys(app)
 	host := tui.NewHost("Connecting to comms-chat-teamd…")
 	var connection *client.Connection
 	defer func() {

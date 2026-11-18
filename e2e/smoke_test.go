@@ -540,7 +540,7 @@ func TestSmoke(t *testing.T) {
 		}
 		deeTUI.waitFor(t, "dee online", smokeWait, "Acme", "● online", "#general")
 		deeTUI.save("invited")
-		deeTUI.quit(t, ctrl('c'))
+		deeTUI.stop() // the terminal closed: the TUI has no quit key, as the GUI
 	})
 	step(t, "ana's terminal UI: Settings › Bridges… adds a feed bridge to a new channel, edits it to another feed, removes it", func(t *testing.T) {
 		adminTUI(t, "Bridges")
@@ -617,8 +617,18 @@ func TestSmoke(t *testing.T) {
 			os.WriteFile(filepath.Join(out, "gui-ana-headless.png"), data, 0o644)
 		}
 	})
-	step(t, "both terminal UIs: Ctrl+C (terminal-ui's own quit; the GUI has no quit key) quits", func(t *testing.T) {
-		bobTUI.quit(t, ctrl('c'))
-		anaTUI.quit(t, ctrl('c'))
+	step(t, "both terminal UIs: Ctrl+C and Ctrl+L are no keys (the GUI's keys only; the GUI has no quit key, and its Alt+X discards)", func(t *testing.T) {
+		for _, tty := range []*tty{bobTUI, anaTUI} {
+			tty.send(t, ctrl('c')+ctrl('l'))
+		}
+		time.Sleep(time.Second)
+		for _, tty := range []*tty{bobTUI, anaTUI} {
+			select {
+			case <-tty.ended:
+				t.Fatalf("%s: Ctrl+C or Ctrl+L ended the terminal UI", tty.name)
+			default:
+			}
+			tty.stop() // the terminal closed
+		}
 	})
 }

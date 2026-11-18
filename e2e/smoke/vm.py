@@ -566,7 +566,7 @@ def smoke(s):
         bob_page.shot("me")
         bob_page.key("Escape")
         bob_page.wait("closed", "document.getElementById('me-popover') === null")
-    with s.step("web: bob's page selects a message with Up/Down (its hover bar shown), Ctrl+Shift+Y reacts 👍 to it and takes it back; Browse has one Join/Open; Settings › Appearance Dark, then Light; no browser notifications row"):
+    with s.step("web: bob's page selects a message with Up/Down (its hover bar shown), Ctrl+Shift+Y reacts 👍 to it and takes it back; Browse has one Join/Open; Settings › Appearance Dark, then Light; Notifications' Let this browser show notifications"):
         page_open(bob_page, "general")
         bob_page.eval("document.getElementById('messages').focus(); true")
         bob_page.key("ArrowUp")
@@ -583,7 +583,9 @@ def smoke(s):
         bob_page.key(",", modifiers=2, code="Comma")
         bob_page.wait("Settings", "document.querySelector('#settings-dialog[open]') !== null")
         bob_page.eval("document.querySelector('[data-settings=notifications]').click(); true")
-        bob_page.wait("Notifications, no browser row", "document.querySelector('#settings-dnd') !== null && !document.body.innerText.includes(\"This browser's notifications\")")
+        bob_page.wait("Notifications, no browser row; the button there while the browser has not been asked (the owner, 2026-11-18)",
+                      "document.querySelector('#settings-dnd') !== null && !document.body.innerText.includes(\"This browser's notifications\") && "
+                      "(document.querySelector('#allow-notifications')?.textContent === 'Let this browser show notifications') === ('Notification' in window && Notification.permission === 'default')")
         bob_page.eval("document.querySelector('[data-settings=appearance]').click(); true")
         bob_page.wait("Light, the default", "document.querySelector('#settings-dialog[open] #theme-light')?.checked === true && !document.documentElement.dataset.theme")
         bob_page.eval("document.querySelector('#settings-dialog[open] #theme-dark').click(); true")
@@ -849,8 +851,12 @@ def smoke(s):
                seen=lambda: tui.screen_text()[-800:])
         tui.shot("deleted")
 
-    with s.step("TUI: Ctrl+C (terminal-ui's own quit; the GUI has no quit key) ends bob's terminal UI"):
+    with s.step("TUI: Ctrl+C and Ctrl+L are no keys (the GUI's keys only; Alt+X is the GUI's Discard); closing the terminal ends bob's terminal UI"):
         tui.key("c", mods=["ctrl"])
+        tui.key("l", mods=["ctrl"])
+        time.sleep(1)
+        s.check(tui.alive() and bool(tui.windows()), "Ctrl+C or Ctrl+L ended the terminal UI")
+        s.session.msg(f"[pid={tui.pid}] kill")
         s.wait("ended", lambda: not tui.alive() or not tui.windows(), timeout=10)
     with s.step("GUI: closing the window ends it, the daemon serves on"):
         s.session.msg(f"[pid={gui.pid}] kill")

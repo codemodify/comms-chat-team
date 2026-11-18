@@ -434,3 +434,34 @@ func TestTheGUIsKeys(t *testing.T) {
 		driver.Press("escape")
 	})
 }
+
+// TestNoTerminalOnlyKeys (the owner, 2026-11-18): the TUI has the GUI's
+// keys only: Ctrl+C no longer quits, Ctrl+L and Ctrl+Z are not
+// terminal-ui's redraw and suspend. Alt+X stays the GUI's Discard (the
+// suite's Alt+X quit clashes with it: the owner's question), so it does
+// not quit either.
+func TestNoTerminalOnlyKeys(t *testing.T) {
+	s := newStack(t)
+	driver := uitest.NewDriver(t, uitest.Size(120, 34))
+	c, following := s.connect(t)
+	view := New(driver.App, c)
+	following.Set(view)
+	driver.Start(view.Root())
+	view.Start()
+	driver.Wait(shows(driver, "#general", "hello from bob"))
+	driver.Press("ctrl+c", "ctrl+l", "alt+x")
+	driver.Settle()
+	select {
+	case <-driver.App.Done():
+		t.Fatal("a terminal-only key, or Alt+X, quit")
+	default:
+	}
+	for _, name := range []string{"app.quit", "app.redraw", "app.suspend"} {
+		if command, ok := driver.App.Command(name); ok && len(command.Keys) > 0 {
+			t.Errorf("%s still on %v", name, command.Keys)
+		}
+	}
+	if command, ok := driver.App.Command("outbox.discard"); !ok || !slices.Contains(command.Keys, "alt+x") {
+		t.Errorf("Alt+X is no longer the GUI's Discard: %+v", command)
+	}
+}

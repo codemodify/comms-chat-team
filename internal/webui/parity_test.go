@@ -89,9 +89,14 @@ func TestThePageFollowsTheDesktopUI(t *testing.T) {
 		}
 	}
 	// The page's own choices gone, done as the GUI does (the owner,
-	// 2026-11-18): no browser notifications row, no double click on a
-	// member, no prefers-color-scheme (Light, the default, or Dark).
-	for _, gone := range []string{"This browser's notifications", "allow-notifications", "ondblclick", "Double-click: a direct message",
+	// 2026-11-18): no browser notifications row (its words), no double
+	// click on a member, no prefers-color-scheme (Light, the default, or
+	// Dark). Settings › Notifications has the one button the owner asked
+	// for (round 3): Let this browser show notifications.
+	if !strings.Contains(script, "Let this browser show notifications") || !strings.Contains(script, "allow-notifications") {
+		t.Error("app.js has no Let this browser show notifications button")
+	}
+	for _, gone := range []string{"This browser's notifications", "ondblclick", "Double-click: a direct message",
 		"Ctrl+K switches"} { // the composer's key hints line: the window has none
 		if strings.Contains(script, gone) {
 			t.Errorf("app.js still has %q", gone)
