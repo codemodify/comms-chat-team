@@ -24,6 +24,7 @@ import (
 	ui "goframework.io/terminal-ui"
 	text "goframework.io/terminal-ui-text"
 	widgets "goframework.io/terminal-ui-widgets"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // historyLimit is how many messages a conversation shows at first; more
@@ -130,17 +131,13 @@ func StartTheme(stateFile string) *ui.Theme {
 	return themeOf(kept.Theme)
 }
 
-func themeOf(name string) *ui.Theme {
-	if name == "dark" {
-		return ui.DarkTheme()
-	}
-	return ui.LightTheme()
-}
+// themeOf is owntheme's theme of a name: Dark for "dark", else Light.
+func themeOf(name string) *ui.Theme { return owntheme.Theme(name) }
 
-// setTheme applies Light or Dark (Settings › Appearance) and keeps it.
+// setTheme keeps Light or Dark (Settings › Appearance, owntheme's page,
+// which applied it).
 func (thisRef *TUI) setTheme(name string) {
 	thisRef.theme = name
-	thisRef.app.SetTheme(themeOf(name))
 	thisRef.saveState()
 }
 

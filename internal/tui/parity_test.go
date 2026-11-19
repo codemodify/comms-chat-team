@@ -237,6 +237,9 @@ func TestParityWithTheGUI(t *testing.T) {
 	driver.Wait(shows(driver, "Privacy", "Read receipts: on", "Appearance", "Light", "Dark", "About", "comms-chat-team-tui"))
 	clickLast(t, driver, "Dark")
 	driver.Wait(func() bool { kept, _ := os.ReadFile(state); return strings.Contains(string(kept), `"theme": "dark"`) })
+	if name := driver.App.Theme().Name; name != "dark" {
+		t.Fatalf("Dark picked, the theme is %q", name)
+	}
 	if StartTheme(state) == nil || StartTheme(filepath.Join(t.TempDir(), "none")) == nil {
 		t.Fatal("no start theme")
 	}

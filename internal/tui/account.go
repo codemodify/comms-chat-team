@@ -12,6 +12,7 @@ import (
 	qrcode "goframework.io/codecs-image-qrcode"
 	ui "goframework.io/terminal-ui"
 	widgets "goframework.io/terminal-ui-widgets"
+	"goframework.io/terminal-ui-widgets/owntheme"
 )
 
 // The settings dialog (the GUI's Ctrl+,): the user's account (profile, how they sign
@@ -121,18 +122,15 @@ func (thisRef *TUI) accountDialog(methods chatapi.SignInMethods) {
 	// terminal UI offers those two), applied at once and kept.
 	appearance := widgets.NewLabel("Appearance")
 	appearance.SetTone(widgets.ToneAccent)
-	var looks []*widgets.Button
-	drawLooks := func() {
-		looks[0].SetOn(thisRef.theme != "dark")
-		looks[1].SetOn(thisRef.theme == "dark")
-	}
-	for _, name := range []string{"light", "dark"} {
-		looks = append(looks, widgets.NewButton(strings.ToUpper(name[:1])+name[1:], func() { thisRef.setTheme(name); drawLooks() }))
-	}
-	drawLooks()
-	lookRow := ui.Row(looks[0], looks[1])
-	lookRow.SetGap(1)
-	rows = append(rows, appearance, lookRow)
+	// terminal-ui-widgets/owntheme's Light and Dark (goframework R301), the
+	// pick kept with the rest in the state file, the words as before
+	looks := owntheme.New(thisRef.app, "", "comms-chat-team-tui")
+	looks.Note().SetHidden(true)
+	looks.Use(thisRef.theme)
+	looks.OnChange(thisRef.setTheme)
+	// the heading beside the choice: the two rows Appearance and its two
+	// buttons took, so the dialog fits as before
+	rows = append(rows, ui.Row(appearance, looks))
 	c := thisRef.state.Connection
 	state := map[clientapi.ConnectionState]string{clientapi.Online: "online", clientapi.Syncing: "catching up", clientapi.Connecting: "connecting",
 		clientapi.Offline: "no server set up", clientapi.SignedOut: "signed out"}[c.State]

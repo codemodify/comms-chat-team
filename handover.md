@@ -1338,3 +1338,14 @@ The owner moved the GUI's Discard (the messages the server refused, the outbox) 
 - **Where:** GUI `internal/gui/root.go` (escapeDiscard, disarmDiscard, keyPressed, refusedHere; Alt+X gone from the shortcuts), `conversation.go` (composerArea.key, the hint span), `messages.go` (Discard's tip "Drop it (Escape twice)"). TUI `internal/tui/tui.go` (back → escapeDiscard; the outbox.discard command gone; the note "(Alt+R retries, Escape twice discards)"), `keys.go` (TerminalKeys binds app.quit to Alt+X, from the program's start). Page `web/src/main.ts` (escapeDiscard, the `discard` state beside model; Alt+X gone), bundle rebuilt with web/build.sh. readme's keys table.
 - **Tests:** gui TestEscapeTwiceDiscards (a real refused message over core.MaxText; Alt+X does nothing; once: hint, kept, draft kept; Left takes it back; twice: gone); tui TestNoTerminalOnlyKeys (Ctrl+C/Ctrl+L do not quit; app.quit is Alt+X alone; no outbox.discard; Escape once/other key/twice; Alt+X quits); webui parity (the hint, the tip, no Alt+X in app.js); e2e TestSmoke (bob's TUI: `comms-chat-teamd send` of 10001 characters, Escape once/twice by the kitty sequence; both TUIs quit on Alt+X); vm.py (bob's page Escape once/twice, bob's TUI the same on a second refused message, Alt+X ends bob's TUI, ana's GUI Escape once/twice on a message her page sent).
 - **Checks:** vet ./... on linux, windows, darwin, freebsd; `go test -race ./...` (the gate's tests step). **The pre-try gate: PASS** (first run `parity/gates/team-r3b` PASS; after the page's scroll-into-view fix, `parity/gates/team-r3b2`: tests ok, build ok, VM ok → PASS). Screenshots looked at: the GUI's hint on the red Not-sent line beside Retry · Discard, then gone; the TUI's "✗ not sent: … · Press Escape again to discard" above the composer, then gone; the page's "Not sent: … · Retry · Discard · Press Escape again to discard" above the composer (the first run's was below the visible part of a very long message, hence the fix).
+
+## owntheme, 2026-11-18
+- Settings › Appearance is terminal-ui-widgets/owntheme's page (goframework
+  R301) in place of the two Light/Dark buttons: Light and Dark as a
+  choice, the note hidden, the theme kept in the state file as before
+  ("theme": "dark" or "light", OnChange); themeOf is owntheme.Theme.
+  TestParityWithTheGUI checks Dark applies and is kept; vm.py's TUI step
+  clicks Light and Dark as before. The heading Appearance sits beside the
+  choice (two rows, as the heading and its buttons took), so the dialog
+  fits the VM's terminal as before (the first gate run failed with Dark
+  scrolled out).
