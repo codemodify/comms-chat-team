@@ -45,6 +45,7 @@ import (
 var Version = "0.0.1"
 
 func main() {
+	style.UseToolIcons() // its bars, menus and buttons draw the toolkit's tool icons
 	configFile := flag.String("config", "", "the client side's settings file, instead of the one in the user's config folder")
 	daemon := flag.String("daemon", "", "the client daemon's address, instead of the one the settings give")
 	token := flag.String("token", "", "the token the client daemon admits a ws:// UI by, instead of the one in comms-chat-teamd.token in the user's runtime folder")
