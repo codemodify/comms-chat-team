@@ -1942,15 +1942,17 @@ function closePopover(): boolean {
 
 // confirmAt is a question beside anchor, with Cancel and the action. Every
 // one asks before something is lost or can't be taken back, so Cancel is
-// the default (R211, the owner 2026-11-20): drawn so, with the focus as it
-// opens (popover's), and Enter there does nothing.
+// the default (R211, the owner 2026-11-20): the focus on it as it opens,
+// and Enter there does nothing; the action keeps its accent (the owner's
+// answer, 2026-11-20).
 function confirmAt(anchor: Element, question: string, detail: string, action: string): Promise<boolean> {
 	return new Promise((resolve) => {
 		let answered = false;
 		const answer = (yes: boolean) => { if (answered) return; answered = true; resolve(yes); };
 		popover(anchor, [h("div", { class: "title" }, question), h("p", { class: "muted" }, detail),
-			h("div", { class: "buttons" }, h("button", { class: "action primary", onclick: () => { answer(false); closePopover(); } }, "Cancel"),
-				h("button", { class: "action", onclick: () => { answer(true); closePopover(); } }, action))], "confirm");
+			h("div", { class: "buttons" }, h("button", { class: "action", "data-default": "", onclick: () => { answer(false); closePopover(); } }, "Cancel"),
+				h("button", { class: "action primary", onclick: () => { answer(true); closePopover(); } }, action))], "confirm");
+		pop?.querySelector<HTMLElement>("button[data-default]")?.focus(); // Cancel, not the accented action popover() would pick
 		popClosed = () => answer(false);
 	});
 }
@@ -2618,7 +2620,12 @@ async function securityPage(page: HTMLElement): Promise<void> {
 	if (methods.passkeysOn) {
 		for (const passkey of methods.passkeys ?? []) {
 			page.append(settingRow("Passkey: " + passkey.name.trim(), `Added ${new Date(passkey.added).toLocaleDateString()} · used ${ago(passkey.lastUsed)}`,
-				button("Remove", () => background(() => client.RemovePasskey(passkey.id), "Not removed", "Passkey removed."))));
+				h("button", { class: "action", onclick: async (e: Event) => {
+					// asked first (the owner, 2026-11-20)
+					if (!await confirmAt(e.currentTarget as HTMLElement, `Remove the passkey “${passkey.name.trim()}”?`, "It signs you in no more.", "Remove")) return;
+					await background(() => client.RemovePasskey(passkey.id), "Not removed", "Passkey removed.");
+					refreshSettings();
+				} }, "Remove")));
 		}
 		page.append(settingRow("Add a passkey", "This device's lock, or a security key, signs you in. Holding two, you may remove your password.",
 			button("Add a passkey…", () => addPasskey(), "add-passkey")));
@@ -2702,9 +2709,9 @@ async function signOutDevice(): Promise<void> {
 		let answered = false;
 		const answer = (value: boolean) => { if (!answered) { answered = true; resolve(value); } box.close(); };
 		const box = dialog("Sign this device out?", [h("p", { class: "muted" }, "Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")],
-			[{ label: "Cancel", primary: true, run: () => answer(false) }, { label: "Sign out", run: () => answer(true) }]);
+			[{ label: "Cancel", run: () => answer(false) }, { label: "Sign out", primary: true, run: () => answer(true) }]);
 		box.classList.add("signout");
-		box.querySelector<HTMLElement>(".buttons button.primary")?.focus(); // Cancel, the default (R211)
+		box.querySelector<HTMLElement>(".buttons button:first-child")?.focus(); // Cancel, the default (R211); Sign out keeps its accent
 		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(false); } });
 	});
 	if (!yes) return;
@@ -3151,7 +3158,12 @@ async function managePerson(p: Person): Promise<void> {
 		h("label", {}, "Role ", role),
 		h("h4", {}, "Devices"),
 		...(devices.length ? devices.map((d) => h("div", { class: "row" }, h("span", { class: "grow" }, `${d.name} · signed in ${new Date(d.created).toLocaleDateString()}`),
-			small("Sign out", async () => { box.close(); await plain(() => client.RevokeUserDevice({ userId: p.id, deviceId: d.id }), "Not signed out", "That device is signed out."); }))) : [h("p", { class: "muted" }, "No device signed in.")]),
+			h("button", { class: "action", onclick: async (e: Event) => {
+				// asked first (the owner, 2026-11-20), as one's own devices are
+				if (!await confirmAt(e.currentTarget as HTMLElement, `Sign ${d.name} out?`, "It needs to sign in again.", "Sign out")) return;
+				box.close();
+				await plain(() => client.RevokeUserDevice({ userId: p.id, deviceId: d.id }), "Not signed out", "That device is signed out.");
+			} }, "Sign out"))) : [h("p", { class: "muted" }, "No device signed in.")]),
 	];
 	const actions: Node[] = [];
 	if (p.role === "bot") actions.push(small("Issue a token…", () => { box.close(); void issueToken(p); }));

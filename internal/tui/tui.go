@@ -1219,16 +1219,13 @@ func (thisRef *TUI) act(action, id string) {
 		if c := thisRef.current(); c != nil && c.Bridge != "" {
 			where = platformName(c.Bridge)
 		}
-		widgets.Confirm(thisRef.app, "Send publicly to "+where+"?", "“"+excerptOf(target.Text)+"”: an agent wrote it; everyone there sees it.", []string{"Cancel", "Approve"}, func(choice int) {
-			if choice != 1 {
-				return
-			}
+		thisRef.confirmAction("Send publicly to "+where+"?", "“"+excerptOf(target.Text)+"”: an agent wrote it; everyone there sees it.", "Approve", func() {
 			thisRef.app.Go(func(ctx context.Context) {
 				if _, err := thisRef.client.Approve(ctx, id); err != nil {
 					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not approved: "+message(err), widgets.Failure) })
 				}
 			})
-		}, widgets.DefaultButton(0))
+		})
 	case "thumbsup":
 		react("👍")
 	case "👍", "👀", "✅", "🔥":
@@ -1252,16 +1249,13 @@ func (thisRef *TUI) act(action, id string) {
 			widgets.Notify(thisRef.app, "Only your own messages can be deleted.", widgets.Warning)
 			return
 		}
-		widgets.Confirm(thisRef.app, "Delete for everyone?", "“"+excerptOf(target.Text)+"” goes, its reactions too.", []string{"Cancel", "Delete"}, func(choice int) {
-			if choice != 1 {
-				return
-			}
+		thisRef.confirmAction("Delete for everyone?", "“"+excerptOf(target.Text)+"” goes, its reactions too.", "Delete", func() {
 			thisRef.app.Go(func(ctx context.Context) {
 				if err := thisRef.client.Delete(ctx, id); err != nil {
 					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not deleted: "+message(err), widgets.Failure) })
 				}
 			})
-		}, widgets.DefaultButton(0))
+		})
 	}
 }
 

@@ -333,8 +333,10 @@ func (thisRef *GUI) confirmApprove(id string, anchor paint2d.Rect) {
 
 // confirm is a question in a popover beside anchor, with Cancel and the
 // action. Every one asks before something is lost or can't be taken back,
-// so Cancel is the default (R211, the owner 2026-11-20): drawn so, with the
-// focus as it opens, and Return there does nothing.
+// so Cancel is the default (R211, the owner 2026-11-20): the focus and its
+// ring on it as it opens, and Return there does nothing. The action keeps
+// its accent (the owner's answer, 2026-11-20): drawn as the main action,
+// not the default.
 func (thisRef *GUI) confirm(anchor paint2d.Rect, question, detail, action string, then func()) {
 	var p *popover
 	title := widgets.NewLabel(question)
@@ -342,10 +344,13 @@ func (thisRef *GUI) confirm(anchor paint2d.Rect, question, detail, action string
 	text := widgets.NewLabel(detail)
 	text.Wrap, text.Tone = true, widgets.ToneMuted
 	cancel := widgets.NewButton("Cancel", func() { p.close() })
-	cancel.Primary = true
+	cancel.SetDefault(true)
+	do := widgets.NewButton(action, func() { p.close(); then() })
+	do.Primary = true
+	do.SetDefault(false)
 	buttons := widgets.NewRow().WithGap(8).WithJustify(layout.JustifyEnd)
 	buttons.Add(cancel)
-	buttons.Add(widgets.NewButton(action, func() { p.close(); then() }))
+	buttons.Add(do)
 	body := widgets.NewWidthBox(300, widgets.NewColumn(title, text, buttons).WithGap(8))
 	p = thisRef.showPopover(anchor, body, cancel) // Cancel the popover's InitialFocus: its ring shows (R346, R350)
 }

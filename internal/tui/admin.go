@@ -210,9 +210,9 @@ func (thisRef *TUI) shownOnce(title, what, secret, extra string) {
 // confirmAction asks before a change nothing undoes.
 // Every one asks before something is lost or taken away (a leave, a
 // remove, a delete, a deactivate), so Cancel is the default (R211, the
-// owner 2026-11-20): drawn so, with the focus as it opens, pressed by an
-// Enter. proceed is a question that loses nothing (an import), its action
-// the default.
+// owner 2026-11-20): the focus on it as it opens, pressed by an Enter; the
+// action keeps its accent (the owner's answer, 2026-11-20). proceed is a
+// question that loses nothing (an import), its action the default.
 func (thisRef *TUI) confirmAction(title, text, action string, run func()) {
 	thisRef.question(title, text, action, true, run)
 }
@@ -228,11 +228,12 @@ func (thisRef *TUI) question(title, text, action string, cancelDefault bool, run
 	var dialog *widgets.Dialog
 	ok := widgets.NewButton(action, func() { dialog.Close(); run() })
 	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
+	ok.SetPrimary(true) // the action keeps its accent (the owner, 2026-11-20)
 	first := ok
 	if cancelDefault {
 		first = cancel
+		ok.SetDefault(false)
 	}
-	first.SetPrimary(true)
 	first.SetDefault(true)
 	dialog = widgets.ShowDialog(thisRef.app, title, label, cancel, ok)
 	first.Focus()
@@ -317,9 +318,12 @@ func (thisRef *TUI) managePerson(p chatapi.Person) {
 			label.SetWidth(ui.Cells(56))
 			row := ui.Row(label, widgets.NewButton("Sign out", func() {
 				dialog.Close()
-				thisRef.plain(func(ctx context.Context) error {
-					return thisRef.client.RevokeUserDevice(ctx, chatapi.UserDevice{UserID: p.ID, DeviceID: device.ID})
-				}, "Not signed out", "That device is signed out.", nil)
+				// asked first (the owner, 2026-11-20), as one's own devices are
+				thisRef.confirmAction("Sign "+device.Name+" out?", "It needs to sign in again.", "Sign out", func() {
+					thisRef.plain(func(ctx context.Context) error {
+						return thisRef.client.RevokeUserDevice(ctx, chatapi.UserDevice{UserID: p.ID, DeviceID: device.ID})
+					}, "Not signed out", "That device is signed out.", nil)
+				})
 			}))
 			row.SetGap(1)
 			lines = append(lines, row)

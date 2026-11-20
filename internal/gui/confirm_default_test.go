@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	widgets "goframework.io/desktop-ui-widgets"
-	paint2d "goframework.io/graphics-paint2d"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
+	paint2d "goframework.io/graphics-paint2d"
 )
 
 // TestConfirmsDefaultToCancel (R211, the owner 2026-11-20): a question
@@ -56,8 +56,8 @@ func TestConfirmsDefaultToCancel(t *testing.T) {
 	if w.session.Layout(); cancel.State()&style.StateFocused == 0 {
 		t.Fatalf("Cancel draws no focus ring (R346): %v", cancel.State())
 	}
-	if do := buttonIn(w.gui.pop.Popover, "Delete"); do == nil || do.Default() {
-		t.Fatalf("Delete missing or the default: %v", do)
+	if do := buttonIn(w.gui.pop.Popover, "Delete"); do == nil || do.Default() || !do.Primary {
+		t.Fatalf("Delete missing, the default, or without its accent (the owner, 2026-11-20): %v", do)
 	}
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
 	w.waitFor("the question gone", func() bool { return w.session.Host.Popup() == nil })
@@ -79,12 +79,51 @@ func TestConfirmsDefaultToCancel(t *testing.T) {
 	for card.Parent() != nil {
 		card = card.Parent()
 	}
-	if out := buttonIn(card, "Sign out"); out == nil || out.Default() {
+	if out := buttonIn(card, "Sign out"); out == nil || out.Default() || !out.Primary {
 		t.Fatalf("Sign out missing or the default: %v", out)
 	}
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
 	w.waitFor("the dialog gone", func() bool { return cancel.Parent() == nil || w.session.Host.Focus() != widget.Component(cancel) })
 	if w.gui.signingIn {
 		t.Fatal("Return signed the device out")
+	}
+}
+
+// TestAdminSignOutAsksFirst (the owner, 2026-11-20): an admin's Sign out
+// of someone's device asks first, beside the button, on Cancel; Return
+// there signs nothing out.
+func TestAdminSignOutAsksFirst(t *testing.T) {
+	s := newStack(t)
+	w := open(t, s)
+	w.waitFor("#general", func() bool { return w.gui.title.Text == "# general" })
+	people, err := w.gui.client.People(w.gui.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range people {
+		if p.Handle == "bob" {
+			w.gui.personDrawer(p)
+		}
+	}
+	var out *widgets.Button
+	w.waitFor("bob's phone listed", func() bool {
+		widget.Walk(w.session.Host.Overlay(), func(c widget.Component) {
+			if b, ok := c.(*widgets.Button); ok && b.Text == "Sign out" {
+				out = b
+			}
+		})
+		return out != nil
+	})
+	out.OnClick()
+	w.waitFor("the question", func() bool { return w.session.Host.Popup() != nil })
+	cancel, _ := w.session.Host.Focus().(*widgets.Button)
+	if cancel == nil || cancel.Text != "Cancel" || !cancel.Default() {
+		t.Fatalf("the focus on %v, not Cancel the default", w.session.Host.Focus())
+	}
+	w.key(widget.KeyEvent{Key: platform.KeyReturn})
+	w.waitFor("the question gone", func() bool { return w.session.Host.Popup() == nil })
+	devices, err := w.gui.client.UserDevices(w.gui.ctx, s.bob.UserID)
+	if err != nil || len(devices) != 1 {
+		t.Fatalf("bob's devices after Return: %v, %v", devices, err)
 	}
 }

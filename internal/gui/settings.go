@@ -267,12 +267,16 @@ func (thisRef *GUI) securityRows(page *widgets.FlexBox, methods chatapi.SignInMe
 	if methods.PasskeysOn {
 		now := time.Now()
 		for _, passkey := range methods.Passkeys {
-			id := passkey.ID
-			page.Add(settingRow("Passkey: "+strings.TrimSpace(passkey.Name), fmt.Sprintf("Added %s · used %s", passkey.Added.Local().Format("2006-01-02"), live.Ago(passkey.LastUsed, now)),
-				widgets.NewButton("Remove", func() {
+			id, name := passkey.ID, strings.TrimSpace(passkey.Name)
+			var remove *widgets.Button
+			remove = widgets.NewButton("Remove", func() {
+				// asked first (the owner, 2026-11-20)
+				thisRef.confirm(anchorOf(remove), "Remove the passkey “"+name+"”?", "It signs you in no more.", "Remove", func() {
 					thisRef.background(func(ctx context.Context) error { return thisRef.client.RemovePasskey(ctx, id) }, "Not removed", "Passkey removed.")
 					thisRef.refreshSettings()
-				})))
+				})
+			})
+			page.Add(settingRow("Passkey: "+name, fmt.Sprintf("Added %s · used %s", passkey.Added.Local().Format("2006-01-02"), live.Ago(passkey.LastUsed, now)), remove))
 		}
 		page.Add(muted("A passkey is added in the web UI (comms-chat-team-wui open), which has a browser. Holding two, you may remove your password."))
 	}
@@ -538,7 +542,9 @@ func (thisRef *GUI) confirmSignOut() {
 		thisRef.close()
 		thisRef.background(func(ctx context.Context) error { return thisRef.client.SignOut(ctx) }, "Not signed out", "Signed out.")
 	})
+	ok.Primary = true    // the action keeps its accent (the owner, 2026-11-20)
+	ok.SetDefault(false) // not the default:
 	cancel := widgets.NewButton("Cancel", thisRef.close)
-	cancel.Primary = true // the default, as every confirm's (R211)
+	cancel.SetDefault(true) // Cancel is, as every confirm's (R211)
 	thisRef.dialog("Sign this device out?", widgets.NewWidthBox(380, text), cancel, cancel, ok)
 }

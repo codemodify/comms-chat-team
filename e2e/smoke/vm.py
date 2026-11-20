@@ -340,8 +340,9 @@ def smoke(s):
         ana_page.wait("the message", page_message(ana_page, "a message, edited") + " !== undefined", timeout=15)
         ana_page.shot("main")
         ana_page.eval(page_message(ana_page, "a message, edited") + ".querySelector('.tools button[title=\"Delete\"]').click(); true")
-        ana_page.wait("asked beside it, the focus on Cancel (R211)", "document.querySelector('.popover.confirm button.primary') !== null && "
-                      "document.activeElement === document.querySelector('.popover.confirm button.primary') && document.activeElement.textContent === 'Cancel'")
+        ana_page.wait("asked beside it, the focus on Cancel (R211), the action accented", "document.querySelector('.popover.confirm') !== null && "
+                      "document.activeElement?.textContent === 'Cancel' && document.activeElement.closest('.popover.confirm') !== null && "
+                      "document.querySelector('.popover.confirm .buttons button:last-child').classList.contains('primary')")
         ana_page.eval("document.querySelector('.popover.confirm .buttons button:last-child').click(); true")
         bob_page.wait("gone, no tombstone (the desktop UI's rule)", "!document.body.innerText.includes('a message, edited') && !document.body.innerText.includes('(deleted)')")
         s.wait("gone from ana's window, no placeholder", lambda: not has_text(gui, "a message, edited") and not has_text(gui, "This message was deleted"),
@@ -617,8 +618,9 @@ def smoke(s):
         s.wait("in bob's terminal: gone from #general", lambda: "moving this from the page" not in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
         ana_page.shot("moved")
         ana_page.click("#panel-delete")
-        ana_page.wait("asked beside it, the focus on Cancel (R211)", "document.querySelector('.popover.confirm button.primary') !== null && "
-                      "document.activeElement === document.querySelector('.popover.confirm button.primary') && document.activeElement.textContent === 'Cancel'")
+        ana_page.wait("asked beside it, the focus on Cancel (R211), the action accented", "document.querySelector('.popover.confirm') !== null && "
+                      "document.activeElement?.textContent === 'Cancel' && document.activeElement.closest('.popover.confirm') !== null && "
+                      "document.querySelector('.popover.confirm .buttons button:last-child').classList.contains('primary')")
         ana_page.eval("document.querySelector('.popover.confirm .buttons button:last-child').click(); true")
         ana_page.wait("the topic gone", "!document.body.innerText.includes('moving this from the page')", timeout=10)
         ana_page.click("#header-about")

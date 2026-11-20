@@ -414,7 +414,10 @@ func TestTheGUIsKeys(t *testing.T) {
 		view.composer.Focus()
 		driver.Type("from an old terminal")
 		driver.Press("alt+enter")
-		driver.Wait(func() bool { texts := s.texts(t, s.general.ID); return len(texts) == 2 && texts[1] == "from an old terminal" })
+		driver.Wait(func() bool {
+			texts := s.texts(t, s.general.ID)
+			return len(texts) == 2 && texts[1] == "from an old terminal"
+		})
 		driver.Wait(shows(driver, "@ana from an old terminal"))
 		view.pane.Focus()
 		driver.Press("up")

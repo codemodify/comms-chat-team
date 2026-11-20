@@ -403,9 +403,13 @@ func (thisRef *TUI) showPasskeys(methods chatapi.SignInMethods) {
 		id := passkey.ID
 		label := widgets.NewLabel(fmt.Sprintf("%s · added %s · used %s", strings.TrimSpace(passkey.Name), passkey.Added.Local().Format("2006-01-02"), live.Ago(passkey.LastUsed, now)))
 		label.SetWidth(ui.Cells(52))
+		name := strings.TrimSpace(passkey.Name)
 		remove := widgets.NewButton("Remove", func() {
 			dialog.Close()
-			thisRef.background(func(ctx context.Context) error { return thisRef.client.RemovePasskey(ctx, id) }, "Not removed", "Passkey removed.")
+			// asked first (the owner, 2026-11-20)
+			thisRef.confirmAction("Remove the passkey “"+name+"”?", "It signs you in no more.", "Remove", func() {
+				thisRef.background(func(ctx context.Context) error { return thisRef.client.RemovePasskey(ctx, id) }, "Not removed", "Passkey removed.")
+			})
 		})
 		rows = append(rows, ui.Row(label, remove))
 	}
@@ -520,9 +524,10 @@ func (thisRef *TUI) confirmSignOut() {
 		dialog.Close()
 		thisRef.background(func(ctx context.Context) error { return thisRef.client.SignOut(ctx) }, "Not signed out", "Signed out.")
 	})
+	ok.SetPrimary(true) // the action keeps its accent (the owner, 2026-11-20),
+	ok.SetDefault(false)
 	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
-	cancel.SetPrimary(true) // the default, as every destructive question's (R211)
-	cancel.SetDefault(true)
+	cancel.SetDefault(true) // Cancel the default, as every destructive question's (R211)
 	dialog = widgets.ShowDialog(thisRef.app, "Sign out", text, cancel, ok)
 	cancel.Focus()
 }

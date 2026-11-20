@@ -117,7 +117,10 @@ func TestAdmin(t *testing.T) {
 	driver.Wait(func() bool { b, _ := s.core.Bridges(ctx, s.ana); return len(b) == 1 })
 	driver.Wait(shows(driver, "#news ⇄ fake", "Pause"))
 	clickOn(t, driver, "Pause")
-	driver.Wait(func() bool { b, _ := s.core.Bridges(ctx, s.ana); return len(b) == 1 && b[0].State == chatapi.BridgePaused })
+	driver.Wait(func() bool {
+		b, _ := s.core.Bridges(ctx, s.ana)
+		return len(b) == 1 && b[0].State == chatapi.BridgePaused
+	})
 	driver.Wait(shows(driver, "paused", "Resume"))
 	clickOn(t, driver, "Edit…")
 	driver.Wait(shows(driver, "Bridge of #news", "Remove…"))
@@ -156,7 +159,9 @@ func TestAdmin(t *testing.T) {
 	driver.Type("support")
 	driver.Press("enter")
 	driver.Wait(func() bool { _, err := s.core.ChannelNamed(ctx, "support"); return err != nil })
-	driver.Wait(func() bool { return shows(driver, "#general ·")() && !strings.Contains(driver.Screen(), "#support ·") }) // Channels again
+	driver.Wait(func() bool {
+		return shows(driver, "#general ·")() && !strings.Contains(driver.Screen(), "#support ·")
+	}) // Channels again
 	driver.Press("escape")
 
 	// Server: the facts from the settings file.
@@ -214,7 +219,10 @@ func TestSignInWithAnInvite(t *testing.T) {
 		driver.Type(typed)
 		driver.Press("enter")
 	}
-	driver.Wait(func() bool { state, _ := s.daemon.State(ctx); return state.Connection.State == clientapi.Online && state.Me.Handle == "dee" })
+	driver.Wait(func() bool {
+		state, _ := s.daemon.State(ctx)
+		return state.Connection.State == clientapi.Online && state.Me.Handle == "dee"
+	})
 	driver.Wait(shows(driver, "Acme", "● online"))
 	_ = time.Second
 }

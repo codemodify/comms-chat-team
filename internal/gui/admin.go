@@ -368,14 +368,18 @@ func (thisRef *GUI) personDrawer(p chatapi.Person) {
 			devices.Add(muted("No device signed in."))
 		}
 		for _, device := range list {
-			id, user := device.ID, p.ID
-			devices.Add(settingRow(device.Name, fmt.Sprintf("Signed in %s · seen %s", device.Created.Local().Format("2006-01-02"), live.Ago(device.LastSeen, time.Now())),
-				widgets.NewButton("Sign out", func() {
+			id, user, name := device.ID, p.ID, device.Name
+			var out *widgets.Button
+			out = widgets.NewButton("Sign out", func() {
+				// asked first (the owner, 2026-11-20), as one's own devices are
+				thisRef.confirm(anchorOf(out), "Sign "+name+" out?", "It needs to sign in again.", "Sign out", func() {
 					thisRef.close()
 					thisRef.plain(func(ctx context.Context) error {
 						return thisRef.client.RevokeUserDevice(ctx, chatapi.UserDevice{UserID: user, DeviceID: id})
 					}, "Not signed out", "That device is signed out.")
-				})))
+				})
+			})
+			devices.Add(settingRow(device.Name, fmt.Sprintf("Signed in %s · seen %s", device.Created.Local().Format("2006-01-02"), live.Ago(device.LastSeen, time.Now())), out))
 		}
 	})
 	actions := widgets.NewRow().WithGap(8)

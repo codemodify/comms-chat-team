@@ -4,8 +4,8 @@ import (
 	"testing"
 
 	widgets "goframework.io/desktop-ui-widgets"
-	paint2d "goframework.io/graphics-paint2d"
 	"goframework.io/desktop-ui/widget"
+	paint2d "goframework.io/graphics-paint2d"
 )
 
 // TestSettingsFitsTheWindow (R253): Settings opens without its dialog

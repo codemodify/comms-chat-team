@@ -16,8 +16,8 @@ import (
 	"goframework.io/desktop-ui/widget"
 
 	// every engine, as the program links them (cmd/comms-chat-team)
-	widgets "goframework.io/desktop-ui-widgets"
 	_ "goframework.io/desktop-ui-themes-all"
+	widgets "goframework.io/desktop-ui-widgets"
 )
 
 // lookIn moves look.json (and uitoolkit's, read where desktop-ui's is

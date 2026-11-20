@@ -11,8 +11,8 @@ import (
 
 // TestConfirmsDefaultToCancel (R211, the owner 2026-11-20): a question
 // before something is lost or taken away opens on Cancel, so an Enter
-// there does nothing (Delete for everyone and Approve are widgets.Confirm
-// with DefaultButton(0), in TestTUI); Tab, Enter does it. An import's
+// there does nothing (Delete for everyone and Approve ask the same way,
+// in TestTUI); Tab, Enter does it. An import's
 // question loses nothing: its action stays the default.
 func TestConfirmsDefaultToCancel(t *testing.T) {
 	s := newStack(t)
@@ -55,6 +55,25 @@ func TestConfirmsDefaultToCancel(t *testing.T) {
 	driver.Wait(gone("Import acme.zip?"))
 	if ran != 2 {
 		t.Fatal("Enter on an import's question did not import")
+	}
+
+	// an admin's Sign out of someone's device asks first (the owner,
+	// 2026-11-20): Enter there signs nothing out
+	adminSection(t, driver, "People")
+	driver.Wait(shows(driver, "@bob", "Manage…"))
+	for y, line := range driver.Lines() {
+		if strings.Contains(line, "@bob") && strings.Contains(line, "Manage…") {
+			driver.Click(len([]rune(line[:strings.Index(line, "Manage…")]))+2, y)
+			break
+		}
+	}
+	driver.Wait(shows(driver, "phone · signed in", "Sign out"))
+	clickOn(t, driver, "Sign out")
+	driver.Wait(shows(driver, "Sign phone out?", "It needs to sign in again."))
+	driver.Press("enter")
+	driver.Wait(gone("Sign phone out?"))
+	if devices, err := s.core.UserDevices(ctx, s.ana, s.bob.UserID); err != nil || len(devices) != 1 {
+		t.Fatalf("Enter on Sign phone out? signed it out: %v %v", devices, err)
 	}
 
 	view.confirmSignOut()
