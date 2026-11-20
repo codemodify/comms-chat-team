@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,6 +272,13 @@ func TestTUI(t *testing.T) {
 		if m.Text == "hi team, edited" {
 			view.pane.SetSelected(m.ID)
 		}
+	}
+	driver.Press("ctrl+shift+d")
+	driver.Wait(shows(driver, "Delete for everyone?"))
+	driver.Press("enter") // Cancel is the default (R211): nothing goes
+	driver.Wait(func() bool { return !strings.Contains(driver.Screen(), "Delete for everyone?") })
+	if texts := s.texts(t, s.general.ID); !slices.Contains(texts, "hi team, edited") {
+		t.Fatalf("Enter on Delete for everyone? deleted it: %q", texts)
 	}
 	driver.Press("ctrl+shift+d")
 	driver.Wait(shows(driver, "Delete for everyone?"))

@@ -123,7 +123,18 @@ func TestAdmin(t *testing.T) {
 	driver.Wait(shows(driver, "Bridge of #news", "Remove…"))
 	clickOn(t, driver, "Remove…")
 	driver.Wait(shows(driver, "Remove the bridge?"))
-	driver.Press("enter")
+	driver.Press("enter") // Cancel is the default (R211): the bridge stays
+	driver.Wait(func() bool { return !strings.Contains(driver.Screen(), "Remove the bridge?") })
+	if b, _ := s.core.Bridges(ctx, s.ana); len(b) != 1 {
+		t.Fatalf("Enter on Remove the bridge? removed it: %d bridges", len(b))
+	}
+	adminSection(t, driver, "Bridges")
+	driver.Wait(shows(driver, "#news ⇄ fake", "Edit…"))
+	clickOn(t, driver, "Edit…")
+	driver.Wait(shows(driver, "Bridge of #news", "Remove…"))
+	clickOn(t, driver, "Remove…")
+	driver.Wait(shows(driver, "Remove the bridge?"))
+	driver.Press("tab", "enter")
 	driver.Wait(func() bool { b, _ := s.core.Bridges(ctx, s.ana); return len(b) == 0 })
 	driver.Wait(shows(driver, "No bridges yet.")) // the list again
 	driver.Press("escape")

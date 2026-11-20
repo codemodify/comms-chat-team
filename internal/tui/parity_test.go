@@ -132,7 +132,7 @@ func TestParityWithTheGUI(t *testing.T) {
 	driver.Wait(shows(driver, "The topic hello from bob", "Rename topic…", "Delete topic…"))
 	clickOn(t, driver, "Delete topic…")
 	driver.Wait(shows(driver, "Delete “hello from bob”?", "can't be undone"))
-	driver.Press("enter")
+	driver.Press("tab", "enter") // Cancel is the default (R211): Tab to Delete
 	driver.Wait(func() bool {
 		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
 		return len(topics) == 0
@@ -149,7 +149,7 @@ func TestParityWithTheGUI(t *testing.T) {
 	driver.Wait(shows(driver, "Members · 2", "@bob", "(you)", "Remove…", "Message", "Back to the channel"))
 	clickOn(t, driver, "Remove…")
 	driver.Wait(shows(driver, "from #general?", "They can be added again."))
-	driver.Press("enter")
+	driver.Press("tab", "enter") // Cancel is the default (R211): Tab to Remove
 	driver.Wait(func() bool {
 		state, _ := s.daemon.State(ctx)
 		channel := channelIn(state, s.general.ID)
@@ -297,7 +297,7 @@ func TestChannelDialogByKeys(t *testing.T) {
 	driver.Wait(shows(driver, "Delete topic…"))
 	tabs(14)
 	driver.Wait(shows(driver, "Delete “moving this from the terminal”?"))
-	driver.Press("enter")
+	driver.Press("tab", "enter") // Cancel is the default (R211): Tab to Delete
 	driver.Wait(func() bool {
 		topics, _ := s.core.Topics(ctx, s.ana, chatapi.TopicQuery{ChannelID: s.help.ID})
 		return len(topics) == 0

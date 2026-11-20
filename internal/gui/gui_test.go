@@ -399,6 +399,12 @@ func TestGUI(t *testing.T) {
 	w.shortcut("ctrl+shift+d")
 	w.waitFor("the delete asked", func() bool { return w.session.Host.Popup() != nil })
 	w.shot("4-delete.png")
+	// Cancel is the default (R211): the keyboard to Delete, then Return
+	widget.Walk(w.gui.pop.Popover, func(c widget.Component) {
+		if b, ok := c.(*widgets.Button); ok && b.Text == "Delete" {
+			w.session.Focus(b)
+		}
+	})
 	w.key(widget.KeyEvent{Key: platform.KeyReturn})
 	w.waitFor("the message gone, no trace left", func() bool { return !w.shows("hi from the desktop")() && !w.shows("deleted")() })
 	w.shot("4-reacted.png")

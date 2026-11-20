@@ -519,6 +519,7 @@ func (thisRef *GUI) confirmSignOut() {
 		thisRef.close()
 		thisRef.background(func(ctx context.Context) error { return thisRef.client.SignOut(ctx) }, "Not signed out", "Signed out.")
 	})
-	ok.Primary = true
-	thisRef.dialog("Sign this device out?", widgets.NewWidthBox(380, text), ok, widgets.NewButton("Cancel", thisRef.close), ok)
+	cancel := widgets.NewButton("Cancel", thisRef.close)
+	cancel.Primary = true // the default, as every confirm's (R211)
+	thisRef.dialog("Sign this device out?", widgets.NewWidthBox(380, text), cancel, cancel, ok)
 }

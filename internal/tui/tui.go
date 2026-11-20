@@ -1228,7 +1228,7 @@ func (thisRef *TUI) act(action, id string) {
 					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not approved: "+message(err), widgets.Failure) })
 				}
 			})
-		})
+		}, widgets.DefaultButton(0))
 	case "thumbsup":
 		react("👍")
 	case "👍", "👀", "✅", "🔥":
@@ -1261,7 +1261,7 @@ func (thisRef *TUI) act(action, id string) {
 					thisRef.app.Do(func() { widgets.Notify(thisRef.app, "Not deleted: "+message(err), widgets.Failure) })
 				}
 			})
-		})
+		}, widgets.DefaultButton(0))
 	}
 }
 

@@ -570,6 +570,7 @@ func TestSmoke(t *testing.T) {
 		anaTUI.waitFor(t, "the editor", smokeWait, "Remove…")
 		anaTUI.click(t, "Remove…")
 		anaTUI.waitFor(t, "asked", smokeWait, "Remove the bridge?")
+		anaTUI.send(t, keyTab) // Cancel is the default (R211): Tab to Remove
 		anaTUI.send(t, keyEnter)
 		anaTUI.waitFor(t, "no bridge", smokeWait, "No bridges yet.")
 		if list := serverCLI(t, "", "bridge", "list"); strings.Contains(list, "bridge-feed") {

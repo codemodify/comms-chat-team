@@ -208,15 +208,34 @@ func (thisRef *TUI) shownOnce(title, what, secret, extra string) {
 }
 
 // confirmAction asks before a change nothing undoes.
+// Every one asks before something is lost or taken away (a leave, a
+// remove, a delete, a deactivate), so Cancel is the default (R211, the
+// owner 2026-11-20): drawn so, with the focus as it opens, pressed by an
+// Enter. proceed is a question that loses nothing (an import), its action
+// the default.
 func (thisRef *TUI) confirmAction(title, text, action string, run func()) {
+	thisRef.question(title, text, action, true, run)
+}
+
+func (thisRef *TUI) proceed(title, text, action string, run func()) {
+	thisRef.question(title, text, action, false, run)
+}
+
+func (thisRef *TUI) question(title, text, action string, cancelDefault bool, run func()) {
 	label := widgets.NewLabel(text)
 	label.SetWrap(true)
 	label.SetWidth(ui.Cells(64))
 	var dialog *widgets.Dialog
 	ok := widgets.NewButton(action, func() { dialog.Close(); run() })
-	ok.SetPrimary(true)
-	dialog = widgets.ShowDialog(thisRef.app, title, label, widgets.NewButton("Cancel", func() { dialog.Close() }), ok)
-	ok.Focus()
+	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
+	first := ok
+	if cancelDefault {
+		first = cancel
+	}
+	first.SetPrimary(true)
+	first.SetDefault(true)
+	dialog = widgets.ShowDialog(thisRef.app, title, label, cancel, ok)
+	first.Focus()
 }
 
 func roleName(r chatapi.Role) string {
@@ -970,7 +989,7 @@ func (thisRef *TUI) adminImports() {
 			preview, err = thisRef.client.Import(ctx, chatapi.ImportStart{Kind: k, Name: filepath.Base(file), Reauth: reauth}, data)
 			return err
 		}, "Not uploaded", "", func() {
-			thisRef.confirmAction("Import "+preview.Name+"?", fmt.Sprintf("It holds %d people (%d new), %d channels (%d new) and %d messages. Running it again imports nothing twice.",
+			thisRef.proceed("Import "+preview.Name+"?", fmt.Sprintf("It holds %d people (%d new), %d channels (%d new) and %d messages. Running it again imports nothing twice.",
 				preview.Users, preview.NewUsers, preview.Channels, preview.NewChannels, preview.Messages), "Import", func() {
 				var imported chatapi.Imported
 				thisRef.sensitive(func(ctx context.Context, reauth string) error {

@@ -1940,14 +1940,17 @@ function closePopover(): boolean {
 	return true;
 }
 
-// confirmAt is a question beside anchor, with Cancel and the action.
+// confirmAt is a question beside anchor, with Cancel and the action. Every
+// one asks before something is lost or can't be taken back, so Cancel is
+// the default (R211, the owner 2026-11-20): drawn so, with the focus as it
+// opens (popover's), and Enter there does nothing.
 function confirmAt(anchor: Element, question: string, detail: string, action: string): Promise<boolean> {
 	return new Promise((resolve) => {
 		let answered = false;
 		const answer = (yes: boolean) => { if (answered) return; answered = true; resolve(yes); };
 		popover(anchor, [h("div", { class: "title" }, question), h("p", { class: "muted" }, detail),
-			h("div", { class: "buttons" }, h("button", { class: "action", onclick: () => { answer(false); closePopover(); } }, "Cancel"),
-				h("button", { class: "action primary", onclick: () => { answer(true); closePopover(); } }, action))], "confirm");
+			h("div", { class: "buttons" }, h("button", { class: "action primary", onclick: () => { answer(false); closePopover(); } }, "Cancel"),
+				h("button", { class: "action", onclick: () => { answer(true); closePopover(); } }, action))], "confirm");
 		popClosed = () => answer(false);
 	});
 }
@@ -2699,8 +2702,9 @@ async function signOutDevice(): Promise<void> {
 		let answered = false;
 		const answer = (value: boolean) => { if (!answered) { answered = true; resolve(value); } box.close(); };
 		const box = dialog("Sign this device out?", [h("p", { class: "muted" }, "Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")],
-			[{ label: "Cancel", run: () => answer(false) }, { label: "Sign out", primary: true, run: () => answer(true) }]);
+			[{ label: "Cancel", primary: true, run: () => answer(false) }, { label: "Sign out", run: () => answer(true) }]);
 		box.classList.add("signout");
+		box.querySelector<HTMLElement>(".buttons button.primary")?.focus(); // Cancel, the default (R211)
 		box.addEventListener("close", () => { if (!answered) { answered = true; resolve(false); } });
 	});
 	if (!yes) return;
@@ -3158,13 +3162,14 @@ async function managePerson(p: Person): Promise<void> {
 		if (secrets[0] !== secrets[1]) { toast("The two were not the same."); return; }
 		await sensitive((reauth) => client.SetUserPassword({ userId: p.id, new: secrets[0], reauth }), "Password not set", `@${p.handle}'s password is set.`);
 	}));
-	if (p.id !== model.state?.me.id) actions.push(small(p.deactivated ? "Reactivate" : "Deactivate…", async () => {
-		box.close();
+	const deactivate: HTMLElement = small(p.deactivated ? "Reactivate" : "Deactivate…", async () => {
 		const off = !p.deactivated;
-		if (off && !confirm(`Deactivate @${p.handle}? Every device of theirs is signed out at once, and they cannot sign in until reactivated.`)) return;
+		if (off && !await confirmAt(deactivate, `Deactivate @${p.handle}?`, "Every device of theirs is signed out at once, and they cannot sign in until reactivated.", "Deactivate")) return;
+		box.close();
 		const change = (reauth?: string) => client.UpdateUser({ id: p.id, deactivated: off, reauth });
 		if (off && (p.role === "admin" || p.role === "owner") ? await sensitive(change, "Not changed") : await plain(() => change(), "Not changed")) redrawAdmin();
-	}));
+	});
+	if (p.id !== model.state?.me.id) actions.push(deactivate);
 	body.push(h("div", { class: "row" }, ...actions));
 	const saveRole = async () => {
 		const chosen = role.value;
@@ -3231,9 +3236,12 @@ function adminGroups(into: HTMLElement): void {
 	const groups = model.state?.groups ?? [];
 	rowsOf(into, groups.map((g) => {
 		const n = channels().filter((c) => c.groupId === g.id).length;
+		const remove: HTMLElement = small("Delete", async () => {
+			if (await confirmAt(remove, `Delete ${g.name}?`, "Its channels move to the top level; nothing else changes.", "Delete") && await plain(() => client.DeleteGroup(g.id), "Not deleted", g.name + " is deleted.")) setTimeout(redrawAdmin, 300);
+		});
 		return adminRow(g.name, `${n} ${n === 1 ? "channel" : "channels"}${g.description ? " · " + g.description : ""}`,
 			small("Rename", async () => { const name = await ask("Rename " + g.name, "name", g.name); if (name && await plain(() => client.UpdateGroup({ id: g.id, name }), "Not renamed", "Renamed.")) setTimeout(redrawAdmin, 300); }),
-			small("Delete", async () => { if (confirm(`Delete ${g.name}? Its channels move to the top level.`) && await plain(() => client.DeleteGroup(g.id), "Not deleted", g.name + " is deleted.")) setTimeout(redrawAdmin, 300); }));
+			remove);
 	}), "No groups yet. A group gathers channels under its name in everyone's sidebar.");
 }
 
@@ -3372,8 +3380,9 @@ function bridgeEditor(connectors: Connector[], editing: Bridge | null, names: Ma
 		void testBridge(editing ? { id: editing.id, settings, credentials, credentialsRef: ref || undefined, reauth: grant?.token } : { connector: platform.value, settings, credentials, credentialsRef: ref || undefined });
 	};
 	const buttons: { label: string; primary?: boolean; run: () => void }[] = [{ label: "Cancel", run: () => box.close() }, { label: "Test", run: test }];
-	if (editing) buttons.push({ label: "Remove…", run: () => {
-		if (!confirm("Remove the bridge? The channel stays with its history; nothing more comes from or goes to the platform; the messages waiting to go are dropped.")) return;
+	if (editing) buttons.push({ label: "Remove…", run: async () => {
+		const anchor = [...box.querySelectorAll(".buttons button")].find((b) => b.textContent === "Remove…") ?? box;
+		if (!await confirmAt(anchor, "Remove the bridge?", "The channel stays with its history; nothing more comes from or goes to the platform; the messages waiting to go are dropped.", "Remove")) return;
 		box.close();
 		void plain(() => client.RemoveBridge(editing.id), "Not removed", "The bridge is removed.").then((ok) => { if (ok) redrawAdmin(); });
 	} });

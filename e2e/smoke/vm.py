@@ -355,8 +355,9 @@ def smoke(s):
         ana_page.wait("the message", page_message(ana_page, "a message, edited") + " !== undefined", timeout=15)
         ana_page.shot("main")
         ana_page.eval(page_message(ana_page, "a message, edited") + ".querySelector('.tools button[title=\"Delete\"]').click(); true")
-        ana_page.wait("asked beside it", "document.querySelector('.popover.confirm button.primary') !== null")
-        ana_page.eval("document.querySelector('.popover.confirm button.primary').click(); true")
+        ana_page.wait("asked beside it, the focus on Cancel (R211)", "document.querySelector('.popover.confirm button.primary') !== null && "
+                      "document.activeElement === document.querySelector('.popover.confirm button.primary') && document.activeElement.textContent === 'Cancel'")
+        ana_page.eval("document.querySelector('.popover.confirm .buttons button:last-child').click(); true")
         bob_page.wait("gone, no tombstone (the desktop UI's rule)", "!document.body.innerText.includes('a message, edited') && !document.body.innerText.includes('(deleted)')")
         s.wait("gone from ana's window, no placeholder", lambda: not has_text(gui, "a message, edited") and not has_text(gui, "This message was deleted"),
                timeout=10, seen=lambda: gui.texts()[:40])
@@ -494,6 +495,10 @@ def smoke(s):
         gui.press("Delete the topic…")
         s.wait("asked", lambda: gui.find("Delete", "button", exact=True), timeout=8, seen=lambda: gui.texts()[-15:])
         shoot(s, gui, "delete-topic")
+        # R211: Cancel is the default, the focus on it as the question opens
+        s.wait("the focus on Cancel", lambda: any("focused" in n["states"] for n in gui.find("Cancel", "button", exact=True)), timeout=5,
+               seen=lambda: [(n["name"], n["states"]) for n in gui.find("Cancel", "button", exact=True) + gui.find("Delete", "button", exact=True)])
+        s.check(not any("focused" in n["states"] for n in gui.find("Delete", "button", exact=True)), "the focus on Delete as the question opens", "")
         gui.press("Delete", "button", exact=True)
         s.wait("the topic gone", lambda: not gui.find("Delete the topic…") and not gui.find("hello from ana", exact=True), timeout=10,
                seen=lambda: gui.texts()[:30])
@@ -612,8 +617,9 @@ def smoke(s):
         s.wait("in bob's terminal: gone from #general", lambda: "moving this from the page" not in tui.screen_text(), timeout=10, seen=lambda: tui.screen_text()[-600:])
         ana_page.shot("moved")
         ana_page.click("#panel-delete")
-        ana_page.wait("asked beside it", "document.querySelector('.popover.confirm button.primary') !== null")
-        ana_page.eval("document.querySelector('.popover.confirm button.primary').click(); true")
+        ana_page.wait("asked beside it, the focus on Cancel (R211)", "document.querySelector('.popover.confirm button.primary') !== null && "
+                      "document.activeElement === document.querySelector('.popover.confirm button.primary') && document.activeElement.textContent === 'Cancel'")
+        ana_page.eval("document.querySelector('.popover.confirm .buttons button:last-child').click(); true")
         ana_page.wait("the topic gone", "!document.body.innerText.includes('moving this from the page')", timeout=10)
         ana_page.click("#header-about")
         ana_page.wait("Delete channel… in About", "document.getElementById('about-delete') !== null")
@@ -701,9 +707,12 @@ def smoke(s):
         ana_page.eval("(() => { document.querySelector('[data-key=url]').value = 'http://127.0.0.1:7510/b.xml';"
                       " [...document.querySelectorAll('dialog[open] .buttons button')].find(b => b.textContent === 'Save').click(); return true; })()")
         s.wait("the second feed's entry in #feeds-web", lambda: "example.invalid/b1" in history("feeds-web"), timeout=30)
-        ana_page.eval("window.confirm = () => true; [...document.querySelectorAll('[data-bridge=\"feeds-web\"] button')].find(b => b.textContent === 'Edit…').click(); true")
+        ana_page.eval("[...document.querySelectorAll('[data-bridge=\"feeds-web\"] button')].find(b => b.textContent === 'Edit…').click(); true")
         ana_page.wait("the editor", "document.querySelector('dialog[open].bridge-editor') !== null")
         ana_page.eval("[...document.querySelectorAll('dialog[open] .buttons button')].find(b => b.textContent === 'Remove…').click(); true")
+        ana_page.wait("Remove the bridge? asked beside it, the focus on Cancel (R211)", "document.querySelector('.popover.confirm')?.innerText.includes('Remove the bridge?') === true && "
+                      "document.activeElement?.textContent === 'Cancel' && document.activeElement.closest('.popover.confirm') !== null")
+        ana_page.eval("document.querySelector('.popover.confirm .buttons button:last-child').click(); true")
         ana_page.wait("no bridge", "document.querySelector('[data-bridge]') === null && document.querySelector('.admin-page').innerText.includes('No bridges yet.')", timeout=15)
     with s.step("web: ana's Admin › Channels deletes #feeds-web, its name typed back, her password asked; Back to chat"):
         ana_page.eval("document.querySelector('[data-section=channels]').click(); true")
@@ -833,6 +842,17 @@ def smoke(s):
         s.wait("Delete topic…", lambda: "Delete topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
         tui_tabs(14)
         s.wait("asked", lambda: "Delete “moving this from the terminal”?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        # R211: Cancel is the default; Return as the question opens deletes nothing
+        tui.key("Return")
+        s.wait("Return answered Cancel: the question gone, the topic kept", lambda: "Delete “moving this from the terminal”?" not in tui.screen_text(), timeout=8,
+               seen=lambda: tui.screen_text()[-800:])
+        time.sleep(1)
+        s.check("Reply in the topic moving this from the terminal" in tui.screen_text(), "the topic gone on a Return as the question opened", tui.screen_text()[-800:])
+        tui.key("i", mods=["ctrl"])
+        s.wait("Delete topic…", lambda: "Delete topic…" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui_tabs(14)
+        s.wait("asked again", lambda: "Delete “moving this from the terminal”?" in tui.screen_text(), timeout=8, seen=lambda: tui.screen_text()[-800:])
+        tui.key("Tab")
         tui.key("Return")
         s.wait("the topic gone", lambda: "Message #tui-topics" in tui.screen_text() and "moving this from the terminal" not in tui.screen_text(), timeout=10,
                seen=lambda: tui.screen_text()[-800:])

@@ -332,20 +332,22 @@ func (thisRef *GUI) confirmApprove(id string, anchor paint2d.Rect) {
 }
 
 // confirm is a question in a popover beside anchor, with Cancel and the
-// action (the default, and the danger's red where the look has it).
+// action. Every one asks before something is lost or can't be taken back,
+// so Cancel is the default (R211, the owner 2026-11-20): drawn so, with the
+// focus as it opens, and Return there does nothing.
 func (thisRef *GUI) confirm(anchor paint2d.Rect, question, detail, action string, then func()) {
 	var p *popover
 	title := widgets.NewLabel(question)
 	title.Bold = true
 	text := widgets.NewLabel(detail)
 	text.Wrap, text.Tone = true, widgets.ToneMuted
-	do := widgets.NewButton(action, func() { p.close(); then() })
-	do.Primary = true
+	cancel := widgets.NewButton("Cancel", func() { p.close() })
+	cancel.Primary = true
 	buttons := widgets.NewRow().WithGap(8).WithJustify(layout.JustifyEnd)
-	buttons.Add(widgets.NewButton("Cancel", func() { p.close() }))
-	buttons.Add(do)
+	buttons.Add(cancel)
+	buttons.Add(widgets.NewButton(action, func() { p.close(); then() }))
 	body := widgets.NewWidthBox(300, widgets.NewColumn(title, text, buttons).WithGap(8))
-	p = thisRef.showPopover(anchor, body, do)
+	p = thisRef.showPopover(anchor, body, cancel)
 }
 
 // editHistory shows a message's earlier texts, newest first.

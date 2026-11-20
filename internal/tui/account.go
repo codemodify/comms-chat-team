@@ -398,7 +398,6 @@ func (thisRef *TUI) linkProvider(provider string, reauth *chatapi.Reauth) {
 func (thisRef *TUI) showPasskeys(methods chatapi.SignInMethods) {
 	var dialog *widgets.Dialog
 	var rows []ui.Widget
-	var first *widgets.Button
 	now := time.Now()
 	for _, passkey := range methods.Passkeys {
 		id := passkey.ID
@@ -408,9 +407,6 @@ func (thisRef *TUI) showPasskeys(methods chatapi.SignInMethods) {
 			dialog.Close()
 			thisRef.background(func(ctx context.Context) error { return thisRef.client.RemovePasskey(ctx, id) }, "Not removed", "Passkey removed.")
 		})
-		if first == nil {
-			first = remove
-		}
 		rows = append(rows, ui.Row(label, remove))
 	}
 	if len(rows) == 0 {
@@ -420,7 +416,8 @@ func (thisRef *TUI) showPasskeys(methods chatapi.SignInMethods) {
 	help.SetWrap(true)
 	help.SetTone(widgets.ToneMuted)
 	rows = append(rows, help)
-	buttons := []*widgets.Button{widgets.NewButton("Close", func() { dialog.Close() })}
+	closeButton := widgets.NewButton("Close", func() { dialog.Close() })
+	buttons := []*widgets.Button{closeButton}
 	if methods.Password && len(methods.Passkeys) >= 2 {
 		buttons = append([]*widgets.Button{widgets.NewButton("Remove my password…", func() {
 			dialog.Close()
@@ -433,9 +430,7 @@ func (thisRef *TUI) showPasskeys(methods chatapi.SignInMethods) {
 	content := ui.Column(rows...)
 	content.SetGap(1)
 	dialog = widgets.ShowDialog(thisRef.app, "Passkeys", content, buttons...)
-	if first != nil {
-		first.Focus()
-	}
+	closeButton.Focus() // not a passkey's Remove: an Enter as it opens removes nothing (R211)
 }
 
 // showDevices lists the user's devices, each with Sign out.
@@ -466,7 +461,10 @@ func (thisRef *TUI) showDevices() {
 						thisRef.confirmSignOut()
 						return
 					}
-					thisRef.background(func(ctx context.Context) error { return client.RevokeDevice(ctx, id) }, "Not signed out", "That device is signed out.")
+					// asked first, as the GUI and the page ask (R211)
+					thisRef.confirmAction("Sign "+device.Name+" out?", "It needs to sign in again.", "Sign out", func() {
+						thisRef.background(func(ctx context.Context) error { return client.RevokeDevice(ctx, id) }, "Not signed out", "That device is signed out.")
+					})
 				})
 				if first == nil {
 					first = button
@@ -522,7 +520,9 @@ func (thisRef *TUI) confirmSignOut() {
 		dialog.Close()
 		thisRef.background(func(ctx context.Context) error { return thisRef.client.SignOut(ctx) }, "Not signed out", "Signed out.")
 	})
-	ok.SetPrimary(true)
-	dialog = widgets.ShowDialog(thisRef.app, "Sign out", text, widgets.NewButton("Cancel", func() { dialog.Close() }), ok)
-	ok.Focus()
+	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
+	cancel.SetPrimary(true) // the default, as every destructive question's (R211)
+	cancel.SetDefault(true)
+	dialog = widgets.ShowDialog(thisRef.app, "Sign out", text, cancel, ok)
+	cancel.Focus()
 }
