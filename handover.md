@@ -1,7 +1,7 @@
 # handover
 
 For the next Claude session on this project (Claude Desktop, Claude Code,
-or any other), and for the owner. State as of **2026-11-15**, branch
+or any other), and for the owner. State as of **2026-11-20** (last: R211, see its section at the end), branch
 `dev` at the commit that adds this file. Read this, then `readme.md`,
 `docs/design.md` and this app's rows in goframework's ledger
 (app-requests.md).
@@ -1349,3 +1349,13 @@ The owner moved the GUI's Discard (the messages the server refused, the outbox) 
   choice (two rows, as the heading and its buttons took), so the dialog
   fits the VM's terminal as before (the first gate run failed with Dark
   scrolled out).
+
+## R211: destructive confirms default to Cancel, 2026-11-20 (the owner)
+Commit 23d07ad. Every question before something is lost, taken away or can't be taken back (Approve a public send too) opens with **Cancel the default**: drawn as the default, the focus on it, Return/Enter answers no. Only the default moved: no word, key or button order changed.
+- **GUI** (`internal/gui/messages.go` confirm, the popover all of them use: Delete for everyone, Approve, Leave, Archive, Remove a member, Delete a topic or group, Deactivate, Remove the bridge, Sign a device out; `settings.go` confirmSignOut): Cancel Primary and focused, the action plain.
+- **TUI**: Delete for everyone and Approve take terminal-ui-widgets' `DefaultButton(0)` (e300f05); `confirmAction` (admin.go) puts Cancel as the default and focused, `proceed` keeps the action the default for the import's question (loses nothing); `confirmSignOut` the same. Another device's Sign out now asks first (the GUI and page did; the TUI signed it out at once), and Passkeys opens on Close, not on the first Remove.
+- **Page** (`web/src/main.ts`, rebuilt with web/build.sh): confirmAt draws Cancel `.primary` (the popover focuses it); Sign this device out focuses Cancel. Deactivate, Delete a group and Remove the bridge used the browser's `confirm()` (its OK has the focus): they ask beside their button with confirmAt now. The import's question keeps the browser's confirm (not destructive).
+- **Left as they are (typed confirmation):** Delete #channel in all three UIs: the field has the focus and the name must be typed; Return before that does nothing.
+- **Tests:** gui, tui and webui `TestConfirmsDefaultToCancel`; TestTUI, TestAdmin, TestParityWithTheGUI, TestChannelDialogByKeys, e2e TestSmoke: Enter cancels, then Tab, Enter does it. vm.py: the GUI topic delete checks the focus on Cancel; the page's delete-message, delete-topic and remove-bridge popovers check `document.activeElement` is Cancel; the TUI topic delete presses Return first and checks the topic stays.
+- **Checks:** vet ./... on linux, windows, darwin, freebsd; `go test -race ./...`; **the pre-try gate PASS** (tests, build, VM 53 steps; the coordinator's scratchpad `gate-cct-r211`).
+- **For the owner:** a passkey's Remove (all three UIs) and an admin's Sign out of someone's device (Admin › People, all three) act without a question. Not added (beyond R211); say if they should ask.
