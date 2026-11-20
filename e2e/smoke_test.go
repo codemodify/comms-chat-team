@@ -22,7 +22,6 @@ package e2e
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +34,7 @@ import (
 	"time"
 
 	"goframework.io/app-plugin/apptest"
+	"goframework.io/app-plugin/apptest/terminal"
 )
 
 // step runs one named step as a subtest, so a failure names what broke;
@@ -52,17 +52,18 @@ func step(t *testing.T, name string, do func(t *testing.T)) {
 
 const smokeWait = 15 * time.Second
 
-// The keys' sequences beyond tty_test.go's. The terminal in memory speaks
-// the kitty keyboard protocol, so the terminal UI takes exactly the GUI's
-// keys (the owner, 2026-11-18), sent as that protocol writes them.
-const (
-	keyShiftEnter  = "\x1b[13;2u"  // Send (the GUI's Shift+Enter; Enter starts a line)
-	keyCtrlShiftD  = "\x1b[100;6u" // Delete the message selected
-	keyCtrlShiftY  = "\x1b[121;6u" // 👍 on the message selected
-	keyCtrlComma   = "\x1b[44;5u"  // Settings
-	keyKittyEscape = "\x1b[27u"    // Escape, as the kitty protocol sends it (a lone ESC waits to see whether a sequence follows)
-	keyAltX        = "\x1b[120;3u" // quits (the suite's TUI quit)
-)
+// secretsShown are what a screen may show that no log or file keeps: an
+// invite's code, a device's token. redacted masks them in every screen a
+// terminal UI's Save writes or a failure shows (apptest/terminal's
+// Options.Redact, R344).
+var secretsShown = regexp.MustCompile(`cct-inv-[a-z2-7]+|cct_[A-Za-z0-9_-]+`)
+
+func redacted(screen string) string { return secretsShown.ReplaceAllString(screen, "<secret>") }
+
+// The terminal UIs run in goframework.io/app-plugin/apptest/terminal
+// (R236): keys by terminal/input's names, written as the kitty keyboard
+// protocol the TUI pushes says, so the TUI takes exactly the GUI's keys
+// (the owner, 2026-11-18); each step drives them through its own t (In).
 
 // run runs a command-line command of a program and returns its output.
 // The output is never logged: init's and user add's hold a token.
@@ -196,7 +197,7 @@ func TestSmoke(t *testing.T) {
 	ana, bob := newPerson(t, "ana", server), newPerson(t, "bob", server)
 	const bobPassword = "a smoke test's password"
 	const anaPassword = "ana's smoke test password"
-	var anaTUI, bobTUI *tty
+	var anaTUI, bobTUI *terminal.Terminal
 	var anaToken string
 
 	step(t, "server: init makes the org and ana, user add bob, user password his", func(t *testing.T) {
@@ -215,162 +216,161 @@ func TestSmoke(t *testing.T) {
 		apptest.Start(top, teamdBinary, apptest.Options{Env: ana.places.Environ(), Args: []string{"--config", ana.config, "serve"}})
 	})
 	step(t, "ana's terminal UI: the org, online, no channel yet", func(t *testing.T) {
-		anaTUI = startTTY(top, "tui-ana", tuiBinary, ana.places.Environ(), "--config", ana.config)
-		anaTUI.waitFor(t, "the org online", smokeWait, "Acme", "● online", "Ctrl+N makes one")
-		anaTUI.save("main")
+		anaTUI = terminal.Start(top, "tui-ana", tuiBinary, terminal.Options{Env: ana.places.Environ(), Args: []string{"--config", ana.config}, Timeout: smokeWait, Redact: redacted})
+		anaTUI.In(t).WaitFor("the org online", "Acme", "● online", "Ctrl+N makes one")
+		anaTUI.Save("main")
 	})
 	step(t, "ana's terminal UI: Ctrl+N makes #general", func(t *testing.T) {
-		anaTUI.send(t, ctrl('n'))
-		anaTUI.waitFor(t, "the dialog", smokeWait, "New channel")
-		anaTUI.typeText(t, "general")
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "the channel", smokeWait, "#general", "Message #general")
+		anaTUI.In(t).Key("ctrl+n")
+		anaTUI.In(t).WaitFor("the dialog", "New channel")
+		anaTUI.In(t).Type("general")
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("the channel", "#general", "Message #general")
 	})
 	step(t, "bob's client daemon serves, signed out", func(t *testing.T) {
 		apptest.Start(top, teamdBinary, apptest.Options{Env: bob.places.Environ(), Args: []string{"--config", bob.config, "serve"}})
 	})
 	step(t, "bob's terminal UI: signs in with his handle and password", func(t *testing.T) {
-		bobTUI = startTTY(top, "tui-bob", tuiBinary, bob.places.Environ(), "--config", bob.config)
-		bobTUI.waitFor(t, "the sign-in screen", smokeWait, "Sign in to comms-chat-team", "Handle", "Password")
-		bobTUI.save("sign-in")
-		bobTUI.typeText(t, "bob")
-		bobTUI.send(t, keyEnter)
-		bobTUI.typeText(t, bobPassword)
-		bobTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "the org online", smokeWait, "Acme", "● online", "#general")
+		bobTUI = terminal.Start(top, "tui-bob", tuiBinary, terminal.Options{Env: bob.places.Environ(), Args: []string{"--config", bob.config}, Timeout: smokeWait, Redact: redacted})
+		bobTUI.In(t).WaitFor("the sign-in screen", "Sign in to comms-chat-team", "Handle", "Password")
+		bobTUI.Save("sign-in")
+		bobTUI.In(t).Type("bob")
+		bobTUI.In(t).Key("enter")
+		bobTUI.In(t).Type(bobPassword)
+		bobTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitFor("the org online", "Acme", "● online", "#general")
 	})
 	step(t, "bob's terminal UI: Ctrl+J joins #general", func(t *testing.T) {
-		bobTUI.waitFor(t, "not joined", smokeWait, "Ctrl+J joins it")
-		bobTUI.send(t, ctrl('j'))
-		bobTUI.waitUntil(t, "joined", smokeWait, func(screen string) bool { return !strings.Contains(screen, "Ctrl+J joins it") })
+		bobTUI.In(t).WaitFor("not joined", "Ctrl+J joins it")
+		bobTUI.In(t).Key("ctrl+j")
+		bobTUI.In(t).WaitUntil("joined", func(screen string) bool { return !strings.Contains(screen, "Ctrl+J joins it") })
 	})
 	step(t, "ana writes in #general, bob reads it", func(t *testing.T) {
-		anaTUI.typeText(t, "hello from ana")
-		anaTUI.send(t, keyShiftEnter)
-		bobTUI.waitFor(t, "ana's message", smokeWait, "hello from ana")
+		anaTUI.In(t).Type("hello from ana")
+		anaTUI.In(t).Key("shift+enter")
+		bobTUI.In(t).WaitFor("ana's message", "hello from ana")
 	})
 	step(t, "bob answers, ana reads it", func(t *testing.T) {
-		bobTUI.typeText(t, "hi ana, bob here")
-		bobTUI.send(t, keyShiftEnter)
-		anaTUI.waitFor(t, "bob's answer", smokeWait, "hi ana, bob here")
-		anaTUI.save("general")
+		bobTUI.In(t).Type("hi ana, bob here")
+		bobTUI.In(t).Key("shift+enter")
+		anaTUI.In(t).WaitFor("bob's answer", "hi ana, bob here")
+		anaTUI.Save("general")
 	})
 	step(t, "ana edits a message (Up in the empty composer), bob sees it edited", func(t *testing.T) {
-		anaTUI.typeText(t, "a message to edit")
-		anaTUI.send(t, keyShiftEnter)
-		bobTUI.waitFor(t, "the message", smokeWait, "a message to edit")
-		anaTUI.waitFor(t, "the composer empty", smokeWait, "Message #general")
-		anaTUI.send(t, "\x1b[A")
-		anaTUI.waitFor(t, "the edit dialog", smokeWait, "Edit")
-		anaTUI.send(t, ctrl('u'))
-		anaTUI.typeText(t, "a message, edited")
-		anaTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "the edit", smokeWait, "(edited) a message, edited")
+		anaTUI.In(t).Type("a message to edit")
+		anaTUI.In(t).Key("shift+enter")
+		bobTUI.In(t).WaitFor("the message", "a message to edit")
+		anaTUI.In(t).WaitFor("the composer empty", "Message #general")
+		anaTUI.In(t).Key("up")
+		anaTUI.In(t).WaitFor("the edit dialog", "Edit")
+		anaTUI.In(t).Key("ctrl+u")
+		anaTUI.In(t).Type("a message, edited")
+		anaTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitFor("the edit", "(edited) a message, edited")
 	})
 	step(t, "ana deletes it (Ctrl+Shift+D, confirmed), it leaves nothing on bob's screen", func(t *testing.T) {
-		anaTUI.click(t, "a message, edited")
-		anaTUI.send(t, keyCtrlShiftD)
-		anaTUI.waitFor(t, "the question", smokeWait, "Delete for everyone?")
-		anaTUI.send(t, keyTab)
-		anaTUI.send(t, keyEnter)
-		bobTUI.waitUntil(t, "the message gone, no tombstone", smokeWait, func(screen string) bool {
+		anaTUI.In(t).Click("a message, edited")
+		anaTUI.In(t).Key("ctrl+shift+d")
+		anaTUI.In(t).WaitFor("the question", "Delete for everyone?")
+		anaTUI.In(t).Key("tab")
+		anaTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitUntil("the message gone, no tombstone", func(screen string) bool {
 			return !strings.Contains(screen, "a message, edited") && !strings.Contains(screen, "(deleted)")
 		})
-		anaTUI.click(t, "Message #general") // the composer again
+		anaTUI.In(t).Click("Message #general") // the composer again
 	})
 	step(t, "ana starts a topic (Ctrl+T), bob sees it among the topics", func(t *testing.T) {
-		anaTUI.send(t, ctrl('t'))
-		anaTUI.waitFor(t, "the dialog", smokeWait, "Topic", "Start")
-		anaTUI.typeText(t, "Release")
-		anaTUI.send(t, keyEnter)
-		anaTUI.typeText(t, "the release notes are in")
-		anaTUI.send(t, keyShiftEnter)
-		anaTUI.waitFor(t, "the topic open", smokeWait, "#general › Release", "the release notes are in")
-		bobTUI.waitFor(t, "the topic", smokeWait, "Release")
-		anaTUI.send(t, keyEscape)
-		anaTUI.waitUntil(t, "back in the channel", smokeWait, func(screen string) bool { return !strings.Contains(screen, "#general › Release") })
+		anaTUI.In(t).Key("ctrl+t")
+		anaTUI.In(t).WaitFor("the dialog", "Topic", "Start")
+		anaTUI.In(t).Type("Release")
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).Type("the release notes are in")
+		anaTUI.In(t).Key("shift+enter")
+		anaTUI.In(t).WaitFor("the topic open", "#general › Release", "the release notes are in")
+		bobTUI.In(t).WaitFor("the topic", "Release")
+		anaTUI.In(t).Key("escape")
+		anaTUI.In(t).WaitUntil("back in the channel", func(screen string) bool { return !strings.Contains(screen, "#general › Release") })
 	})
 	step(t, "bob replies in a thread on ana's message, ana sees the reply count", func(t *testing.T) {
-		bobTUI.click(t, "hello from ana")
-		bobTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "the new thread", smokeWait, "new thread")
-		bobTUI.typeText(t, "a reply in the thread")
-		bobTUI.send(t, keyShiftEnter)
-		bobTUI.waitFor(t, "the thread", smokeWait, "› hello from ana", "a reply in the thread")
-		anaTUI.waitFor(t, "the reply count", smokeWait, "↳ 1 reply")
-		bobTUI.save("thread")
-		bobTUI.send(t, keyEscape)
-		bobTUI.waitFor(t, "back in the channel", smokeWait, "Message #general")
-		bobTUI.click(t, "Message #general") // the composer again
+		bobTUI.In(t).Click("hello from ana")
+		bobTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitFor("the new thread", "new thread")
+		bobTUI.In(t).Type("a reply in the thread")
+		bobTUI.In(t).Key("shift+enter")
+		bobTUI.In(t).WaitFor("the thread", "› hello from ana", "a reply in the thread")
+		anaTUI.In(t).WaitFor("the reply count", "↳ 1 reply")
+		bobTUI.Save("thread")
+		bobTUI.In(t).Key("escape")
+		bobTUI.In(t).WaitFor("back in the channel", "Message #general")
+		bobTUI.In(t).Click("Message #general") // the composer again
 	})
 	step(t, "ana reacts 👍 to bob's message, bob sees it", func(t *testing.T) {
-		anaTUI.click(t, "hi ana, bob here")
-		anaTUI.send(t, keyCtrlShiftY)
-		bobTUI.waitFor(t, "the reaction", smokeWait, "👍 1")
-		anaTUI.click(t, "Message #general")
-		anaTUI.save("general-reacted")
+		anaTUI.In(t).Click("hi ana, bob here")
+		anaTUI.In(t).Key("ctrl+shift+y")
+		bobTUI.In(t).WaitFor("the reaction", "👍 1")
+		anaTUI.In(t).Click("Message #general")
+		anaTUI.Save("general-reacted")
 	})
 	step(t, "ana sends bob a direct message (Ctrl+O), bob is told, opens it (Alt+Down) and goes back (Alt+Up)", func(t *testing.T) {
-		anaTUI.send(t, ctrl('o'))
-		anaTUI.waitFor(t, "the dialog", smokeWait, "New direct message")
-		anaTUI.typeText(t, "@bob")
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "the conversation", smokeWait, "Message bob")
-		anaTUI.typeText(t, "are you around?")
-		anaTUI.send(t, keyShiftEnter)
-		bobTUI.waitFor(t, "told, the conversation listed", smokeWait, "@1", "are you around?")
-		bobTUI.save("direct-told")
-		bobTUI.send(t, "\x1b[1;3B") // Alt+Down: the next conversation
-		bobTUI.waitFor(t, "the conversation", smokeWait, "Message ana", "@ana are you around?")
-		bobTUI.send(t, "\x1b[1;3A") // Alt+Up: back to #general
-		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		anaTUI.In(t).Key("ctrl+o")
+		anaTUI.In(t).WaitFor("the dialog", "New direct message")
+		anaTUI.In(t).Type("@bob")
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("the conversation", "Message bob")
+		anaTUI.In(t).Type("are you around?")
+		anaTUI.In(t).Key("shift+enter")
+		bobTUI.In(t).WaitFor("told, the conversation listed", "@1", "are you around?")
+		bobTUI.Save("direct-told")
+		bobTUI.In(t).Key("alt+down") // Alt+Down: the next conversation
+		bobTUI.In(t).WaitFor("the conversation", "Message ana", "@ana are you around?")
+		bobTUI.In(t).Key("alt+up") // Alt+Up: back to #general
+		bobTUI.In(t).WaitFor("#general", "Message #general")
 	})
 	step(t, "ana attaches a file (Ctrl+U) in #general, bob sees it", func(t *testing.T) {
-		anaTUI.send(t, "\x1b[1;3A") // Alt+Up: back to #general
-		anaTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		anaTUI.In(t).Key("alt+up") // Alt+Up: back to #general
+		anaTUI.In(t).WaitFor("#general", "Message #general")
 		notes := filepath.Join(ana.places.Home, "notes.txt")
 		if err := os.WriteFile(notes, []byte("meeting notes\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		anaTUI.send(t, ctrl('u'))
-		anaTUI.waitFor(t, "the dialog", smokeWait, "Attach a file")
-		anaTUI.typeText(t, notes)
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "the file pending", smokeWait, "📎 notes.txt", "(Shift+Enter sends)")
-		anaTUI.send(t, keyShiftEnter)
-		bobTUI.waitFor(t, "the file", smokeWait, "📎 notes.txt (14 B)")
+		anaTUI.In(t).Key("ctrl+u")
+		anaTUI.In(t).WaitFor("the dialog", "Attach a file")
+		anaTUI.In(t).Type(notes)
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("the file pending", "📎 notes.txt", "(Shift+Enter sends)")
+		anaTUI.In(t).Key("shift+enter")
+		bobTUI.In(t).WaitFor("the file", "📎 notes.txt (14 B)")
 	})
 	step(t, "bob searches (Ctrl+F) and finds the topic's message", func(t *testing.T) {
-		bobTUI.send(t, ctrl('f'))
-		bobTUI.waitFor(t, "the search", smokeWait, "Search")
-		bobTUI.typeText(t, "release")
-		bobTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "the hit", smokeWait, "1 found.", "the release notes are in")
-		bobTUI.save("search")
-		bobTUI.send(t, keyEscape)
+		bobTUI.In(t).Key("ctrl+f")
+		bobTUI.In(t).WaitFor("the search", "Search")
+		bobTUI.In(t).Type("release")
+		bobTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitFor("the hit", "1 found.", "the release notes are in")
+		bobTUI.Save("search")
+		bobTUI.In(t).Key("escape")
 	})
 	step(t, "bob mentions ana while she reads another conversation: ana is notified", func(t *testing.T) {
-		anaTUI.send(t, "\x1b[1;3B") // Alt+Down: to the direct conversation
-		anaTUI.waitFor(t, "the direct conversation", smokeWait, "Message bob")
-		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
-		bobTUI.typeText(t, "@ana the build is green")
-		bobTUI.send(t, keyShiftEnter)
-		anaTUI.waitFor(t, "the notification", smokeWait, "Bob in #general: @ana the build is") // the toast wraps the rest
-		anaTUI.save("notified")
+		anaTUI.In(t).Key("alt+down") // Alt+Down: to the direct conversation
+		anaTUI.In(t).WaitFor("the direct conversation", "Message bob")
+		bobTUI.In(t).WaitFor("#general", "Message #general")
+		bobTUI.In(t).Type("@ana the build is green")
+		bobTUI.In(t).Key("shift+enter")
+		anaTUI.In(t).WaitFor("the notification", "Bob in #general: @ana the build is") // the toast wraps the rest
+		anaTUI.Save("notified")
 	})
 	step(t, "ana turns do-not-disturb on (Ctrl+,), bob sees her busy", func(t *testing.T) {
-		anaTUI.send(t, keyCtrlComma)
-		anaTUI.waitFor(t, "the account dialog", smokeWait, "Account", "@ana", "Do not disturb…")
-		anaTUI.click(t, "Do not disturb…")
-		anaTUI.waitFor(t, "the lengths", smokeWait, "No notifications while it lasts")
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "the status bar", smokeWait, "do not disturb")
+		anaTUI.In(t).Key("ctrl+,")
+		anaTUI.In(t).WaitFor("the account dialog", "Account", "@ana", "Do not disturb…")
+		anaTUI.In(t).Click("Do not disturb…")
+		anaTUI.In(t).WaitFor("the lengths", "No notifications while it lasts")
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("the status bar", "do not disturb")
 		// bob's rail on the direct messages (its @, the first row), where
 		// ana's presence shows
-		bobTUI.send(t, "\x1b[<0;3;1M")
-		bobTUI.send(t, "\x1b[<0;3;1m")
-		bobTUI.waitFor(t, "ana busy", smokeWait, "DIRECT MESSAGES", "⊘")
-		bobTUI.save("ana-busy")
+		bobTUI.In(t).ClickAt(2, 0)
+		bobTUI.In(t).WaitFor("ana busy", "DIRECT MESSAGES", "⊘")
+		bobTUI.Save("ana-busy")
 	})
 	step(t, "ana's web UI serves its page, sign-in off", func(t *testing.T) {
 		apptest.Start(top, wuiBinary, apptest.Options{Env: ana.places.Environ(), Args: []string{"--config", ana.config}, Addresses: []string{ana.wui}})
@@ -506,93 +506,93 @@ func TestSmoke(t *testing.T) {
 	// redeemed on dee's sign-in screen, a feed bridge added, edited and
 	// removed, a channel deleted with its name typed back.
 	adminTUI := func(t *testing.T, section string) {
-		anaTUI.send(t, keyEscape)
-		anaTUI.send(t, keyCtrlComma)
-		anaTUI.waitFor(t, "Settings, Admin's pages in it", smokeWait, "Settings", "Account", "Admin", "People…", "Server…")
-		anaTUI.click(t, section+"…")
+		anaTUI.In(t).Key("escape")
+		anaTUI.In(t).Key("ctrl+,")
+		anaTUI.In(t).WaitFor("Settings, Admin's pages in it", "Settings", "Account", "Admin", "People…", "Server…")
+		anaTUI.In(t).Click(section+"…")
 	}
 	var code string
 	step(t, "ana's terminal UI: Settings (Ctrl+,) › Invites… makes an invite, its code shown once", func(t *testing.T) {
 		adminTUI(t, "Invites")
-		anaTUI.waitFor(t, "Invites", smokeWait, "Create invite…")
-		anaTUI.click(t, "Create invite…")
-		anaTUI.waitFor(t, "the form", smokeWait, "Create an invite", "Good for")
+		anaTUI.In(t).WaitFor("Invites", "Create invite…")
+		anaTUI.In(t).Click("Create invite…")
+		anaTUI.In(t).WaitFor("the form", "Create an invite", "Good for")
 		column, row := 0, 0
-		for y, line := range anaTUI.screen.Screen() {
+		for y, line := range anaTUI.Screen() {
 			if at := strings.LastIndex(line, "Create"); at >= 0 && !strings.Contains(line, "Create an invite") {
 				column, row = len([]rune(line[:at])), y
 			}
 		}
-		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", column+4, row+1))
-		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", column+4, row+1))
-		anaTUI.waitUntil(t, "the code", smokeWait, func(screen string) bool { code = inviteCode.FindString(screen); return code != "" })
-		anaTUI.send(t, keyEscape)
+		anaTUI.In(t).ClickAt(column+3, row)
+		anaTUI.In(t).WaitUntil("the code", func(screen string) bool { code = inviteCode.FindString(screen); return code != "" })
+		anaTUI.In(t).Key("escape")
 	})
 	dee := newPerson(t, "dee", server)
 	step(t, "dee's terminal UI: I have an invite… makes her account and signs her in", func(t *testing.T) {
 		apptest.Start(top, teamdBinary, apptest.Options{Env: dee.places.Environ(), Args: []string{"--config", dee.config, "serve"}})
-		deeTUI := startTTY(top, "tui-dee", tuiBinary, dee.places.Environ(), "--config", dee.config)
-		deeTUI.waitFor(t, "the sign-in screen", smokeWait, "Sign in to comms-chat-team", "I have an invite…")
-		deeTUI.click(t, "I have an invite…") // the server's address is her settings'
+		deeTUI := terminal.Start(top, "tui-dee", tuiBinary, terminal.Options{Env: dee.places.Environ(), Args: []string{"--config", dee.config}, Timeout: smokeWait, Redact: redacted})
+		deeTUI.In(t).WaitFor("the sign-in screen", "Sign in to comms-chat-team", "I have an invite…")
+		deeTUI.In(t).Click("I have an invite…") // the server's address is her settings'
 
-		deeTUI.waitFor(t, "the invite's form", smokeWait, "Make my account")
+		deeTUI.In(t).WaitFor("the invite's form", "Make my account")
 		for _, typed := range []string{code, "dee", "Dee", "dee's own password", "dee's own password"} {
-			deeTUI.typeText(t, typed)
-			deeTUI.send(t, keyEnter)
+			deeTUI.In(t).Type(typed)
+			deeTUI.In(t).Key("enter")
 		}
-		deeTUI.waitFor(t, "dee online", smokeWait, "Acme", "● online", "#general")
-		deeTUI.save("invited")
-		deeTUI.stop() // the terminal closed: the TUI has no quit key, as the GUI
+		deeTUI.In(t).WaitFor("dee online", "Acme", "● online", "#general")
+		deeTUI.Save("invited")
+		if code := deeTUI.In(t).Quit("alt+x"); code != 0 { // Alt+X quits the TUI (the owner, 2026-11-18)
+			t.Errorf("tui-dee: ended with %d", code)
+		}
 	})
 	step(t, "ana's terminal UI: Settings › Bridges… adds a feed bridge to a new channel, edits it to another feed, removes it", func(t *testing.T) {
 		adminTUI(t, "Bridges")
-		anaTUI.waitFor(t, "Bridges", smokeWait, "New bridge…")
-		anaTUI.click(t, "New bridge…")
-		anaTUI.waitFor(t, "the platforms", smokeWait, "New bridge: the platform", "Web feed")
-		anaTUI.click(t, "Web feed")
-		anaTUI.click(t, "Next")
-		anaTUI.waitFor(t, "the feed's form", smokeWait, "Feed address *", "Replies by default")
-		anaTUI.typeText(t, feeds+"/a.xml")
-		anaTUI.click(t, "new channel's name")
-		anaTUI.typeText(t, "feeds")
-		anaTUI.click(t, "Save")
-		anaTUI.waitFor(t, "the bridge listed, working", smokeWait, "#feeds ⇄ feed · working")
+		anaTUI.In(t).WaitFor("Bridges", "New bridge…")
+		anaTUI.In(t).Click("New bridge…")
+		anaTUI.In(t).WaitFor("the platforms", "New bridge: the platform", "Web feed")
+		anaTUI.In(t).Click("Web feed")
+		anaTUI.In(t).Click("Next")
+		anaTUI.In(t).WaitFor("the feed's form", "Feed address *", "Replies by default")
+		anaTUI.In(t).Type(feeds+"/a.xml")
+		anaTUI.In(t).Click("new channel's name")
+		anaTUI.In(t).Type("feeds")
+		anaTUI.In(t).Click("Save")
+		anaTUI.In(t).WaitFor("the bridge listed, working", "#feeds ⇄ feed · working")
 		waitOutput(t, "the first feed's entry in #feeds", func() string { return teamdCLI(t, ana, "", "history", "--channel", "feeds") }, "example.invalid/a1")
-		anaTUI.save("bridge-added")
-		anaTUI.click(t, "Edit…")
-		anaTUI.waitFor(t, "the editor", smokeWait, "Bridge of #feeds", "Remove…")
-		anaTUI.send(t, ctrl('u'))
-		anaTUI.typeText(t, feeds+"/b.xml")
-		anaTUI.click(t, "Save")
+		anaTUI.Save("bridge-added")
+		anaTUI.In(t).Click("Edit…")
+		anaTUI.In(t).WaitFor("the editor", "Bridge of #feeds", "Remove…")
+		anaTUI.In(t).Key("ctrl+u")
+		anaTUI.In(t).Type(feeds+"/b.xml")
+		anaTUI.In(t).Click("Save")
 		waitOutput(t, "the second feed's entry in #feeds", func() string { return teamdCLI(t, ana, "", "history", "--channel", "feeds") }, "example.invalid/b1")
-		anaTUI.waitFor(t, "the list again", smokeWait, "#feeds ⇄ feed", "Edit…")
-		anaTUI.click(t, "Edit…")
-		anaTUI.waitFor(t, "the editor", smokeWait, "Remove…")
-		anaTUI.click(t, "Remove…")
-		anaTUI.waitFor(t, "asked", smokeWait, "Remove the bridge?")
-		anaTUI.send(t, keyTab) // Cancel is the default (R211): Tab to Remove
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "no bridge", smokeWait, "No bridges yet.")
+		anaTUI.In(t).WaitFor("the list again", "#feeds ⇄ feed", "Edit…")
+		anaTUI.In(t).Click("Edit…")
+		anaTUI.In(t).WaitFor("the editor", "Remove…")
+		anaTUI.In(t).Click("Remove…")
+		anaTUI.In(t).WaitFor("asked", "Remove the bridge?")
+		anaTUI.In(t).Key("tab") // Cancel is the default (R211): Tab to Remove
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("no bridge", "No bridges yet.")
 		if list := serverCLI(t, "", "bridge", "list"); strings.Contains(list, "bridge-feed") {
 			t.Fatalf("the bridges after remove:\n%s", list)
 		}
 	})
 	step(t, "ana's terminal UI: Settings › Channels… deletes #feeds, its name typed back, her password asked", func(t *testing.T) {
 		adminTUI(t, "Channels")
-		anaTUI.waitFor(t, "Channels", smokeWait, "#feeds ·", "Delete…")
-		_, row, _ := anaTUI.where("#feeds ·")
-		line := anaTUI.screen.Screen()[row]
+		anaTUI.In(t).WaitFor("Channels", "#feeds ·", "Delete…")
+		_, row, _ := anaTUI.Where("#feeds ·")
+		line := anaTUI.Screen()[row]
 		at := strings.Index(line, "Delete…")
 		x := len([]rune(line[:at])) + 3
-		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dM", x, row+1))
-		anaTUI.send(t, fmt.Sprintf("\x1b[<0;%d;%dm", x, row+1))
-		anaTUI.waitFor(t, "the name asked", smokeWait, "Delete #feeds?", "Type its name")
-		anaTUI.typeText(t, "feeds")
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitFor(t, "the password asked", smokeWait, "Confirm it's you")
-		anaTUI.typeText(t, anaPassword)
-		anaTUI.send(t, keyEnter)
-		anaTUI.waitUntil(t, "#feeds gone from the sidebar and Channels", smokeWait, func(screen string) bool {
+		anaTUI.In(t).ClickAt(x-1, row)
+		anaTUI.In(t).WaitFor("the name asked", "Delete #feeds?", "Type its name")
+		anaTUI.In(t).Type("feeds")
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitFor("the password asked", "Confirm it's you")
+		anaTUI.In(t).Type(anaPassword)
+		anaTUI.In(t).Key("enter")
+		anaTUI.In(t).WaitUntil("#feeds gone from the sidebar and Channels", func(screen string) bool {
 			for _, line := range strings.Split(screen, "\n") {
 				if strings.Contains(line, "#feeds") && !strings.Contains(line, "is deleted") {
 					return false
@@ -600,7 +600,7 @@ func TestSmoke(t *testing.T) {
 			}
 			return strings.Contains(screen, "#news · 1 member") // Channels again, without it
 		})
-		anaTUI.send(t, keyEscape)
+		anaTUI.In(t).Key("escape")
 	})
 	step(t, "ana's desktop UI paints a frame offscreen", func(t *testing.T) {
 		picture := filepath.Join(t.TempDir(), "gui.png")
@@ -621,11 +621,11 @@ func TestSmoke(t *testing.T) {
 		}
 	})
 	step(t, "bob's terminal UI: a message the server refuses says so; Escape once says Press Escape again to discard and keeps it, Escape again discards it (the GUI's Discard, moved from Alt+X)", func(t *testing.T) {
-		bobTUI.send(t, ctrl('k'))
-		bobTUI.waitFor(t, "the switcher", smokeWait, "Switch to")
-		bobTUI.typeText(t, "general")
-		bobTUI.send(t, keyEnter)
-		bobTUI.waitFor(t, "#general", smokeWait, "Message #general")
+		bobTUI.In(t).Key("ctrl+k")
+		bobTUI.In(t).WaitFor("the switcher", "Switch to")
+		bobTUI.In(t).Type("general")
+		bobTUI.In(t).Key("enter")
+		bobTUI.In(t).WaitFor("#general", "Message #general")
 		teamdCLI(t, bob, "", "send", "--channel", "general", "--text", strings.Repeat("x", 10001))
 		// the note wraps in 120 columns: read it without the spaces and the borders
 		says := func(words string) func(string) bool {
@@ -639,27 +639,30 @@ func TestSmoke(t *testing.T) {
 			}
 			return func(screen string) bool { return strings.Contains(flat(screen), flat(words)) }
 		}
-		bobTUI.waitUntil(t, "not sent", smokeWait, says("✗ not sent: chatapi: invalid request"))
-		bobTUI.waitUntil(t, "Escape twice discards", smokeWait, says("Escape twice discards"))
-		bobTUI.send(t, keyKittyEscape)
-		bobTUI.waitUntil(t, "the hint", smokeWait, says("Press Escape again to discard"))
-		bobTUI.save("discard-hint")
-		bobTUI.send(t, keyKittyEscape)
-		bobTUI.waitUntil(t, "discarded", smokeWait, func(screen string) bool { return !says("not sent")(screen) })
-		bobTUI.save("discarded")
+		bobTUI.In(t).WaitUntil("not sent", says("✗ not sent: chatapi: invalid request"))
+		bobTUI.In(t).WaitUntil("Escape twice discards", says("Escape twice discards"))
+		bobTUI.In(t).Key("escape")
+		bobTUI.In(t).WaitUntil("the hint", says("Press Escape again to discard"))
+		bobTUI.Save("discard-hint")
+		bobTUI.In(t).Key("escape")
+		bobTUI.In(t).WaitUntil("discarded", func(screen string) bool { return !says("not sent")(screen) })
+		bobTUI.Save("discarded")
 	})
 	step(t, "both terminal UIs: Ctrl+C and Ctrl+L are no keys (the GUI's keys only); Alt+X quits (the owner, 2026-11-18)", func(t *testing.T) {
-		for _, tty := range []*tty{bobTUI, anaTUI} {
-			tty.send(t, ctrl('c')+ctrl('l'))
+		for _, tty := range []*terminal.Terminal{bobTUI, anaTUI} {
+			tty.In(t).Key("ctrl+c", "ctrl+l")
 		}
 		time.Sleep(time.Second)
-		for _, tty := range []*tty{bobTUI, anaTUI} {
+		for i, tty := range []*terminal.Terminal{bobTUI, anaTUI} {
+			name := []string{"tui-bob", "tui-ana"}[i]
 			select {
-			case <-tty.ended:
-				t.Fatalf("%s: Ctrl+C or Ctrl+L ended the terminal UI", tty.name)
+			case <-tty.Ended():
+				t.Fatalf("%s: Ctrl+C or Ctrl+L ended the terminal UI", name)
 			default:
 			}
-			tty.quit(t, keyAltX)
+			if code := tty.In(t).Quit("alt+x"); code != 0 {
+				t.Errorf("%s: ended with %d", name, code)
+			}
 		}
 	})
 }
