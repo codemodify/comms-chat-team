@@ -17,13 +17,11 @@ type popover struct{ *widgets.Popover }
 func (thisRef *GUI) showPopover(anchor paint2d.Rect, content, focus widget.Component) *popover {
 	widget.DismissPopup(thisRef.root)
 	p := &popover{widgets.NewPopover(content)}
+	p.InitialFocus = focus // the keyboard there as it opens, its ring shown (R350)
 	if !p.ShowAt(thisRef.root, anchor) {
 		return p
 	}
 	thisRef.pop = p
-	if focus != nil {
-		thisRef.focus(focus)
-	}
 	return p
 }
 

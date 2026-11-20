@@ -524,8 +524,8 @@ def smoke(s):
                 return False
             r = rows[0]["box"]
             return any(t["box"][1] <= r[1] and r[1] + r[3] <= t["box"][1] + t["box"][3] and r[3] > 0 for t in tables)
-        # R253 (TableView applies EnsureVisible once, against a taller body: ~1 run in 3 a row short): noted, not failed,
-        # until the framework's re-apply; then this becomes s.wait("Breeze (the row chosen) in view", chosen_in_view, ...)
+        # R253 (with c0102c2 still 1 run in 5 a row short, 2026-11-20): noted, not failed, until the framework's next fix;
+        # then this becomes s.wait("Breeze (the row chosen) in view (R253)", chosen_in_view, ...) again, and 3 runs
         deadline = time.time() + 5
         while not chosen_in_view() and time.time() < deadline:
             time.sleep(0.2)

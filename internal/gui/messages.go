@@ -347,10 +347,7 @@ func (thisRef *GUI) confirm(anchor paint2d.Rect, question, detail, action string
 	buttons.Add(cancel)
 	buttons.Add(widgets.NewButton(action, func() { p.close(); then() }))
 	body := widgets.NewWidthBox(300, widgets.NewColumn(title, text, buttons).WithGap(8))
-	p = thisRef.showPopover(anchor, body, cancel)
-	// its focus ring shows however the question was opened, as a dialog's
-	// default does (R346, desktop-ui-widgets 84443b1)
-	widget.MarkKeyboardFocus(cancel)
+	p = thisRef.showPopover(anchor, body, cancel) // Cancel the popover's InitialFocus: its ring shows (R346, R350)
 }
 
 // editHistory shows a message's earlier texts, newest first.
