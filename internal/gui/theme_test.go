@@ -13,8 +13,10 @@ import (
 	ui "goframework.io/desktop-ui"
 	"goframework.io/desktop-ui/platform"
 	"goframework.io/desktop-ui/style"
+	"goframework.io/desktop-ui/widget"
 
 	// every engine, as the program links them (cmd/comms-chat-team)
+	widgets "goframework.io/desktop-ui-widgets"
 	_ "goframework.io/desktop-ui-themes-all"
 )
 
@@ -142,6 +144,37 @@ func TestAppearance(t *testing.T) {
 		t.Fatalf("the page: %v offered, chosen %q, own %q", g.look != nil && len(g.look.Offered()) >= 100, g.look.Chosen(), g.look.Own())
 	}
 	shot("appearance.png")
+	// R253: the themes' table has the pane's room (no scroll view around
+	// it), so the chosen theme's row is in its view and inside the window
+	app.DrainPosted()
+	win.Layout()
+	app.PumpOnce()
+	win.Layout()
+	var themes *widgets.TableView
+	widget.Walk(g.look.Component(), func(c widget.Component) {
+		if table, ok := c.(*widgets.TableView); ok && themes == nil && table.RowCount >= 100 {
+			themes = table
+		}
+	})
+	if themes == nil {
+		t.Fatal("no themes' table on the page")
+	}
+	// up to Settings' stack of pages (the dialog's own scroll view is past it)
+	for c := widget.Component(themes).Parent(); c != nil; c = c.Parent() {
+		if _, ok := c.(*widgets.Stack); ok {
+			break
+		}
+		if _, ok := c.(*widgets.ScrollView); ok {
+			t.Fatal("the themes' table sits in the page's scroll view: it can believe it shows more than the pane does")
+		}
+	}
+	if lo, hi := themes.VisibleRange(); themes.Selected < lo || themes.Selected >= hi {
+		t.Fatalf("the chosen row %d is out of the table's view %d..%d", themes.Selected, lo, hi)
+	}
+	row := themes.RowBounds(themes.Selected)
+	if bottom := widget.DeviceOrigin(themes).Y + row.Max.Y; row.Max.Y > themes.LocalBounds().Max.Y || bottom > float32(win.Content().LocalBounds().Dy()) {
+		t.Fatalf("the chosen row ends at %v (the table's %v, the window's %v)", row.Max.Y, themes.LocalBounds().Max.Y, win.Content().LocalBounds().Dy())
+	}
 	if err := g.look.Use("win95"); err != nil {
 		t.Fatal(err)
 	}

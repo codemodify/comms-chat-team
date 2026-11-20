@@ -479,11 +479,14 @@ def smoke(s):
     with s.step("GUI: the topic deleted from its panel (asked beside it), then #release-notes from its About (its name typed back, the password asked again)"):
         gui.press("Delete the topic…")
         s.wait("asked", lambda: gui.find("Delete", "button", exact=True), timeout=8, seen=lambda: gui.texts()[-15:])
-        shoot(s, gui, "delete-topic")
-        # R211: Cancel is the default, the focus on it as the question opens
+        # R211: Cancel is the default, the focus on it as the question opens;
+        # R346: its focus ring drawn (the picture shows it)
         s.wait("the focus on Cancel", lambda: any("focused" in n["states"] for n in gui.find("Cancel", "button", exact=True)), timeout=5,
                seen=lambda: [(n["name"], n["states"]) for n in gui.find("Cancel", "button", exact=True) + gui.find("Delete", "button", exact=True)])
         s.check(not any("focused" in n["states"] for n in gui.find("Delete", "button", exact=True)), "the focus on Delete as the question opens", "")
+        shoot(s, gui, "delete-topic")
+        # the popover may hang past the window (a popup of its own): the whole screen, for Cancel's ring (R346)
+        s.session.shot().write_png(s.out / "gui-ana-delete-topic-screen.png")
         gui.press("Delete", "button", exact=True)
         s.wait("the topic gone", lambda: not gui.find("Delete the topic…") and not gui.find("hello from ana", exact=True), timeout=10,
                seen=lambda: gui.texts()[:30])
@@ -521,7 +524,8 @@ def smoke(s):
                 return False
             r = rows[0]["box"]
             return any(t["box"][1] <= r[1] and r[1] + r[3] <= t["box"][1] + t["box"][3] and r[3] > 0 for t in tables)
-        # R253 reopened (a row short in this window, 2026-11-20): noted, not failed, until the framework's fix; then s.wait again
+        # R253 (TableView applies EnsureVisible once, against a taller body: ~1 run in 3 a row short): noted, not failed,
+        # until the framework's re-apply; then this becomes s.wait("Breeze (the row chosen) in view", chosen_in_view, ...)
         deadline = time.time() + 5
         while not chosen_in_view() and time.time() < deadline:
             time.sleep(0.2)

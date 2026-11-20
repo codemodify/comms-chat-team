@@ -57,6 +57,14 @@ func (thisRef *GUI) openSettings(section string) {
 	for i := range settingsSections {
 		page := widgets.NewColumn().WithGap(16).WithPadding(24, 18, 24, 18)
 		thisRef.settingsPages[i] = page
+		if settingsSections[i].key == "appearance" {
+			// the themes' table scrolls itself and takes the pane's room
+			// (AddFlex): in a scroll view it believed it had more height than
+			// the pane showed, and the chosen theme's row could sit below
+			// the view (R253)
+			stack.Add(page)
+			continue
+		}
 		stack.Add(widgets.NewScrollView(page))
 	}
 	show := func(i int) {
@@ -358,7 +366,7 @@ func (thisRef *GUI) appearancePage(page *widgets.FlexBox) {
 	}
 	thisRef.look = owntheme.New(thisRef.app, thisRef.themeFile, "comms-chat-team")
 	page.Add(muted("A theme picked here is this window's alone and applies at once. Until one is picked, comms-chat-team is in Breeze light."))
-	page.Add(widgets.NewHeightBox(380, thisRef.look.Component()))
+	page.AddFlex(thisRef.look.Component(), 1)
 }
 
 func (thisRef *GUI) aboutAppPage(page *widgets.FlexBox) {

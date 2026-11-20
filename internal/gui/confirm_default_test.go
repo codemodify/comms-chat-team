@@ -6,6 +6,7 @@ import (
 	widgets "goframework.io/desktop-ui-widgets"
 	paint2d "goframework.io/graphics-paint2d"
 	"goframework.io/desktop-ui/platform"
+	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 )
 
@@ -41,11 +42,19 @@ func TestConfirmsDefaultToCancel(t *testing.T) {
 		return found
 	}
 
+	// opened after the pointer, as the gate's press opens it: the ring
+	// shows (R346; uitest's host draws a focused button's ring whatever
+	// the last input was, so the gate's picture is the real check)
+	w.session.MousePress(paint2d.Pt(600, 650), platform.ButtonLeft)
+	w.session.MouseRelease(paint2d.Pt(600, 650))
 	w.gui.confirmDelete(id, paint2d.XYWH(400, 300, 20, 20))
 	w.waitFor("the question", func() bool { return w.session.Host.Popup() != nil })
 	cancel := focusedButton("Delete for everyone?")
 	if cancel.Text != "Cancel" || !cancel.Default() {
 		t.Fatalf("the focus on %q (default %v), not Cancel the default", cancel.Text, cancel.Default())
+	}
+	if w.session.Layout(); cancel.State()&style.StateFocused == 0 {
+		t.Fatalf("Cancel draws no focus ring (R346): %v", cancel.State())
 	}
 	if do := buttonIn(w.gui.pop.Popover, "Delete"); do == nil || do.Default() {
 		t.Fatalf("Delete missing or the default: %v", do)
@@ -62,6 +71,9 @@ func TestConfirmsDefaultToCancel(t *testing.T) {
 	cancel = focusedButton("Sign this device out?")
 	if cancel.Text != "Cancel" || !cancel.Default() {
 		t.Fatalf("the focus on %q (default %v), not Cancel the default", cancel.Text, cancel.Default())
+	}
+	if w.session.Layout(); cancel.State()&style.StateFocused == 0 {
+		t.Fatalf("Sign out's Cancel draws no focus ring (R346): %v", cancel.State())
 	}
 	var card widget.Component = cancel
 	for card.Parent() != nil {
