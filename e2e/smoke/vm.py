@@ -505,7 +505,7 @@ def smoke(s):
         gui.key("Return")
         s.wait("#release-notes gone, #general open", lambda: not gui.find("# release-notes", "list item", exact=False) and gui.find("# general", "heading"),
                timeout=10, seen=lambda: gui.texts()[:30])
-    with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen (in view: noted, R253), within the screen"):
+    with s.step("GUI: Settings (the gear) › Appearance lists the themes, Breeze light chosen and in view, within the screen"):
         gui.press("Settings (Ctrl+,)")
         s.wait("Settings", lambda: gui.find("Sign-in and security", exact=False), timeout=8, seen=lambda: gui.texts()[:30])
         shoot(s, gui, "settings")
@@ -524,13 +524,8 @@ def smoke(s):
                 return False
             r = rows[0]["box"]
             return any(t["box"][1] <= r[1] and r[1] + r[3] <= t["box"][1] + t["box"][3] and r[3] > 0 for t in tables)
-        # R253 (with f6ba7d4 a row short in 3 runs of 5, each a run whose window is 1198x664 inside, the table 257 high,
-        # its scroll as in the 1202x691 runs): noted, not failed, until the framework's next fix; then s.wait again, 5 runs
-        deadline = time.time() + 5
-        while not chosen_in_view() and time.time() < deadline:
-            time.sleep(0.2)
-        s.note("R253: Breeze (the row chosen) " + ("in view" if chosen_in_view() else "NOT in view: " + str(
-            [(n["role"], n["box"]) for n in gui.tree() if n["role"] == "table" or (n["role"] == "table row" and "selected" in n["states"])])))
+        s.wait("Breeze (the row chosen) in view (R253)", chosen_in_view, timeout=5,
+               seen=lambda: [(n["role"], n["box"]) for n in gui.tree() if n["role"] == "table" or (n["role"] == "table row" and "selected" in n["states"])])
         shoot(s, gui, "appearance", window="all")
         gui.key("Escape")
 

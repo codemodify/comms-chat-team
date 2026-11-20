@@ -45,6 +45,10 @@ var settingsSections = []struct{ key, title string }{
 	{"about", "About"},
 }
 
+// settingsChrome is what Settings' dialog takes around its body: its
+// title, its button row, its margins and the window's border.
+const settingsChrome = 200
+
 // openSettings opens Settings on a section ("" the first).
 func (thisRef *GUI) openSettings(section string) {
 	if !thisRef.state.Known {
@@ -94,7 +98,14 @@ func (thisRef *GUI) openSettings(section string) {
 	show(at)
 	done := widgets.NewButton("Close", func() { thisRef.settingsOpen = false; thisRef.close() })
 	thisRef.settingsOpen = true
-	thisRef.dialog("Settings", widgets.NewWidthBox(860, widgets.NewHeightBox(520, body)), list, done)
+	// 520 pixels high where the window has the room; less in a shorter
+	// one, so the dialog never scrolls its foot (and the themes' last
+	// rows) out of sight (R253: desk's window settles at 1198x664 inside)
+	height := float32(520)
+	if room := thisRef.root.LocalBounds().Dy() - settingsChrome; room > 0 && room < height {
+		height = max(room, 320)
+	}
+	thisRef.dialog("Settings", widgets.NewWidthBox(860, widgets.NewHeightBox(height, body)), list, done)
 }
 
 // refreshSettings fills the section shown again, after a change.
