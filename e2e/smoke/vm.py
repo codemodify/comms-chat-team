@@ -22,6 +22,12 @@ ANA_PAGE, BOB_PAGE = "http://127.0.0.1:7482/", "http://127.0.0.1:7492/"
 PASSWORD = "a smoke test's password"
 
 
+
+def chooser_shown(gui):
+    """The file chooser's card: its Open and Cancel buttons (the composer's
+    own "Attach a file (Ctrl+U)" button is always there, so not its title)."""
+    return bool([n for n in gui.find("Open", "button") if n["box"][2] > 0] and [n for n in gui.find("Cancel", "button") if n["box"][2] > 0])
+
 def settings(home, web_clients, wui):
     """The client side's settings (comms-chat-teamd.json), which the daemon
     and the three UIs read: the server, the UIs' socket, the web UI's
@@ -529,6 +535,16 @@ def smoke(s):
                seen=lambda: [(n["role"], n["box"]) for n in gui.tree() if n["role"] == "table" or (n["role"] == "table row" and "selected" in n["states"])])
         shoot(s, gui, "appearance", window="all")
         gui.key("Escape")
+
+    with s.step("GUI: Ctrl+U's file chooser (Attach a file) opens on the window as its overlay, no window of its own at this size (R370: none to frame)"):
+        composer(s, gui)
+        windows = len(gui.windows())
+        gui.key("u", mods=["ctrl"])
+        s.wait("the chooser", lambda: chooser_shown(gui), timeout=8, seen=lambda: gui.texts()[-20:])
+        s.check(len(gui.windows()) == windows, "the chooser opened a window of its own", [w.get("name") for w in gui.windows()])
+        shoot(s, gui, "attach-chooser", window="all")
+        gui.key("Escape")
+        s.wait("closed", lambda: not chooser_shown(gui), timeout=8, seen=lambda: gui.texts()[-20:])
 
     # The web UI as the desktop UI the owner signed off (2026-11-16): the
     # rail, the right panel, Settings, the avatar's popover; Move to topic,

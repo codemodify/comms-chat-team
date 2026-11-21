@@ -21,6 +21,12 @@ SERVER = "ws://127.0.0.1:7480/clients"
 PAGE = "http://127.0.0.1:7482/"
 
 
+
+def chooser_shown(gui):
+    """The file chooser's card: its Open and Cancel buttons (the composer's
+    own "Attach a file (Ctrl+U)" button is always there, so not its title)."""
+    return bool([n for n in gui.find("Open", "button") if n["box"][2] > 0] and [n for n in gui.find("Cancel", "button") if n["box"][2] > 0])
+
 def token_in(output):
     for line in output.splitlines():
         if "(shown once): " in line:
@@ -150,6 +156,15 @@ def smoke(s):
         ring(cancel[0], leave[0], w)
         gui.key("Escape", window=w)
         kept("Escape")
+
+    with s.step("GUI: Ctrl+U's file chooser (Attach a file) opens on the window as its overlay, no window of its own (R370: none to frame)", timeout=60):
+        windows = len(gui.windows())
+        gui.key("u", mods=["ctrl"])
+        s.wait("the chooser", lambda: chooser_shown(gui), timeout=10, seen=lambda: gui.texts()[-20:])
+        s.check(len(gui.windows()) == windows, "the chooser opened a window of its own", [w["caption"] for w in gui.windows()])
+        gui.shot("attach-chooser", window="all")
+        gui.key("Escape")
+        s.wait("closed", lambda: not chooser_shown(gui), timeout=10, seen=lambda: gui.texts()[-20:])
 
     with s.step("TUI: the terminal UI opens in Windows' terminal (Windows Terminal, the default)", timeout=90):
         tui = terminal(s, "comms-chat-team-tui", ana, ["--config", ana_settings])
