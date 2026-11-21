@@ -21,11 +21,11 @@ SERVER = "ws://127.0.0.1:7480/clients"
 PAGE = "http://127.0.0.1:7482/"
 
 
-
 def chooser_shown(gui):
     """The file chooser's card: its Open and Cancel buttons (the composer's
     own "Attach a file (Ctrl+U)" button is always there, so not its title)."""
     return bool([n for n in gui.find("Open", "button") if n["box"][2] > 0] and [n for n in gui.find("Cancel", "button") if n["box"][2] > 0])
+
 
 def token_in(output):
     for line in output.splitlines():
