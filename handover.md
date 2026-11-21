@@ -142,11 +142,10 @@ Done and committed (see `git log`):
   gate's default runs it, `--steps w11` alone): server, teamd, the GUI
   (fits; About's Leave channel asks with Cancel the default: Return and
   Escape keep her in, the Tab-diff ring seen in the pixels), the TUI in
-  Windows Terminal, the page in Edge. PASS, with two notes: UI
-  Automation puts the focus on the popover window's root, not on Cancel
-  (goframework's desktop-ui-a11y, reported), and the page stays on
-  "Connecting to the client daemon…" in w11's Edge (open: desk's
-  Chromium connects; the GUI and the TUI reach the daemon).
+  Windows Terminal, the page in Edge listing #general. PASS, with a note:
+  UI Automation puts the focus on the popover window's root, not on
+  Cancel (goframework's desktop-ui-a11y, reported), so the driver sees
+  Cancel's focus in the pixels.
 
 ## The web UI as its own program (R30, R38; 2026-11-10, committed since)
 - `cmd/comms-chat-team-wui` serves the page, on networking-http-server's

@@ -8,8 +8,8 @@ Leave channel asks "Leave #general?" beside it with Cancel focused; Return
 keeps her in the channel; asked again, Cancel's focus is shown (the
 Tab-diff: Cancel's pixels change when Tab takes the focus to Leave, and
 Leave's then) and Escape keeps her in; the terminal UI in Windows' default
-terminal (Windows Terminal: its picture); her page in w11's Edge (it
-stays on Connecting… there for now: a note, not a failure).
+terminal (Windows Terminal: its picture); her page in w11's Edge,
+#general listed.
 
     python3 ~/go/src/goframework.io/tools/pretry.py comms-chat-team --steps w11
 """
@@ -162,13 +162,8 @@ def smoke(s):
         tui = terminal(s, "comms-chat-team-tui", ana, ["--config", ana_settings])
         s.shot("tui-main", box=tui["frame"])
 
-    with s.step("web: ana's page opens in Edge", timeout=180):
+    with s.step("web: ana's page opens in Edge, #general listed", timeout=180):
         s.program("wui", "comms-chat-team-wui", ["--config", ana_settings], home=ana)
         s.wait_port(7482, timeout=30)
         dom = s.page(PAGE, "wui-main")
-        s.check('id="root"' in dom, "the page", dom[-600:])
-        if "general" not in dom:
-            # open (2026-11-20): in w11's Edge the page stays on "Connecting to
-            # the client daemon…" (no console error), where desk's Chromium
-            # lists #general; the GUI and the TUI reach the same daemon
-            s.note("web: the page did not reach the client daemon: " + ("still connecting" if "Connecting to the client daemon" in dom else dom[-300:]))
+        s.check("general" in dom, "the page lists #general", dom[-600:])
