@@ -211,7 +211,7 @@ last resort and is named here.
 | Thread/members panels | `desktop-ui-dock` | |
 | Tray, desktop notifications | `desktop-ui-platform-freedesktop` (and per OS) | |
 | Screen readers | `desktop-ui-a11y` | |
-| Icons | `desktop-ui-icons`, `graphics-svg` | |
+| Icons | `desktop-ui` (its own tool icons, `style.UseToolIcons`) | desktop-ui-icons is gone (the owner) |
 | Markdown (CommonMark + GFM), safe HTML | `codecs-text-markdown` | raw HTML omitted by default |
 | Image formats for previews | `codecs-image-webp`, `-bmp`, `-ico` | decoding |
 | File storage (local disk, S3) | `vfs`, `vfs-source-disk`, `vfs-source-remote-s3`, `vfs-operations` | blob store behind `vfs.FS`; moving between stores with vfs-operations |

@@ -104,25 +104,18 @@ def smoke(s):
         s.wait("the question", lambda: gui.find("Leave #general?") and all(question()), timeout=10, seen=lambda: gui.texts()[-12:])
         popover = s.wait("the popover's window", lambda: [w for w in gui.windows() if w["id"] != gui.window()["id"]], timeout=10,
                          seen=lambda: [w["caption"] for w in gui.windows()])[0]
-        try:
-            s.wait("Cancel focused", lambda: "focused" in question()[0][0]["states"], timeout=3)
-        except AssertionError:
-            # Windows 11 (goframework, 2026-11-20): UI Automation's focused
-            # element is the popover window's root, not Cancel (its objects
-            # are in the main window's tree); the ring on Cancel shows, so
-            # the Tab-diff below and Return keeping her in check the default
-            focused = gui.focused()
-            s.check(focused.get("role") == "window" and focused.get("screen", [0])[0] >= popover["frame"][0] - 10,
-                    "the focus in the popover", focused)
-            s.note(f"gui: UI Automation's focus on the popover's root, not on Cancel: {focused}")
+        # UI Automation's focused element is Cancel itself (goframework R365, Window.AccessibleFocus)
+        s.wait("Cancel focused (UI Automation)", lambda: "focused" in question()[0][0]["states"], timeout=5,
+               seen=lambda: (gui.focused(), [n["states"] for n in question()[0]]))
+        focused = gui.focused()
+        s.check(focused.get("name") == "Cancel", "UI Automation's focused element is not Cancel", focused)
         time.sleep(0.5)  # the frame drawn
         return popover
 
     def ring(default, other, w):
-        """The Tab-diff of the question's focus ring (as gui.focus_ring, but
-        seen in the pixels alone: UI Automation does not say the popover's
-        focus): the screen grabbed, Tab, grabbed again; default's and
-        other's pixels must both change."""
+        """The Tab-diff of the question's focus ring, in the pixels: the
+        screen grabbed, Tab, grabbed again; default's and other's pixels
+        must both change (the ring drawn; UI Automation's focus is ask's)."""
         gui.focus(w)
         time.sleep(0.5)
         s.agent.ask({"op": "grab", "key": "before"})

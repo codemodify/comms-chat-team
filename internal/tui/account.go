@@ -517,17 +517,7 @@ func (thisRef *TUI) showDoNotDisturb() {
 }
 
 func (thisRef *TUI) confirmSignOut() {
-	text := widgets.NewLabel("Sign this device out? Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.")
-	text.SetWrap(true)
-	var dialog *widgets.Dialog
-	ok := widgets.NewButton("Sign out", func() {
-		dialog.Close()
+	thisRef.confirmAction("Sign out", "Sign this device out? Its token is revoked and what it keeps of the org is emptied; you sign in again here to come back.", "Sign out", func() {
 		thisRef.background(func(ctx context.Context) error { return thisRef.client.SignOut(ctx) }, "Not signed out", "Signed out.")
 	})
-	ok.SetPrimary(true) // the action keeps its accent (the owner, 2026-11-20),
-	ok.SetDefault(false)
-	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
-	cancel.SetDefault(true) // Cancel the default, as every destructive question's (R211)
-	dialog = widgets.ShowDialog(thisRef.app, "Sign out", text, cancel, ok)
-	cancel.Focus()
 }

@@ -222,21 +222,18 @@ func (thisRef *TUI) proceed(title, text, action string, run func()) {
 }
 
 func (thisRef *TUI) question(title, text, action string, cancelDefault bool, run func()) {
-	label := widgets.NewLabel(text)
-	label.SetWrap(true)
-	label.SetWidth(ui.Cells(64))
-	var dialog *widgets.Dialog
-	ok := widgets.NewButton(action, func() { dialog.Close(); run() })
-	cancel := widgets.NewButton("Cancel", func() { dialog.Close() })
-	ok.SetPrimary(true) // the action keeps its accent (the owner, 2026-11-20)
-	first := ok
+	// terminal-ui-widgets' Confirm (R363): the action drawn as the main
+	// action (PrimaryButton), Cancel the default with the focus
+	// (DefaultButton) where something would be lost
+	options := []widgets.ConfirmOption{widgets.PrimaryButton(1)}
 	if cancelDefault {
-		first = cancel
-		ok.SetDefault(false)
+		options = append(options, widgets.DefaultButton(0))
 	}
-	first.SetDefault(true)
-	dialog = widgets.ShowDialog(thisRef.app, title, label, cancel, ok)
-	first.Focus()
+	widgets.Confirm(thisRef.app, title, text, []string{"Cancel", action}, func(choice int) {
+		if choice == 1 {
+			run()
+		}
+	}, options...)
 }
 
 func roleName(r chatapi.Role) string {
