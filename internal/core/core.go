@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	seal "goframework.io/cryptography-seal"
 	datasql "goframework.io/data-sql"
 	"goframework.io/vfs"
 	randomx "goframework.io/xtend-random"
@@ -32,19 +33,19 @@ type Core struct {
 
 	// appended is told the newest event's ID after a transaction that
 	// appended events commits.
-	appended func(lastEventID int64)
-	outbound func()
+	appended  func(lastEventID int64)
+	outbound  func()
 	blobs     vfs.FS
 	maxFile   int64
 	maxImport int64
 
-	passwords *password.Hasher
-	tries     *tries
-	sealer    *sealer // the two-step keys' (nil: kept plain)
-	vault     *sealer // the bridges' credentials' (nil: kept plain)
-	grants    pending[grant]
+	passwords  *password.Hasher
+	tries      *tries
+	sealer     *seal.Sealer // the two-step keys' (nil: kept plain)
+	vault      *seal.Sealer // the bridges' credentials' (nil: kept plain)
+	grants     pending[grant]
 	authorized pending[bridgeCredentials]
-	imports   pending[upload]
+	imports    pending[upload]
 	// providers are the OpenID Connect providers users sign in through,
 	// flows the sign-ins begun at them; party is passkeys' relying party
 	// (nil: none), ceremonies their ceremonies begun.
@@ -81,9 +82,10 @@ type Options struct {
 	// Passkeys set passkeys up; nil: none.
 	Passkeys *PasskeySettings
 	// SecretsKey seals the two-step keys and the bridges' credentials at
-	// rest (the server's secretsKeyFile, 16 bytes at least); nil keeps them
-	// plain (tests). Those stored plain before are sealed at Open.
-	SecretsKey []byte
+	// rest (the server's secretsKeyFile: seal.KeyFile); its zero value
+	// keeps them plain (tests). Those stored plain before are sealed at
+	// Open.
+	SecretsKey seal.Key
 }
 
 // Open opens the database at path, creating it, and brings its schema up

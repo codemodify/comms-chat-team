@@ -2,38 +2,29 @@ package core
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hkdf"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"strings"
+
+	seal "goframework.io/cryptography-seal"
 )
 
-// The two-step keys (users.totp_key and totp_pending) are kept sealed:
-// AES-256-GCM under a key kept outside the database (the server's
-// secretsKeyFile, made at its first start), each bound to its user, so a
-// copy of the database alone tells no one's codes, and a sealed key moved
-// to another user's row does not open. auth-totp leaves this to the
-// application (its readme); the standard library has all it takes.
-// goframework ledger R215 asks for a small seal-at-rest helper, which
-// would replace this file.
+// The two-step keys (users.totp_key and totp_pending) are kept sealed
+// (goframework's cryptography-seal, R215: AES-256-GCM under a key HKDF
+// derives per purpose from the server's secretsKeyFile, made at its first
+// start), each bound to its user, so a copy of the database alone tells
+// no one's codes, and a sealed key moved to another user's row does not
+// open.
 //
 // The bridges' credentials (bridge_accounts.credentials, a JSON object)
-// are sealed the same way since schema 14, under a key of their own
-// derived from the same file (another HKDF purpose), each bound to its
-// bridge's ID.
-
-// sealedPrefix starts a sealed value; a value without it is plain, as
-// stored before the key was given (sealed at the next Open with one).
-const sealedPrefix = "sealed1:"
+// are sealed the same way since schema 14, under a purpose of their own,
+// each bound to its bridge's ID.
+//
+// The values sealed before R215, by this file's own code, are the same
+// format and open as they are (TestTheValuesSealedBeforeOpen).
 
 // errUnsealed is a sealed value that does not open under the key given: a
-// key file replaced or lost.
-var errUnsealed = errors.New("core: a sealed secret does not open with the server's secrets key (was secretsKeyFile replaced?)")
+// key file replaced or lost (seal.ErrOpen, with what to look at).
+var errUnsealed = fmt.Errorf("core: a sealed secret does not open with the server's secrets key (was secretsKeyFile replaced?): %w", seal.ErrOpen)
 
 // The sealers' purposes: each derives a key of its own from the file.
 const (
@@ -41,66 +32,42 @@ const (
 	credentialsPurpose = "comms-chat-team bridge credentials v1"
 )
 
-// sealer seals the two-step keys, or the bridges' credentials; nil keeps
-// them plain (tests that give no key: the server always gives one).
-type sealer struct{ aead cipher.AEAD }
-
-// newSealer derives the sealing key for purpose from secret (the key
-// file's text) with HKDF-SHA256; nil secret, no sealer.
-func newSealer(secret []byte, purpose string) (*sealer, error) {
-	if len(secret) == 0 {
-		return nil, nil
+// newSealer is purpose's sealer under key; no key (its zero value), no
+// sealer: the values stay plain (tests that give none: the server always
+// gives one).
+func newSealer(key seal.Key, purpose string) (*seal.Sealer, error) {
+	sealer, err := seal.New(key, purpose)
+	if errors.Is(err, seal.ErrShortKey) {
+		return nil, nil // the zero Key: NewKey and KeyFile make none shorter
 	}
-	if len(secret) < 16 {
-		return nil, errors.New("core: the secrets key is too short (16 bytes at least)")
-	}
-	key, err := hkdf.Key(sha256.New, secret, nil, purpose, 32)
-	if err != nil {
-		return nil, err
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
-	}
-	return &sealer{aead: aead}, nil
+	return sealer, err
 }
 
-// seal seals plain for userID; "" stays "", and without a sealer plain
-// stays as it is.
-func (thisRef *sealer) seal(userID, plain string) string {
-	if thisRef == nil || plain == "" {
+// sealFor seals plain for binding (a user's or a bridge's ID); without a
+// sealer plain stays as it is.
+func sealFor(sealer *seal.Sealer, binding, plain string) string {
+	if sealer == nil {
 		return plain
 	}
-	nonce := make([]byte, thisRef.aead.NonceSize(), thisRef.aead.NonceSize()+len(plain)+thisRef.aead.Overhead())
-	rand.Read(nonce) // never fails (crypto/rand, Go 1.24 on)
-	sealed := thisRef.aead.Seal(nonce, nonce, []byte(plain), []byte(userID))
-	return sealedPrefix + base64.RawStdEncoding.EncodeToString(sealed)
+	return sealer.Seal([]byte(plain), binding)
 }
 
-// open opens a stored value of userID's: a sealed one with the key, a
-// plain one as it is.
-func (thisRef *sealer) open(userID, stored string) (string, error) {
-	text, sealed := strings.CutPrefix(stored, sealedPrefix)
-	if !sealed {
+// openFor opens a stored value of binding's. Without a sealer a plain
+// value is as it is, a sealed one an error; with one a plain value is
+// seal.ErrNotSealed (Open seals the plain ones first: sealPlainKeys,
+// sealPlainCredentials), and one that does not open errUnsealed.
+func openFor(sealer *seal.Sealer, binding, stored string) (string, error) {
+	if sealer == nil {
+		if seal.Sealed(stored) {
+			return "", errors.New("core: a secret is sealed, and the server was given no secrets key")
+		}
 		return stored, nil
 	}
-	if thisRef == nil {
-		return "", errors.New("core: a secret is sealed, and the server was given no secrets key")
-	}
-	raw, err := base64.RawStdEncoding.DecodeString(text)
-	if err != nil || len(raw) < thisRef.aead.NonceSize() {
+	plain, err := sealer.Open(stored, binding)
+	if errors.Is(err, seal.ErrOpen) {
 		return "", errUnsealed
 	}
-	nonce, data := raw[:thisRef.aead.NonceSize()], raw[thisRef.aead.NonceSize():]
-	plain, err := thisRef.aead.Open(nil, nonce, data, []byte(userID))
-	if err != nil {
-		return "", errUnsealed
-	}
-	return string(plain), nil
+	return string(plain), err
 }
 
 // sealPlainKeys seals the two-step keys stored plain (before the server
@@ -131,11 +98,11 @@ WHERE (totp_key != '' AND totp_key NOT LIKE 'sealed1:%') OR (totp_pending != '' 
 		}
 		for _, p := range found {
 			key, pending := p.key, p.pending
-			if !strings.HasPrefix(key, sealedPrefix) {
-				key = thisRef.sealer.seal(p.id, key)
+			if !seal.Sealed(key) {
+				key = sealFor(thisRef.sealer, p.id, key)
 			}
-			if !strings.HasPrefix(pending, sealedPrefix) {
-				pending = thisRef.sealer.seal(p.id, pending)
+			if !seal.Sealed(pending) {
+				pending = sealFor(thisRef.sealer, p.id, pending)
 			}
 			if _, err := t.ExecContext(ctx, `UPDATE users SET totp_key = ?, totp_pending = ? WHERE id = ?`, key, pending, p.id); err != nil {
 				return fmt.Errorf("core: sealing a two-step key: %w", err)
@@ -171,7 +138,7 @@ func (thisRef *Core) sealPlainCredentials(ctx context.Context) error {
 			return err
 		}
 		for _, p := range found {
-			if _, err := t.ExecContext(ctx, `UPDATE bridge_accounts SET credentials = ? WHERE id = ?`, thisRef.vault.seal(p.id, p.credentials), p.id); err != nil {
+			if _, err := t.ExecContext(ctx, `UPDATE bridge_accounts SET credentials = ? WHERE id = ?`, sealFor(thisRef.vault, p.id, p.credentials), p.id); err != nil {
 				return fmt.Errorf("core: sealing a bridge's credentials: %w", err)
 			}
 		}

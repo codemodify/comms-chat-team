@@ -118,12 +118,12 @@ func (thisRef *tx) bridgeChannel(ctx context.Context, channelID, connector strin
 // sealCredentials is credentials as stored: JSON, sealed for the bridge.
 func (thisRef *Core) sealCredentials(accountID string, credentials map[string]string) string {
 	data, _ := json.Marshal(nonNil(credentials))
-	return thisRef.vault.seal(accountID, string(data))
+	return sealFor(thisRef.vault, accountID, string(data))
 }
 
 // openCredentials opens credentials as stored.
 func (thisRef *Core) openCredentials(accountID, stored string) (map[string]string, error) {
-	plain, err := thisRef.vault.open(accountID, stored)
+	plain, err := openFor(thisRef.vault, accountID, stored)
 	if err != nil {
 		return nil, fmt.Errorf("the bridge %s's credentials: %w", accountID, err)
 	}

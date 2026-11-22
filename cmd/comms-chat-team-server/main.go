@@ -50,11 +50,11 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/server"
 	app "goframework.io/app-as-service-w-plugins"
 	"goframework.io/app-spec/protocol"
-	"goframework.io/app-spec/protocol/transport"
 	_ "goframework.io/app-spec/protocol/transport/websocket" // ws:// and wss:// listeners
 	"goframework.io/cliflags"
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
+	seal "goframework.io/cryptography-seal"
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
 	"goframework.io/vfs"
@@ -393,11 +393,11 @@ func open(settings Config, options core.Options) (*core.Core, error) {
 	if err := disk.MkdirAll(filepath.Dir(settings.Database), 0o700); err != nil {
 		return nil, err
 	}
-	key, err := transport.TokenFile(settings.SecretsKeyFile)
+	key, err := seal.KeyFile(settings.SecretsKeyFile) // the file transport.TokenFile made before: the same key (R215)
 	if err != nil {
 		return nil, fmt.Errorf("the secrets key %s: %w", settings.SecretsKeyFile, err)
 	}
-	options.SecretsKey = []byte(key)
+	options.SecretsKey = key
 	return core.Open(settings.Database, options)
 }
 

@@ -97,10 +97,10 @@ func (thisRef *Core) secretsOf(ctx context.Context, q querier, userID string) (s
 	if err != nil {
 		return s, notFound(err, "user")
 	}
-	if s.key, err = thisRef.sealer.open(userID, s.key); err != nil {
+	if s.key, err = openFor(thisRef.sealer, userID, s.key); err != nil {
 		return s, err
 	}
-	s.pending, err = thisRef.sealer.open(userID, s.storedPending)
+	s.pending, err = openFor(thisRef.sealer, userID, s.storedPending)
 	return s, err
 }
 
@@ -392,7 +392,7 @@ func (thisRef *Core) StartTwoStep(ctx context.Context, actor Actor) (chatapi.Two
 		return chatapi.TwoStepKey{}, err
 	}
 	err = thisRef.update(ctx, func(t *tx) error {
-		_, err := t.ExecContext(ctx, `UPDATE users SET totp_pending = ? WHERE id = ?`, thisRef.sealer.seal(actor.UserID, key.URI()), actor.UserID)
+		_, err := t.ExecContext(ctx, `UPDATE users SET totp_pending = ? WHERE id = ?`, sealFor(thisRef.sealer, actor.UserID, key.URI()), actor.UserID)
 		return err
 	})
 	return chatapi.TwoStepKey{URI: key.URI(), Secret: key.SecretText()}, err

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/codemodify/comms-chat-team/chatapi"
+	seal "goframework.io/cryptography-seal"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -601,11 +602,7 @@ func TestBridgeCredentialsSealed(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "server.db")
 	open := func(key string) (*Core, error) {
-		var secret []byte
-		if key != "" {
-			secret = []byte(key)
-		}
-		return Open(path, Options{Passwords: cheapPasswords, SecretsKey: secret})
+		return Open(path, Options{Passwords: cheapPasswords, SecretsKey: testKey(t, key)})
 	}
 	stored := func(c *Core, id string) string {
 		t.Helper()
@@ -636,7 +633,7 @@ func TestBridgeCredentialsSealed(t *testing.T) {
 	const key = "0123456789abcdef0123456789abcdef"
 	c = must[*Core](t)(open(key))
 	sealed := stored(c, first.ID)
-	if !strings.HasPrefix(sealed, sealedPrefix) || strings.Contains(sealed, "hunter22") {
+	if !seal.Sealed(sealed) || strings.Contains(sealed, "hunter22") {
 		t.Fatal("not sealed at Open")
 	}
 	accounts := must[[]BridgeAccount](t)(c.BridgeAccounts(ctx))
@@ -647,7 +644,7 @@ func TestBridgeCredentialsSealed(t *testing.T) {
 	if _, err := c.UpdateBridge(ctx, owner, BridgeChange{ID: second.ID, Credentials: map[string]string{"password": "changed"}}); err != nil {
 		t.Fatal(err)
 	}
-	if again := stored(c, second.ID); !strings.HasPrefix(again, sealedPrefix) || strings.Contains(again, "changed") {
+	if again := stored(c, second.ID); !seal.Sealed(again) || strings.Contains(again, "changed") {
 		t.Fatal("an update kept plain")
 	}
 	// A sealed value moved to another bridge's row does not open.
