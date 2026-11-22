@@ -1,0 +1,38 @@
+{
+  "kind": "appkatalog/source",
+  "schema": 1,
+  "app": "codemodify.net/comms-chat-team",
+  "publisher": {"name": {"en": "codemodify"}, "url": "https://codemodify.net"},
+  "title": {"en": "Team chat"},
+  "summary": {"en": "Self-hosted team chat: channels, topics and threads, bridged to social media"},
+  "description": {"en": "Team chat, self-hosted: the best of Slack, Zulip, Teams and Discord. Groups hold channels, channels hold topics and threads, and channels can be bridged to social media and other chat networks.\n\nSearch, direct messages, mentions and notifications, read receipts, reactions, edits and deletes, and files; importers for Slack, Mattermost and Zulip exports; bridges to Bluesky, Mastodon and web feeds; and agents over MCP.\n\nA server keeps the team's org; on each machine a client daemon keeps the connection, the cache and the outbox, and three UIs show it: the desktop window, the terminal and the web page."},
+  "tags": ["chat", "team", "messaging", "self-hosted"],
+  "license": {"spdx": "LicenseRef-The-Free-License", "url": "https://licenseplanet.net/the-free-license"},
+  "links": {"source": "https://github.com/codemodify/comms-chat-team"},
+  "channels": ["stable"],
+  "platforms": ["linux/amd64"],
+  "dist": "dist/{os}-{arch}",
+  "format": {"*": "tar.xz"},
+  "commands": [
+    {"name": "comms-chat-team", "main": true, "path": {"linux": "bin/comms-chat-team"},
+     "menu": {"title": {"en": "Team chat"}, "comment": {"en": "Your team's channels, topics and threads"}, "icon": "icon", "categories": ["Network", "Chat"]}},
+    {"name": "comms-chat-team-tui", "path": {"linux": "bin/comms-chat-team-tui"},
+     "menu": {"title": {"en": "Team chat (terminal)"}, "comment": {"en": "Your team's chat in a terminal"}, "icon": "icon", "terminal": true, "categories": ["Network", "Chat"]}},
+    {"name": "comms-chat-team-wui", "path": {"linux": "bin/comms-chat-team-wui"}},
+    {"name": "comms-chat-teamd", "path": {"linux": "bin/comms-chat-teamd"}},
+    {"name": "comms-chat-team-server", "path": {"linux": "bin/comms-chat-team-server"}},
+    {"name": "bridge-bluesky", "path": {"linux": "bin/bridge-bluesky"}},
+    {"name": "bridge-mastodon", "path": {"linux": "bin/bridge-mastodon"}},
+    {"name": "bridge-feed", "path": {"linux": "bin/bridge-feed"}}
+  ],
+  "media": {
+    "icon": "art/appkatalog/icon.png",
+    "screenshots": [
+      {"file": "art/appkatalog/screenshots/1-channel.png", "caption": {"en": "A channel, its messages and reactions"}},
+      {"file": "art/appkatalog/screenshots/2-thread.png", "caption": {"en": "A thread beside its channel"}},
+      {"file": "art/appkatalog/screenshots/3-web.png", "caption": {"en": "The same team in the browser"}}
+    ]
+  },
+  "permissions": ["network", "files-home", "notifications"],
+  "data": {"*": ["{home}/.config/comms-chat-team", "{home}/.data/comms-chat-team", "{home}/.config/comms-chat-team-server", "{home}/.data/comms-chat-team-server"]}
+}
