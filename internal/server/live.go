@@ -197,35 +197,33 @@ func (thisRef *Live) typing(typing chatapi.Typing, members []string) {
 	}
 }
 
-// revoked ends the connections of a device signed out, after a moment: the
-// call that revoked it, perhaps on one of them, is answered first.
-func (thisRef *Live) revoked(actor core.Actor) {
+// revoked ends the connections of a device signed out, each once the
+// calls it is being answered have their answers (clienthost's
+// CloseAfterReply, R385): the call that revoked it, perhaps on one of
+// them, is answered first. ctx is that call's.
+func (thisRef *Live) revoked(ctx context.Context, actor core.Actor) {
 	clients := thisRef.clients.Load()
 	if clients == nil {
 		return
 	}
 	identity := Identity(actor)
-	time.AfterFunc(200*time.Millisecond, func() {
-		for _, client := range clients.Clients() {
-			if client.Identity() == identity {
-				client.Close()
-			}
+	for _, client := range clients.Clients() {
+		if client.Identity() == identity {
+			client.CloseAfterReply(ctx)
 		}
-	})
+	}
 }
 
 // revokedUser ends the connections of every device of a user (one
 // deactivated), as revoked does one device's.
-func (thisRef *Live) revokedUser(userID string) {
+func (thisRef *Live) revokedUser(ctx context.Context, userID string) {
 	clients := thisRef.clients.Load()
 	if clients == nil {
 		return
 	}
-	time.AfterFunc(200*time.Millisecond, func() {
-		for _, client := range clients.Clients() {
-			if strings.HasPrefix(client.Identity(), userID+"/") {
-				client.Close()
-			}
+	for _, client := range clients.Clients() {
+		if strings.HasPrefix(client.Identity(), userID+"/") {
+			client.CloseAfterReply(ctx)
 		}
-	})
+	}
 }

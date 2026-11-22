@@ -325,7 +325,7 @@ func (thisRef *Server) RevokeDevice(ctx context.Context, id string) error {
 		if err := thisRef.core.RevokeDevice(ctx, a, id); err != nil {
 			return err
 		}
-		thisRef.live.revoked(core.Actor{UserID: a.UserID, DeviceID: id})
+		thisRef.live.revoked(ctx, core.Actor{UserID: a.UserID, DeviceID: id})
 		return nil
 	})
 }

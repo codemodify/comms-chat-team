@@ -52,7 +52,7 @@ func (thisRef *Server) UpdateUser(ctx context.Context, update chatapi.UserUpdate
 	return audited(thisRef, ctx, "UpdateUser", update.ID, func(a core.Actor) (chatapi.User, error) {
 		user, err := thisRef.core.UpdateUser(ctx, a, update)
 		if err == nil && user.Deactivated && update.Deactivated != nil {
-			thisRef.live.revokedUser(user.ID)
+			thisRef.live.revokedUser(ctx, user.ID)
 		}
 		return user, err
 	})
@@ -85,7 +85,7 @@ func (thisRef *Server) RevokeUserDevice(ctx context.Context, device chatapi.User
 		if err := thisRef.core.RevokeUserDevice(ctx, a, device); err != nil {
 			return err
 		}
-		thisRef.live.revoked(core.Actor{UserID: device.UserID, DeviceID: device.DeviceID})
+		thisRef.live.revoked(ctx, core.Actor{UserID: device.UserID, DeviceID: device.DeviceID})
 		return nil
 	})
 }
