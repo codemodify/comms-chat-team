@@ -367,8 +367,14 @@ func settings(invocation *cliflags.Invocation) (Config, disk.Places, error) {
 		settings.Database = filepath.Join(places.Data, "server.db")
 	}
 	if len(settings.Listen) == 0 {
+		// a folder where the socket's whole path fits (vfs-source-disk's
+		// SocketFolder, R411), the runtime folder where none does
+		sockets, err := disk.SocketFolder(places.Runtime, len("server.sock"))
+		if err != nil {
+			sockets = places.Runtime
+		}
 		settings.Listen = []string{
-			"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "server.sock")),
+			"unix://" + filepath.ToSlash(filepath.Join(sockets, "server.sock")),
 			"ws://127.0.0.1:7480/clients",
 		}
 	}

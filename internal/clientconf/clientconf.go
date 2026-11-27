@@ -138,7 +138,15 @@ func Load(file string) (Loaded, error) {
 		loaded.Cache = filepath.Join(places.Data, "cache.db")
 	}
 	if len(loaded.Listen) == 0 {
-		loaded.Listen = []string{"unix://" + filepath.ToSlash(filepath.Join(places.Runtime, "client.sock"))}
+		// a folder where the socket's whole path fits (vfs-source-disk's
+		// SocketFolder, R411: Windows' %TEMP% and macOS' $TMPDIR may be
+		// too deep), the same for the daemon and its UIs, which read it
+		// here
+		sockets, err := disk.SocketFolder(places.Runtime, len("client.sock"))
+		if err != nil {
+			sockets = places.Runtime // listening there says why
+		}
+		loaded.Listen = []string{"unix://" + filepath.ToSlash(filepath.Join(sockets, "client.sock"))}
 	}
 	if loaded.WUI.Listen == "" {
 		loaded.WUI.Listen = "127.0.0.1:7482"
