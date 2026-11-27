@@ -14,27 +14,6 @@ import (
 	disk "goframework.io/vfs-source-disk"
 )
 
-// open's page is the user's alone, refreshes to the link, escaped, and
-// replaces the one before.
-func TestTheOpenPage(t *testing.T) {
-	folder := filepath.Join(t.TempDir(), "run")
-	for _, link := range []string{"http://127.0.0.1:7482/?launch=first", `http://127.0.0.1:7482/?launch=a&b="<c>"`} {
-		page, err := writeOpenPage(folder, link)
-		if err != nil {
-			t.Fatal(err)
-		}
-		info, err := os.Stat(page)
-		if err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("the page: %v %v", info, err)
-		}
-		data, _ := os.ReadFile(page)
-		escaped := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;").Replace(link)
-		if !strings.Contains(string(data), `content="0;url=`+escaped+`"`) || strings.Contains(string(data), "<c>") {
-			t.Errorf("the page for %s: %s", link, data)
-		}
-	}
-}
-
 // captured runs do with os.Stdout going to a pipe, and returns what it
 // printed.
 func captured(t *testing.T, do func() error) string {
@@ -68,9 +47,9 @@ func TestTheLinkCommandsBothWays(t *testing.T) {
 	}
 	defer func() { startServing = ensure.Daemon }()
 	var opened []string
-	saved := openAddress
-	openAddress = func(address string) error { opened = append(opened, address); return nil }
-	defer func() { openAddress = saved }()
+	saved := openBrowser
+	openBrowser = func(address string) error { opened = append(opened, address); return nil }
+	defer func() { openBrowser = saved }()
 
 	if got := captured(t, func() error { return giveLink("link", loaded) }); got != "http://127.0.0.1:7482/\n" {
 		t.Errorf("link with sign-in off: %q", got)

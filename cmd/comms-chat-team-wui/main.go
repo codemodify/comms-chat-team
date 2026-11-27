@@ -49,8 +49,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -58,9 +56,10 @@ import (
 	"github.com/codemodify/comms-chat-team/internal/startd"
 	"github.com/codemodify/comms-chat-team/internal/webui"
 	app "goframework.io/app-as-service"
+	"goframework.io/app-plugin/client/ensure"
+	webpage "goframework.io/app-plugin/client/ensure/webui"
 	logconfig "goframework.io/logging-config"
 	httpserver "goframework.io/networking-http-server"
-	open "goframework.io/system-open"
 )
 
 // Version is the web UI's version; a release may set it with
@@ -214,63 +213,38 @@ func (thisRef *daemonState) state() (string, bool) {
 	return thisRef.status, thisRef.failed
 }
 
-// giveLink prints a new launch link ("link"), or opens it in the default
-// browser ("open") through a page in the runtime folder that sends the
-// browser on, so that the link is never on a command line other users of
-// the machine may read (xdg-open's, the browser's). With sign-in off, the
-// page's plain address, printed or opened as it is: it holds no secret.
-//
-// "open" first starts the server when none answers (serving), with the
-// settings file and the sign-in it was given, so that App Katalog's Run
-// reaches the page whether it runs or not.
+// giveLink prints a new link to the page ("link"), or opens it in the
+// default browser ("open"): with sign-in on, a launch link, through a page
+// in the runtime folder that sends the browser on, so that it is never on
+// a command line other users of the machine may read; with sign-in off,
+// the page's plain address. "open" first starts the server when none
+// answers, with the settings file and the sign-in it was given (args), so
+// that App Katalog's Run reaches the page whether it runs or not
+// (goframework's app-plugin/client/ensure/webui, R408).
 func giveLink(how string, loaded clientconf.Loaded, args ...string) error {
 	if how == "open" {
-		if err := serving("comms-chat-team-wui", loaded.WUI.Listen, args, loaded.Places); err != nil {
-			return err
-		}
+		return page(loaded, args).Open(context.Background())
 	}
-	link, err := loaded.LaunchLink()
+	link, err := page(loaded, args).Link()
 	if err != nil {
 		return err
 	}
-	if how == "link" {
-		fmt.Println(link)
-		return nil
-	}
-	if !loaded.WUI.SignIn {
-		return openAddress(link)
-	}
-	page, err := writeOpenPage(loaded.Places.Runtime, link)
-	if err != nil {
-		return err
-	}
-	return open.File(page)
+	fmt.Println(link)
+	return nil
 }
 
-// openAddress opens the page's plain address in the default browser; a
-// variable, for tests.
-var openAddress = func(address string) error { return open.URI(address, "http") }
+// The tests' hooks: nil, ensure.Daemon and the user's browser.
+var (
+	startServing func(context.Context, ensure.Options) (ensure.Result, error)
+	openBrowser  func(target string) error
+)
 
-// writeOpenPage writes comms-chat-team-wui-open.html in folder, only the
-// user may read it, a page refreshing to link at once, and returns its
-// path.
-func writeOpenPage(folder, link string) (string, error) {
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return "", err
-	}
-	page := filepath.Join(folder, "comms-chat-team-wui-open.html")
-	escaped := strings.NewReplacer("&", "&amp;", `"`, "&quot;", "<", "&lt;", ">", "&gt;").Replace(link)
-	content := "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta http-equiv=refresh content=\"0;url=" + escaped + "\"><title>comms-chat-team</title><a href=\"" + escaped + "\">comms-chat-team</a>\n"
-	os.Remove(page)
-	file, err := os.OpenFile(page, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return "", err
-	}
-	if _, err := file.WriteString(content); err != nil {
-		file.Close()
-		return "", err
-	}
-	return page, file.Close()
+// page is the web UI's page: its key (clientconf's KeyFile, the same
+// file), its open page and its locks in the runtime folder, the server's
+// output in the logs folder.
+func page(loaded clientconf.Loaded, args []string) webpage.Page {
+	return webpage.Page{Name: "comms-chat-team-wui", Title: "comms-chat-team", Listen: loaded.WUI.Listen, SignIn: loaded.WUI.SignIn,
+		Runtime: loaded.Places.Runtime, Logs: loaded.Places.Logs, Args: args, Start: startServing, Browser: openBrowser}
 }
 
 func fail(err error) {
