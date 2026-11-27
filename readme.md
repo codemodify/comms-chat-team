@@ -12,6 +12,7 @@ agents over MCP; connectors to other platforms are for later releases. The desig
 in [docs/design.md](docs/design.md) (bridges: [docs/bridges.md](docs/bridges.md)),
 the research behind it in [docs/research](docs/research), and what
 goframework.io lacks for it in goframework's one ledger of app requests (`goframework.io/app-requests.md`).
+First steps for people using it: [guide.md](guide.md).
 
 # processes
 | Program | What it does |
