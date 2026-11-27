@@ -755,7 +755,7 @@ that default whole). A web UI listening off the loopback interface must
 name itself in `wui.hosts`. `"web": "off"` in the settings turns the web
 UI off: the daemon takes no pages, and `comms-chat-team-wui` does not
 start (a `"web"` address from older settings is read as `wui.listen`).
-Enter sends, Shift+Enter starts a line, Ctrl+K switches
+Shift+Enter sends, Enter starts a line, Ctrl+K switches
 channel, Ctrl+F (or the box above the channels) searches, Alt+Up and Alt+Down go through the channels, Alt+A to the next
 unread one, Escape leaves a thread or a topic; a message's "Reply in
 thread" starts a thread.
