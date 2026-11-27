@@ -240,7 +240,7 @@ func TestParityWithTheGUI(t *testing.T) {
 	if name := driver.App.Theme().Name; name != "dark" {
 		t.Fatalf("Dark picked, the theme is %q", name)
 	}
-	if StartTheme(state) == nil || StartTheme(filepath.Join(t.TempDir(), "none")) == nil {
+	if StartTheme("", state) == nil || StartTheme("", filepath.Join(t.TempDir(), "none")) == nil {
 		t.Fatal("no start theme")
 	}
 	driver.Press("escape")

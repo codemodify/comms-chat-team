@@ -84,6 +84,7 @@ type TUI struct {
 	loading sync.Mutex // one older page at a time
 
 	stateFile string   // what the terminal UI remembers of itself: the rail's pane, its recent searches
+	themeFile string   // its look, a setting (SetThemeFile); "": kept in stateFile
 	searches  []string // the recent searches, the newest first (12 kept, as the GUI's)
 
 	keys  keyMap // the GUI's keys as this terminal sends them
@@ -94,16 +95,36 @@ type TUI struct {
 // Version is the terminal UI's version, for Settings' About; main sets it.
 var Version = "0.0.1"
 
-// tuiState is what the terminal UI remembers between runs.
+// tuiState is what the terminal UI remembers between runs. Theme is
+// there only without a theme file (SetThemeFile), as versions before
+// 2026-11-26 kept it.
 type tuiState struct {
 	Theme    string   `json:"theme,omitempty"` // "dark", or light
 	Pane     string   `json:"pane,omitempty"`
 	Searches []string `json:"searches,omitempty"`
 }
 
+// tuiTheme is the terminal UI's theme file: its look, a setting, in the
+// settings folder (comms-chat-team-tui-theme.json).
+type tuiTheme struct {
+	Theme string `json:"theme,omitempty"` // "dark", or light
+}
+
+// SetThemeFile names the file the UI keeps its look in, apart from what
+// it remembers (the owner, 2026-11-26: a setting in the settings folder,
+// state in the data folder), and reads it; after SetStateFile, whose
+// theme (an earlier version's) it overrides.
+func (thisRef *TUI) SetThemeFile(path string) {
+	thisRef.themeFile = path
+	var kept tuiTheme
+	if data, err := os.ReadFile(path); err == nil && json.Unmarshal(data, &kept) == nil {
+		thisRef.theme = kept.Theme
+	}
+}
+
 // SetStateFile names the file the UI keeps the rail's pane and its recent
-// searches in (beside the GUI's, comms-chat-team-tui-state.json), and
-// reads it.
+// searches in (beside the GUI's in the data folder,
+// comms-chat-team-tui-state.json), and reads it.
 func (thisRef *TUI) SetStateFile(path string) {
 	thisRef.stateFile = path
 	data, err := os.ReadFile(path)
@@ -121,9 +142,14 @@ func (thisRef *TUI) SetStateFile(path string) {
 	}
 }
 
-// StartTheme is the theme the terminal UI starts with: the one its state
-// file keeps, Dark, else Light (the owner's light default, 2026-11-18).
-func StartTheme(stateFile string) *ui.Theme {
+// StartTheme is the theme the terminal UI starts with: the one its theme
+// file keeps, else (an earlier version's) its state file's, Dark, else
+// Light (the owner's light default, 2026-11-18).
+func StartTheme(themeFile, stateFile string) *ui.Theme {
+	var theme tuiTheme
+	if data, err := os.ReadFile(themeFile); err == nil && json.Unmarshal(data, &theme) == nil && theme.Theme != "" {
+		return themeOf(theme.Theme)
+	}
 	var kept tuiState
 	if data, err := os.ReadFile(stateFile); err == nil {
 		json.Unmarshal(data, &kept)
@@ -146,7 +172,15 @@ func (thisRef *TUI) saveState() {
 	if thisRef.stateFile == "" {
 		return
 	}
-	data, err := json.MarshalIndent(tuiState{Theme: thisRef.theme, Pane: paneNames[thisRef.shownPane], Searches: thisRef.searches}, "", "  ")
+	state := tuiState{Theme: thisRef.theme, Pane: paneNames[thisRef.shownPane], Searches: thisRef.searches}
+	if thisRef.themeFile != "" {
+		state.Theme = ""
+		if data, err := json.MarshalIndent(tuiTheme{Theme: thisRef.theme}, "", "  "); err == nil {
+			os.MkdirAll(filepath.Dir(thisRef.themeFile), 0o700)
+			os.WriteFile(thisRef.themeFile, data, 0o600)
+		}
+	}
+	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return
 	}

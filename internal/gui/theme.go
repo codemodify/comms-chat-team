@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/layout"
 	ui "goframework.io/desktop-ui"
 	"goframework.io/desktop-ui/style"
 	disk "goframework.io/vfs-source-disk"
@@ -31,6 +32,23 @@ func ThemeFile() (string, error) {
 		return "", err
 	}
 	return filepath.Join(places.Config, themeFileName), nil
+}
+
+// stateFileName is what the window remembers of itself (the rail's pane,
+// the details panel's width, the recent searches), in the data folder.
+const stateFileName = "comms-chat-team-gui-state.json"
+
+// StateFile is where the window remembers itself:
+// ~/.data/comms-chat-team/comms-chat-team-gui-state.json. One an earlier
+// version kept in the settings folder is moved here once.
+func StateFile() (string, error) {
+	places, err := disk.UserPlaces(clientconf.Places)
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(places.Data, stateFileName)
+	layout.Move(filepath.Join(places.Config, stateFileName), path)
+	return path, nil
 }
 
 // StartTheme is the theme the window starts with: the one its file keeps

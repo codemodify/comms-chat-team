@@ -12,6 +12,7 @@ import (
 	"github.com/codemodify/comms-chat-team/bridgeapi"
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/attach"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
 	"github.com/codemodify/comms-chat-team/internal/core"
 	"github.com/codemodify/comms-chat-team/internal/server"
@@ -512,7 +513,7 @@ func TestGUI(t *testing.T) {
 	w.key(widget.KeyEvent{Key: platform.KeyReturn, Mods: platform.ModShift})
 	w.waitFor("the file shown", w.noted("📎 notes.txt (14 B)"))
 	downloads := t.TempDir()
-	t.Setenv("XDG_DOWNLOAD_DIR", downloads)
+	t.Setenv(attach.EnvDownloads, downloads)
 	for _, m := range w.gui.messages {
 		if len(m.Files) == 1 {
 			w.gui.followLink("file:" + m.ID + ":" + m.Files[0].ID)

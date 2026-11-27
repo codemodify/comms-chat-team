@@ -14,6 +14,7 @@ import (
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"goframework.io/vfs"
 	fmtx "goframework.io/xtend-fmt"
+	"goframework.io/xtend-user/userdirs"
 )
 
 // Upload uploads the file at a path (~ is the home folder) to a channel.
@@ -67,11 +68,21 @@ func Save(ctx context.Context, client clientapi.Client, file chatapi.File, folde
 	}
 }
 
-// Downloads is the folder files are saved into: XDG's download folder, or
-// ~/Downloads.
+// EnvDownloads moves the folder files are saved into (tests, a second
+// installation), as comms-chat-lan's COMMS_CHAT_LAN_DOWNLOADS does.
+const EnvDownloads = "COMMS_CHAT_TEAM_DOWNLOADS"
+
+// Downloads is the folder files are saved into: $COMMS_CHAT_TEAM_DOWNLOADS,
+// else the user's Downloads folder as the system names it (goframework's
+// xtend-user/userdirs: xdg-user-dirs' in the user's language, Windows'
+// Known Folder, macOS' ~/Downloads), as comms-chat-lan's; ~/Downloads
+// where it names none.
 func Downloads() string {
-	if folder := os.Getenv("XDG_DOWNLOAD_DIR"); folder != "" {
+	if folder := os.Getenv(EnvDownloads); folder != "" {
 		return folder
+	}
+	if folders, err := userdirs.Read(); err == nil && folders.Downloads != "" {
+		return folders.Downloads
 	}
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, "Downloads")

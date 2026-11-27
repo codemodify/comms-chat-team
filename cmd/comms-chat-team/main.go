@@ -126,6 +126,9 @@ func main() {
 				connection = made
 				view = gui.New(clientapi.NewClient(connection), a.Post)
 				view.SetWindow(win)
+				if stateFile, err := gui.StateFile(); err == nil {
+					view.SetStateFile(stateFile)
+				}
 				view.SetAppearance(a, themeFile)
 				following.Set(view)
 				view.SetNotifier(func(title, body string, open func()) {

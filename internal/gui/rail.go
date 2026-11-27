@@ -17,7 +17,8 @@ import (
 // at the far left that switches the sidebar's pane between the direct
 // messages, the channels and search; the last one is remembered, with the
 // details panel's width and the recent searches, in the window's own file
-// beside its theme's (comms-chat-team-gui-state.json).
+// in the data folder (comms-chat-team-gui-state.json, StateFile): what it
+// remembers is state, not a setting (the owner, 2026-11-26).
 
 const (
 	paneDirect = iota
@@ -35,11 +36,19 @@ type uiState struct {
 }
 
 func (thisRef *GUI) stateFile() string {
+	if thisRef.statePath != "" {
+		return thisRef.statePath
+	}
 	if thisRef.themeFile == "" {
 		return ""
 	}
-	return filepath.Join(filepath.Dir(thisRef.themeFile), "comms-chat-team-gui-state.json")
+	return filepath.Join(filepath.Dir(thisRef.themeFile), stateFileName)
 }
+
+// SetStateFile names the file the window remembers itself in (StateFile's,
+// in the data folder); before SetAppearance, which reads it. Without it,
+// the file is beside the theme's.
+func (thisRef *GUI) SetStateFile(path string) { thisRef.statePath = path }
 
 // loadState reads what the window remembers (SetAppearance gives the
 // folder); nothing changes when there is none.

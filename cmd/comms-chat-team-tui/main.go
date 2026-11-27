@@ -22,6 +22,7 @@ import (
 
 	"github.com/codemodify/comms-chat-team/clientapi"
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"github.com/codemodify/comms-chat-team/internal/layout"
 	"github.com/codemodify/comms-chat-team/internal/startd"
 	"github.com/codemodify/comms-chat-team/internal/tui"
 	client "goframework.io/app-plugin/client"
@@ -54,14 +55,18 @@ func run() {
 	// The screen first, then the daemon: started when it is not running
 	// (goframework R115), then connected; the screen says each step, and
 	// why it failed, with Retry.
-	// What the terminal UI remembers (its look, the rail's pane, its recent
-	// searches), beside the GUI's files in the user's config folder; Light
-	// until Dark is picked (Settings › Appearance).
-	stateFile := ""
+	// The terminal UI's look in the user's config folder, beside the GUI's
+	// theme; what it remembers (the rail's pane, its recent searches) in
+	// the data folder, beside the GUI's (the owner, 2026-11-26: state is
+	// not a setting; an earlier version's file in the config folder moved
+	// there once); Light until Dark is picked (Settings › Appearance).
+	stateFile, themeFile := "", ""
 	if places, err := disk.UserPlaces(clientconf.Places); err == nil {
-		stateFile = filepath.Join(places.Config, "comms-chat-team-tui-state.json")
+		stateFile = filepath.Join(places.Data, "comms-chat-team-tui-state.json")
+		themeFile = filepath.Join(places.Config, "comms-chat-team-tui-theme.json")
+		layout.Move(filepath.Join(places.Config, "comms-chat-team-tui-state.json"), stateFile)
 	}
-	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team", Theme: tui.StartTheme(stateFile)})
+	app := ui.New(ui.Options{Mouse: ui.MouseClicks, Title: "comms-chat-team", Theme: tui.StartTheme(themeFile, stateFile)})
 	tui.TerminalKeys(app)
 	host := tui.NewHost("Connecting to comms-chat-teamd…")
 	var connection *client.Connection
@@ -104,6 +109,7 @@ func run() {
 				view := tui.New(app, clientapi.NewClient(connection))
 				if stateFile != "" {
 					view.SetStateFile(stateFile)
+					view.SetThemeFile(themeFile)
 				}
 				following.Set(view)
 				host.Show(view.Root())

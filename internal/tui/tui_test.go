@@ -12,6 +12,7 @@ import (
 	"github.com/codemodify/comms-chat-team/bridgeapi"
 	"github.com/codemodify/comms-chat-team/chatapi"
 	"github.com/codemodify/comms-chat-team/clientapi"
+	"github.com/codemodify/comms-chat-team/internal/attach"
 	"github.com/codemodify/comms-chat-team/internal/bridges"
 	"github.com/codemodify/comms-chat-team/internal/bridges/fake"
 	"github.com/codemodify/comms-chat-team/internal/clientd"
@@ -345,7 +346,7 @@ func TestTUI(t *testing.T) {
 	driver.Press("shift+enter")
 	driver.Wait(shows(driver, "📎 notes.txt (14 B)"))
 	downloads := t.TempDir()
-	t.Setenv("XDG_DOWNLOAD_DIR", downloads)
+	t.Setenv(attach.EnvDownloads, downloads)
 	view.pane.Focus()
 	for _, m := range view.messages {
 		if len(m.Files) == 1 {

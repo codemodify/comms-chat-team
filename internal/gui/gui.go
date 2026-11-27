@@ -89,6 +89,7 @@ type GUI struct {
 	// application, the file the pick is kept in, the page while it shows.
 	app       *ui.Application
 	themeFile string
+	statePath string // what the window remembers (SetStateFile)
 	look      *owntheme.Page
 }
 

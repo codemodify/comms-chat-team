@@ -63,6 +63,7 @@ import (
 	source "goframework.io/config-source-file"
 	logconfig "goframework.io/logging-config"
 	logspec "goframework.io/logging-spec"
+	"goframework.io/terminal/console"
 	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -128,6 +129,7 @@ type ReceiptsFlags struct {
 }
 
 func main() {
+	console.AttachParent() // Windows: no console window at logon, a prompt's when run from one
 	// --version answers before the configuration is read (goframework R105).
 	app.AnswerVersion(Name, Version)
 	if err := cliflags.Execute(commands); err != nil {
@@ -235,28 +237,37 @@ func setup(invocation *cliflags.Invocation) error {
 			return err
 		}
 	}
-	if err := saveSignIn(file, flags.Server, token); err != nil {
+	for _, line := range current.Moved {
+		fmt.Fprintln(os.Stderr, line)
+	}
+	if err := saveSignIn(current, flags.Server, token); err != nil {
 		return err
 	}
-	fmt.Printf("saved to %s; the cache is %s\n", file, current.Cache)
+	fmt.Printf("saved to %s, this device's token to %s; the cache is %s\n", file, current.DeviceTokenPath(), current.Cache)
 	return nil
 }
 
-// saveSignIn keeps the server's address and this device's token (empty:
-// signed out) in the settings file, what else the file set kept as it is
-// (the defaults filled in stay out of it). setup's, and the daemon's when a
-// UI signs in or out (clientd.Options.Save).
-func saveSignIn(file, server, token string) error {
+// saveSignIn keeps the server's address in the settings file, what else
+// the file set kept as it is (the defaults filled in stay out of it), and
+// this device's token (empty: signed out) in its own file in the data
+// folder (clientconf.DeviceTokenFile, 0600), never in the settings.
+// setup's, and the daemon's when a UI signs in or out
+// (clientd.Options.Save).
+func saveSignIn(loaded clientconf.Loaded, server, token string) error {
+	file := loaded.File
 	var saved Config
 	if _, err := config.Load(&saved, source.Open(file)); err != nil {
 		return err
 	}
-	saved.Server, saved.Token = server, token
+	saved.Server, saved.Token = server, ""
 	data, err := config.Encode(saved)
 	if err != nil {
 		return err
 	}
 	if err := disk.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return err
+	}
+	if err := loaded.SaveDeviceToken(token); err != nil {
 		return err
 	}
 	return os.WriteFile(file, data, 0o600)
@@ -442,7 +453,10 @@ func serve(invocation *cliflags.Invocation) error {
 			return err
 		}
 	}
-	lock, err := disk.Single(context.Background(), Name)
+	// the lock in the client side's runtime folder, beside its socket: one
+	// folder for every program of the client side (disk.Single's would be
+	// a folder of comms-chat-teamd's own)
+	lock, err := disk.LockPath(context.Background(), filepath.Join(loaded.Places.Runtime, Name+".lock"))
 	if errors.Is(err, vfs.ErrLocked) {
 		return errors.New("another comms-chat-teamd runs for this user")
 	} else if err != nil {
@@ -463,6 +477,9 @@ func serve(invocation *cliflags.Invocation) error {
 
 func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error {
 	settings := a.Config()
+	for _, line := range thisRef.loaded.Moved {
+		a.Log.Infof("%s", line)
+	}
 	switch {
 	case settings.Server == "":
 		a.Log.Warningf("no server set up: serving the cache, offline, until a UI signs in (or %s setup)", Name)
@@ -475,7 +492,7 @@ func (thisRef *daemon) start(ctx context.Context, a *app.Context[Config]) error 
 		Version: Version, Log: a.LogPipe(), Warnf: a.Log.Warningf,
 		// A UI's sign-in and sign-out are kept in the settings file, as
 		// setup's are.
-		Save: func(server, token string) error { return saveSignIn(thisRef.loaded.File, server, token) },
+		Save: func(server, token string) error { return saveSignIn(thisRef.loaded, server, token) },
 		OpenBrowser: func(address string) bool {
 			return wantBrowser(false) && openBrowser(address) == nil
 		},

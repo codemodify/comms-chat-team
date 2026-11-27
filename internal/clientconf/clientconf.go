@@ -5,8 +5,12 @@
 package clientconf
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -15,12 +19,15 @@ import (
 	config "goframework.io/config-json"
 	source "goframework.io/config-source-file"
 	httpserver "goframework.io/networking-http-server"
+	"goframework.io/vfs"
 	disk "goframework.io/vfs-source-disk"
 )
 
 // Places names the user's folders the client side keeps: settings in
-// <config>/comms-chat-team, the cache in <data>/comms-chat-team, the
-// sockets in <runtime>/comms-chat-team.
+// <config>/comms-chat-team, the cache, this device's token and what the
+// UIs remember in <data>/comms-chat-team, the sockets and the daemon's
+// lock in <runtime>/comms-chat-team, one folder for every program of the
+// client side.
 const Places = "comms-chat-team"
 
 // File is the settings file's name in the config folder.
@@ -31,8 +38,11 @@ const Environment = "COMMS_CHAT_TEAMD"
 
 // Config is the client side's settings.
 type Config struct {
-	// Server is the server daemon's address; Token this device's token;
-	// TLS the files of the server's authorities, when not the system's.
+	// Server is the server daemon's address; Token this device's token,
+	// kept in its own file in the data folder (DeviceTokenFile, 0600),
+	// never in the settings file (the owner, 2026-11-26), and read from
+	// the environment's COMMS_CHAT_TEAMD_TOKEN over it; TLS the files of
+	// the server's authorities, when not the system's.
 	Server string            `json:"server,omitempty"`
 	Token  string            `json:"token,omitempty" config:"token,secret"`
 	TLS    protocol.TLSFiles `json:"tls,omitempty"`
@@ -84,6 +94,18 @@ type Loaded struct {
 	Places disk.Places
 	// File is the settings file read (or to write).
 	File string
+	// Moved says what Load moved from an earlier layout, a line each, for
+	// the daemon's log.
+	Moved []string
+}
+
+// DeviceTokenFile is this device's token's file in the data folder,
+// only the user may read it: the token the server knows this device by.
+const DeviceTokenFile = "device.token"
+
+// DeviceTokenPath is where this device's token is kept.
+func (thisRef Loaded) DeviceTokenPath() string {
+	return filepath.Join(thisRef.Places.Data, DeviceTokenFile)
 }
 
 // Load reads the settings: the file given, else the one in the user's
@@ -97,8 +119,20 @@ func Load(file string) (Loaded, error) {
 		file = filepath.Join(places.Config, File)
 	}
 	loaded := Loaded{Places: places, File: file}
+	if line, err := moveToken(file, loaded.DeviceTokenPath()); err != nil {
+		loaded.Moved = append(loaded.Moved, "this device's token stays in "+file+": "+err.Error())
+	} else if line != "" {
+		loaded.Moved = append(loaded.Moved, line)
+	}
 	if _, err := config.Load(&loaded.Config, source.Open(file), source.Environment(Environment)); err != nil {
 		return loaded, err
+	}
+	if loaded.Config.Token == "" {
+		token, err := os.ReadFile(loaded.DeviceTokenPath())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return loaded, err
+		}
+		loaded.Config.Token = strings.TrimSpace(string(token))
 	}
 	if loaded.Cache == "" {
 		loaded.Cache = filepath.Join(places.Data, "cache.db")
@@ -213,4 +247,64 @@ func (thisRef Loaded) LaunchLink() (string, error) {
 		return "", err
 	}
 	return httpserver.LaunchLink(key, thisRef.PageAddress())
+}
+
+// SaveDeviceToken keeps this device's token (empty: signed out, the file
+// removed) in DeviceTokenPath, only the user may read it.
+func (thisRef Loaded) SaveDeviceToken(token string) error {
+	path := thisRef.DeviceTokenPath()
+	if token == "" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return disk.WriteFile(path, []byte(token+"\n"), vfs.Mode(0o600))
+}
+
+// moveToken takes this device's token out of the settings file, where
+// versions before 2026-11-26 kept it, into its own file (tokenPath, 0600),
+// once: only while that file is not there, never over it. The settings
+// file keeps every other setting as it was, and its mode. It returns the
+// line to log, "" when nothing moved.
+func moveToken(file, tokenPath string) (string, error) {
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	} else if err != nil {
+		return "", err
+	}
+	var kept map[string]json.RawMessage
+	if json.Unmarshal(data, &kept) != nil { // not plain JSON: config-json says why when it reads it
+		return "", nil
+	}
+	var token string
+	if raw, ok := kept["token"]; !ok || json.Unmarshal(raw, &token) != nil || strings.TrimSpace(token) == "" {
+		return "", nil
+	}
+	if _, err := os.Lstat(tokenPath); err == nil {
+		return "", nil // a token file there already: the settings file's stays where it is
+	}
+	if err := disk.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
+		return "", err
+	}
+	if err := disk.WriteFile(tokenPath, []byte(strings.TrimSpace(token)+"\n"), vfs.Mode(0o600), vfs.Exclusive()); err != nil {
+		if errors.Is(err, vfs.ErrExist) {
+			return "", nil
+		}
+		return "", err
+	}
+	delete(kept, "token")
+	rest, err := json.MarshalIndent(kept, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(file)
+	if err != nil {
+		return "", err
+	}
+	if err := disk.WriteFile(file, append(rest, '\n'), vfs.Mode(info.Mode().Perm())); err != nil {
+		return "", err
+	}
+	return "moved this device's token from " + file + " to " + tokenPath, nil
 }

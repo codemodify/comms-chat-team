@@ -17,6 +17,10 @@ or any other), and for the owner. State as of **2026-11-20** (last: R211, see it
 To resume, open the folder `~/go/src/github.com/codemodify/comms-chat-team`
 and say: *"Read handover.md and carry on with the next step it lists."*
 
+## 2026-11-26: the suite's one layout
+
+- The suite's one layout (the owner, 2026-11-26): this device's token left comms-chat-teamd.json for D/device.token, 0600 (clientconf.Load moves an inline one once, never over a token file; saveSignIn writes it there), Downloads come from xtend-user/userdirs ($COMMS_CHAT_TEAM_DOWNLOADS over it, which the tests set: no more XDG_DOWNLOAD_DIR), comms-chat-teamd's lock is in R(comms-chat-team) beside client.sock (disk.LockPath, no R(comms-chat-teamd) any more), the GUI's and TUI's *-state.json moved to D, the TUI's look apart in C/comms-chat-team-tui-theme.json. internal/layout.MoveOnce. TestNewChannelInAWindow fails on the host at HEAD before this change too (waits for the org).
+
 ## What this is
 comms-chat-team is a self-hosted team chat in Go: the best of Slack,
 Zulip, Teams and Discord. A **server daemon** (`comms-chat-team-server`)
