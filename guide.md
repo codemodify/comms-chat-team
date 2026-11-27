@@ -18,6 +18,8 @@ Behind them runs `comms-chat-teamd`, the client daemon: it keeps the
 connection to your team's server, a cache to read offline, your drafts,
 and an outbox that sends when the server is back. The UIs start it when
 it is not running.
+To have it start at every login: `comms-chat-teamd install`
+(`comms-chat-teamd uninstall` undoes it).
 
 Your team's admin runs the server (`comms-chat-team-server`) and gives
 you its address and an invite.

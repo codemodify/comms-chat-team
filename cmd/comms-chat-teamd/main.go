@@ -13,6 +13,8 @@
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --invite [--handle ana]
 //	comms-chat-teamd setup --server wss://chat.example.com/clients --token <device token>
 //	comms-chat-teamd serve
+//	comms-chat-teamd install     # start at every login, as the user's service (and now)
+//	comms-chat-teamd uninstall   # stop starting at login
 //
 // and, talking to the daemon that serves, as a UI does:
 //
@@ -181,7 +183,11 @@ func commands() (*cliflags.Command, error) {
 		&cliflags.Command{Name: "watch", Description: "Print the updates as they come", Handler: watch},
 		&cliflags.Command{Name: "receipts", Description: "Switch read receipts on or off: the user's, or a channel's", Flags: &ReceiptsFlags{}, Handler: receipts},
 	)
-	return root, err
+	if err != nil {
+		return nil, err
+	}
+	// install, uninstall: start at login (install.go)
+	return root, root.AddCommand(atLoginCommands()...)
 }
 
 // settings loads the settings, --config's file instead of the default.

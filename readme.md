@@ -116,6 +116,8 @@ bin/comms-chat-teamd setup --server wss://chat.example.com/clients --handle bob
 bin/comms-chat-teamd setup --server wss://chat.example.com/clients --invite --handle bob --name "Bob"
 bin/comms-chat-teamd setup --server wss://chat.example.com/clients --token cct_…
 bin/comms-chat-teamd serve
+bin/comms-chat-teamd install     # or: start at every login, as your user service (and now)
+bin/comms-chat-teamd uninstall   # stop starting it at login
 ```
 
 It listens for the UIs on a Unix socket in the user's runtime folder (and
