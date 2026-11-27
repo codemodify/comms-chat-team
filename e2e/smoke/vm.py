@@ -185,7 +185,7 @@ def smoke(s):
         s.wait_port(7491)
 
     with s.step("GUI: ana's window opens on the org, no menu bar, no status bar, no problem strip", critical=True):
-        gui = s.gui("gui-ana", "comms-chat-team", ["--config", ana_settings], home=ana)
+        gui = s.gui("gui-ana", "comms-chat-team-gui", ["--config", ana_settings], home=ana)
         s.wait("the org", lambda: has_text(gui, "Welcome to Acme") and gui.find("Your status and account", exact=False), timeout=20,
                seen=lambda: gui.texts()[:30])
         gui.dump("main")

@@ -81,7 +81,7 @@ def smoke(s):
         s.wait_port(7481, timeout=30)
 
     with s.step("GUI: ana's window opens on the org", critical=True, timeout=90):
-        gui = s.gui("gui", "comms-chat-team", ["--config", ana_settings], home=ana)
+        gui = s.gui("gui", "comms-chat-team-gui", ["--config", ana_settings], home=ana)
         s.wait("the org", lambda: has_text("Welcome to Acme"), timeout=30, seen=lambda: gui.texts()[:30])
         gui.dump("first")
     with s.step("GUI: its window fits the screen"):

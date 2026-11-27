@@ -182,7 +182,7 @@ func TestSmoke(t *testing.T) {
 	teamdBinary := apptest.Build(t, "../cmd/comms-chat-teamd")
 	tuiBinary := apptest.Build(t, "../cmd/comms-chat-team-tui")
 	wuiBinary := apptest.Build(t, "../cmd/comms-chat-team-wui")
-	guiBinary := apptest.Build(t, "../cmd/comms-chat-team")
+	guiBinary := apptest.Build(t, "../cmd/comms-chat-team-gui")
 	// The feed connector beside the server, which finds bridge-* there.
 	feedBinary := apptest.Build(t, "../cmd/bridge-feed")
 	if data, err := os.ReadFile(feedBinary); err != nil || os.WriteFile(filepath.Join(filepath.Dir(serverBinary), "bridge-feed"), data, 0o755) != nil {

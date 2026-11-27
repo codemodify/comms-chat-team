@@ -21,7 +21,7 @@ First steps for people using it: [guide.md](guide.md).
 | `comms-chat-teamd` | the client daemon, one per user and machine: the connection to the server (resumed after any break), the cache, the outbox and the drafts; the UIs talk to it only, over a Unix socket (the web UI's pages over a loopback WebSocket, through `comms-chat-team-wui`) |
 | `comms-chat-team-tui` | the terminal UI, on goframework.io's terminal-ui: talks to the client daemon only |
 | `comms-chat-team-wui` | the web UI: serves its page on the loopback interface and passes the page's WebSocket on to the client daemon; the page talks to the daemon through goframework.io's TypeScript client; any user account on the machine comes in, or with sign-in on (`--sign-in`, `"wui": {"signIn": true}`) the person given its launch link (`comms-chat-team-wui link`) |
-| `comms-chat-team` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
+| `comms-chat-team-gui` | the desktop UI, on goframework.io's desktop-ui: talks to the client daemon only |
 | `bridge-bluesky`, `bridge-mastodon`, `bridge-feed` | the bridges' connectors: plugins the server daemon starts (see bridges below) |
 
 # layout
@@ -55,7 +55,7 @@ First steps for people using it: [guide.md](guide.md).
   as a UI does
 - `cmd/comms-chat-team-tui/`: the terminal UI
 - `cmd/comms-chat-team-wui/`: the web UI
-- `cmd/comms-chat-team/`: the desktop UI
+- `cmd/comms-chat-team-gui/`: the desktop UI
 - `cmd/bridge-bluesky/`, `cmd/bridge-mastodon/`, `cmd/bridge-feed/`: the
   connectors, as programs the server daemon starts
 - `cmd/bridge-fake/`: the fake platform's connector, as a program: for
@@ -775,8 +775,8 @@ form has **I have an invite…**.
 With the client daemon serving:
 
 ```sh
-bin/comms-chat-team            # Breeze light, until a theme is picked in Settings › Appearance
-bin/comms-chat-team --headless shot.png   # paints offscreen once the org is read
+bin/comms-chat-team-gui            # Breeze light, until a theme is picked in Settings › Appearance
+bin/comms-chat-team-gui --headless shot.png   # paints offscreen once the org is read
 ```
 
 It builds without cgo (`CGO_ENABLED=0`; Wayland and X11 are spoken in Go).

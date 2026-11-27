@@ -85,7 +85,14 @@ func main() {
 		fail(errors.New("the web UI is off (\"web\": \"off\" in the settings)"))
 	}
 	if flag.NArg() == 1 && (flag.Arg(0) == "link" || flag.Arg(0) == "open") {
-		if err := giveLink(flag.Arg(0), loaded); err != nil {
+		var server []string // what the server started for "open" needs of the flags
+		if *configFile != "" {
+			server = append(server, "--config", *configFile)
+		}
+		if *signIn {
+			server = append(server, "--sign-in")
+		}
+		if err := giveLink(flag.Arg(0), loaded, server...); err != nil {
 			fail(err)
 		}
 		return
@@ -212,7 +219,16 @@ func (thisRef *daemonState) state() (string, bool) {
 // browser on, so that the link is never on a command line other users of
 // the machine may read (xdg-open's, the browser's). With sign-in off, the
 // page's plain address, printed or opened as it is: it holds no secret.
-func giveLink(how string, loaded clientconf.Loaded) error {
+//
+// "open" first starts the server when none answers (serving), with the
+// settings file and the sign-in it was given, so that App Katalog's Run
+// reaches the page whether it runs or not.
+func giveLink(how string, loaded clientconf.Loaded, args ...string) error {
+	if how == "open" {
+		if err := serving("comms-chat-team-wui", loaded.WUI.Listen, args, loaded.Places); err != nil {
+			return err
+		}
+	}
 	link, err := loaded.LaunchLink()
 	if err != nil {
 		return err

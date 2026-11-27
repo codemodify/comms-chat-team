@@ -1,7 +1,7 @@
 {
   "app": "comms-chat-team",
   "programs": [
-    {"name": "comms-chat-team", "dir": ".", "package": "./cmd/comms-chat-team"},
+    {"name": "comms-chat-team-gui", "dir": ".", "package": "./cmd/comms-chat-team-gui"},
     {"name": "comms-chat-teamd", "dir": ".", "package": "./cmd/comms-chat-teamd"},
     {"name": "comms-chat-team-server", "dir": ".", "package": "./cmd/comms-chat-team-server"},
     {"name": "comms-chat-team-tui", "dir": ".", "package": "./cmd/comms-chat-team-tui"},
@@ -14,5 +14,5 @@
     {"dir": ".", "go": "-race ./..."}
   ],
   "vm": {"timeout": 900, "screen": [1366, 768]},
-  "w11": {"driver": "w11.py", "timeout": 600, "programs": ["comms-chat-team", "comms-chat-teamd", "comms-chat-team-server", "comms-chat-team-tui", "comms-chat-team-wui"]}
+  "w11": {"driver": "w11.py", "timeout": 600, "programs": ["comms-chat-team-gui", "comms-chat-teamd", "comms-chat-team-server", "comms-chat-team-tui", "comms-chat-team-wui"]}
 }

@@ -54,7 +54,7 @@ func main() {
 	version := flag.Bool("version", false, "print the version and exit")
 	flag.Parse()
 	if *version {
-		fmt.Println("comms-chat-team", Version)
+		fmt.Println("comms-chat-team-gui", Version)
 		return
 	}
 

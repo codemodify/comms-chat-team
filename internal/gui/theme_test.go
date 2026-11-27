@@ -15,7 +15,7 @@ import (
 	"goframework.io/desktop-ui/style"
 	"goframework.io/desktop-ui/widget"
 
-	// every engine, as the program links them (cmd/comms-chat-team)
+	// every engine, as the program links them (cmd/comms-chat-team-gui)
 	_ "goframework.io/desktop-ui-themes-all"
 	widgets "goframework.io/desktop-ui-widgets"
 )
@@ -80,7 +80,7 @@ func TestAppearance(t *testing.T) {
 	path := filepath.Join(t.TempDir(), themeFileName)
 
 	s := newStack(t)
-	// as cmd/comms-chat-team makes it: look.json's look, the window's own
+	// as cmd/comms-chat-team-gui makes it: look.json's look, the window's own
 	// theme written over it
 	app := ui.New(ui.Options{Look: style.LoadAppearance().Look(), Theme: StartTheme(path), Headless: true, DisableLookWatch: true, AppID: "comms-chat-team-test"})
 	if got := app.Appearance().Name; got != "breeze6" {

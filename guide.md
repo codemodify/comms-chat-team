@@ -8,7 +8,7 @@ mentions you.
 ## starting it
 
 - **In a window:** pick **Team chat** in your desktop's menu, or run
-  `comms-chat-team`.
+  `comms-chat-team-gui`.
 - **In a terminal** (or over SSH): pick **Team chat (terminal)** in the
   menu, or run `comms-chat-team-tui`. `Alt+X` quits it.
 - **In a browser:** run `comms-chat-team-wui &`, then

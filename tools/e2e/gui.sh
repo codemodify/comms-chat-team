@@ -35,5 +35,5 @@ bob send --channel general --text "Deploy is green, shipping at 5." >/dev/null; 
 
 for look in dark light; do
 	flag=""; [ $look = light ] && flag=--light
-	as ana bin/comms-chat-team --headless "$ROOT/shots/gui-$look.png" $flag 2>&1 | grep -v '^$'
+	as ana bin/comms-chat-team-gui --headless "$ROOT/shots/gui-$look.png" $flag 2>&1 | grep -v '^$'
 done

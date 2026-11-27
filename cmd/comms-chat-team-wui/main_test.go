@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/codemodify/comms-chat-team/internal/clientconf"
+	"goframework.io/app-plugin/client/ensure"
 	httpserver "goframework.io/networking-http-server"
 	disk "goframework.io/vfs-source-disk"
 )
@@ -59,6 +61,12 @@ func captured(t *testing.T, do func() error) string {
 func TestTheLinkCommandsBothWays(t *testing.T) {
 	loaded := clientconf.Loaded{Places: disk.Places{Runtime: filepath.Join(t.TempDir(), "run")}}
 	loaded.WUI.Listen = "0.0.0.0:7482"
+	var started []ensure.Options
+	startServing = func(_ context.Context, options ensure.Options) (ensure.Result, error) {
+		started = append(started, options)
+		return ensure.Result{}, nil
+	}
+	defer func() { startServing = ensure.Daemon }()
 	var opened []string
 	saved := openAddress
 	openAddress = func(address string) error { opened = append(opened, address); return nil }
@@ -67,8 +75,14 @@ func TestTheLinkCommandsBothWays(t *testing.T) {
 	if got := captured(t, func() error { return giveLink("link", loaded) }); got != "http://127.0.0.1:7482/\n" {
 		t.Errorf("link with sign-in off: %q", got)
 	}
-	if err := giveLink("open", loaded); err != nil || len(opened) != 1 || opened[0] != "http://127.0.0.1:7482/" {
+	if err := giveLink("open", loaded, "--config", "x.json"); err != nil || len(opened) != 1 || opened[0] != "http://127.0.0.1:7482/" {
 		t.Errorf("open with sign-in off: %v %q", err, opened)
+	}
+	// open started the server first (the suite's WUI standard), at the
+	// page's address, with the flags it was given; link starts nothing
+	if len(started) != 1 || started[0].Name != "comms-chat-team-wui" || started[0].Address != "tcp://127.0.0.1:7482" ||
+		strings.Join(started[0].Args, " ") != "--config x.json" {
+		t.Errorf("started %+v", started)
 	}
 	if _, err := os.Stat(loaded.Places.Runtime); !os.IsNotExist(err) {
 		t.Errorf("the runtime folder with sign-in off: %v, want nothing made", err)
