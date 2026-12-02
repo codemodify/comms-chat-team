@@ -27,7 +27,7 @@ import (
 // proves it with a passkey, in the web UI.
 
 // Version is the desktop UI's version, for Settings › About; main sets it.
-var Version = "0.0.1"
+var Version = "dev" // the release's date (yyyy.mm.dd), set by build-all.sh's VERSION
 
 type settingsState struct {
 	settingsList  *widgets.ListView

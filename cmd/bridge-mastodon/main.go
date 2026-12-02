@@ -13,7 +13,7 @@ import (
 
 // Version is the connector's version; a release may set it with
 // -ldflags "-X main.Version=...".
-var Version = "0.0.1"
+var Version = "dev" // the release's date (yyyy.mm.dd), set by build-all.sh's VERSION
 
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-version") {

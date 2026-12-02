@@ -93,7 +93,7 @@ type TUI struct {
 }
 
 // Version is the terminal UI's version, for Settings' About; main sets it.
-var Version = "0.0.1"
+var Version = "dev" // the release's date (yyyy.mm.dd), set by build-all.sh's VERSION
 
 // tuiState is what the terminal UI remembers between runs. Theme is
 // there only without a theme file (SetThemeFile), as versions before

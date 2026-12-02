@@ -42,7 +42,7 @@ import (
 
 // Version is the desktop UI's version; a release may set it with
 // -ldflags "-X main.Version=...".
-var Version = "0.0.1"
+var Version = "dev" // the release's date (yyyy.mm.dd), set by build-all.sh's VERSION
 
 func main() {
 	style.UseToolIcons() // its bars, menus and buttons draw the toolkit's tool icons

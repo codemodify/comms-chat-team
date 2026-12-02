@@ -65,7 +65,7 @@ import (
 
 // Version is the server's version; a release may set it with
 // -ldflags "-X main.Version=...".
-var Version = "0.0.1"
+var Version = "dev" // the release's date (yyyy.mm.dd), set by build-all.sh's VERSION
 
 // Name names the program, its folders and its settings.
 const Name = "comms-chat-team-server"
